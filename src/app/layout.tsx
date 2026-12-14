@@ -27,6 +27,9 @@ export const metadata: Metadata = {
     icon: "/icon-192.png",
     apple: "/icon-192.png",
   },
+  other: {
+    "apple-mobile-web-app-capable": "yes",
+  },
 };
 
 export const viewport: Viewport = {
@@ -49,7 +52,9 @@ export default function RootLayout({
       <body className="min-h-full bg-[#060914] text-slate-100 font-sans selection:bg-amber-400/30 selection:text-amber-100 overflow-x-clip">
         <DeviceProvider>
           <YellowParticleField />
-          <div className="relative z-10 min-h-screen">{children}</div>
+          <div className="relative z-10 min-h-screen pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+            {children}
+          </div>
         </DeviceProvider>
       </body>
     </html>

@@ -158,7 +158,7 @@ export default function NotificationManager({
       {popups.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[min(94vw,430px)] space-y-2 pointer-events-none"
+          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-50 w-[min(94vw,430px)] space-y-2 pointer-events-none"
         >
           {popups.map((popup) => (
             <div
