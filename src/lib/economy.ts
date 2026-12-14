@@ -1,0 +1,1507 @@
+import { withTransaction, type DbExecutor } from "@/db";
+import type {
+  BonusRequest,
+  FamilyMessage,
+  Household,
+  KidWallet,
+  LedgerEntry,
+  MessageChannelType,
+  Profile,
+  PublicProfile,
+  Quest,
+  QuestCadence,
+  QuestCategory,
+  QuestLog,
+  QuestRequest,
+  QuestScope,
+  QuestWithProgress,
+  Redemption,
+  Reward,
+  RewardRequest,
+  VerificationMode,
+} from "@/db/types";
+import { creditsToMoneyMinor } from "@/lib/currency";
+import { computeStreak, getLocalDateKey, getPeriodKey } from "@/lib/time";
+
+export class EconomyError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function toPublicProfile(p: Profile): PublicProfile {
+  return {
+    id: p.id,
+    household_id: p.household_id,
+    name: p.name,
+    role: p.role,
+    avatar_emoji: p.avatar_emoji,
+    color_theme: p.color_theme,
+    has_pin: p.role === "PARENT",
+    bonus_muted_until: p.bonus_muted_until ?? null,
+  };
+}
+
+export async function getHousehold(db: DbExecutor): Promise<Household | null> {
+  const row = await db.get<Household>(
+    "SELECT * FROM households ORDER BY id ASC LIMIT 1"
+  );
+  return row ?? null;
+}
+
+export async function getHouseholdById(
+  db: DbExecutor,
+  householdId: number
+): Promise<Household | null> {
+  const row = await db.get<Household>(
+    "SELECT * FROM households WHERE id = ?",
+    householdId
+  );
+  return row ?? null;
+}
+
+export async function getHouseholdByCode(
+  db: DbExecutor,
+  familyCode: string
+): Promise<Household | null> {
+  const row = await db.get<Household>(
+    "SELECT * FROM households WHERE family_code = ?",
+    familyCode
+  );
+  return row ?? null;
+}
+
+export async function getProfiles(
+  db: DbExecutor,
+  householdId: number
+): Promise<Profile[]> {
+  return db.all<Profile>(
+    "SELECT * FROM profiles WHERE household_id = ? ORDER BY role ASC, id ASC",
+    householdId
+  );
+}
+
+export async function getProfileById(
+  db: DbExecutor,
+  householdId: number,
+  profileId: number
+): Promise<Profile | null> {
+  const row = await db.get<Profile>(
+    "SELECT * FROM profiles WHERE id = ? AND household_id = ?",
+    profileId,
+    householdId
+  );
+  return row ?? null;
+}
+
+export async function getKidWallet(
+  db: DbExecutor,
+  kidId: number,
+  household: Household,
+  now: Date = new Date()
+): Promise<KidWallet> {
+  const totals = (await db.get<{
+    available_credits: number;
+    escrow_credits: number;
+    lifetime_earned: number;
+  }>(
+    `SELECT
+      COALESCE(SUM(available_delta), 0) AS available_credits,
+      COALESCE(SUM(escrow_delta), 0) AS escrow_credits,
+      COALESCE(SUM(CASE WHEN entry_type IN ('EARN', 'REVOKE') OR (entry_type = 'MANUAL_ADJUST' AND available_delta > 0) THEN available_delta ELSE 0 END), 0) AS lifetime_earned
+    FROM credit_ledger
+    WHERE kid_id = ? AND household_id = ?`,
+    kidId,
+    household.id
+  )) ?? {
+    available_credits: 0,
+    escrow_credits: 0,
+    lifetime_earned: 0,
+  };
+
+  const dailyRows = await db.all<{ period_key: string }>(
+    `SELECT DISTINCT ql.period_key
+     FROM quest_logs ql
+     JOIN quests q ON q.id = ql.quest_id
+     WHERE ql.kid_id = ?
+       AND ql.household_id = ?
+       AND ql.status = 'CREDITED'
+       AND q.cadence = 'DAILY'`,
+    kidId,
+    household.id
+  );
+
+  const todayKey = getLocalDateKey(household.timezone, now);
+  const streak_days = computeStreak(
+    dailyRows.map((r) => r.period_key),
+    todayKey
+  );
+
+  return {
+    kid_id: kidId,
+    available_credits: totals.available_credits,
+    escrow_credits: totals.escrow_credits,
+    lifetime_earned: Math.max(0, totals.lifetime_earned),
+    available_money_minor: creditsToMoneyMinor(
+      Math.max(0, totals.available_credits),
+      household.rate_credits,
+      household.rate_money_minor
+    ),
+    escrow_money_minor: creditsToMoneyMinor(
+      Math.max(0, totals.escrow_credits),
+      household.rate_credits,
+      household.rate_money_minor
+    ),
+    streak_days,
+  };
+}
+
+export async function getQuestsForKid(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  now: Date = new Date()
+): Promise<QuestWithProgress[]> {
+  const quests = await db.all<Quest>(
+    `SELECT * FROM quests
+     WHERE household_id = ? AND is_active = 1
+       AND (assigned_kid_id IS NULL OR assigned_kid_id = ?)
+     ORDER BY category ASC, id ASC`,
+    household.id,
+    kidId
+  );
+
+  const logSql = `
+    SELECT ql.kid_id, ql.status, p.name AS kid_name
+    FROM quest_logs ql
+    JOIN profiles p ON p.id = ql.kid_id
+    WHERE ql.quest_id = ? AND ql.period_key = ? AND ql.status IN ('CREDITED', 'PENDING_APPROVAL', 'REVOKED')
+    ORDER BY ql.id ASC
+  `;
+
+  return Promise.all(
+    quests.map(async (q) => {
+      const period_key = getPeriodKey(q.cadence, household.timezone, now);
+      const allLogs = await db.all<{
+        kid_id: number;
+        status: "CREDITED" | "PENDING_APPROVAL" | "REVOKED";
+        kid_name: string;
+      }>(logSql, q.id, period_key);
+
+      const kidRevoked = allLogs.some(
+        (l) => l.kid_id === kidId && l.status === "REVOKED"
+      );
+
+      const activeLogs = allLogs.filter((l) => l.status !== "REVOKED");
+      const relevantLogs =
+        q.scope === "HOUSEHOLD_SHARED"
+          ? activeLogs
+          : activeLogs.filter((l) => l.kid_id === kidId);
+
+      const completed_count = relevantLogs.filter(
+        (l) => l.status === "CREDITED"
+      ).length;
+      const pending_count = relevantLogs.filter(
+        (l) => l.status === "PENDING_APPROVAL"
+      ).length;
+      const totalUsed = relevantLogs.length;
+
+      const claimedByOther =
+        q.scope === "HOUSEHOLD_SHARED"
+          ? activeLogs.find((l) => l.kid_id !== kidId) ?? null
+          : null;
+
+      const can_complete = !kidRevoked && totalUsed < q.max_per_period;
+      let blocked_reason: string | null = null;
+
+      if (!can_complete) {
+        if (kidRevoked) {
+          blocked_reason =
+            q.cadence === "DAILY"
+              ? "Revoked for today"
+              : "Revoked for this period";
+        } else if (claimedByOther && totalUsed >= q.max_per_period) {
+          blocked_reason = `Already done by ${claimedByOther.kid_name}`;
+        } else if (
+          pending_count > 0 &&
+          completed_count + pending_count >= q.max_per_period
+        ) {
+          blocked_reason = "Waiting for parent approval";
+        } else {
+          blocked_reason =
+            q.cadence === "DAILY"
+              ? "Completed for today"
+              : q.cadence === "WEEKLY"
+                ? "Completed for this week"
+                : "Already completed";
+        }
+      }
+
+      return {
+        ...q,
+        period_key,
+        completed_count,
+        pending_count,
+        shared_claimed_by_kid_id: claimedByOther ? claimedByOther.kid_id : null,
+        shared_claimed_by_name: claimedByOther ? claimedByOther.kid_name : null,
+        can_complete,
+        blocked_reason,
+      };
+    })
+  );
+}
+
+const DATA_IMAGE_RE =
+  /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_CHECKIN_PHOTOS = 3;
+const MAX_PHOTO_DATA_CHARS = 1_500_000;
+
+function sanitizeQuestPhotos(photos: string[] | undefined): string[] {
+  if (!photos) return [];
+  if (!Array.isArray(photos)) {
+    throw new EconomyError("Photos must be an array of image data URLs", 400);
+  }
+  if (photos.length > MAX_CHECKIN_PHOTOS) {
+    throw new EconomyError(
+      `You can attach up to ${MAX_CHECKIN_PHOTOS} photos per check-in`,
+      400
+    );
+  }
+  const cleaned: string[] = [];
+  for (const raw of photos) {
+    if (typeof raw !== "string") {
+      throw new EconomyError("Invalid photo format", 400);
+    }
+    const trimmed = raw.trim();
+    if (!DATA_IMAGE_RE.test(trimmed)) {
+      throw new EconomyError(
+        "Unsupported photo format. Please upload JPG, PNG, WebP, or GIF images.",
+        400
+      );
+    }
+    if (trimmed.length > MAX_PHOTO_DATA_CHARS) {
+      throw new EconomyError(
+        "One of the photos is too large (max ~1 MB after compression)",
+        400
+      );
+    }
+    cleaned.push(trimmed);
+  }
+  return cleaned;
+}
+
+export async function logQuestCompletion(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  questId: number,
+  note?: string,
+  now: Date = new Date(),
+  photos?: string[]
+): Promise<{ log: QuestLog; wallet: KidWallet }> {
+  return withTransaction(db, async (tx) => {
+    const kid = await getProfileById(tx, household.id, kidId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+
+    const quest = await tx.get<Quest>(
+      "SELECT * FROM quests WHERE id = ? AND household_id = ?",
+      questId,
+      household.id
+    );
+
+    if (!quest || quest.is_active !== 1) {
+      throw new EconomyError("Quest not found or inactive", 404);
+    }
+
+    if (quest.assigned_kid_id !== null && quest.assigned_kid_id !== kidId) {
+      throw new EconomyError("This quest is assigned to another sibling", 403);
+    }
+
+    const periodKey = getPeriodKey(quest.cadence, household.timezone, now);
+
+    const revokedEntry = await tx.get<{ id: number }>(
+      `SELECT id FROM quest_logs
+       WHERE quest_id = ? AND kid_id = ? AND period_key = ? AND status = 'REVOKED'
+       LIMIT 1`,
+      quest.id,
+      kidId,
+      periodKey
+    );
+
+    if (revokedEntry) {
+      throw new EconomyError(
+        "This quest was revoked by your parent and cannot be completed again for this period",
+        409
+      );
+    }
+
+    const existingLogs =
+      quest.scope === "HOUSEHOLD_SHARED"
+        ? await tx.all<QuestLog & { kid_name: string }>(
+            `SELECT ql.*, p.name AS kid_name
+             FROM quest_logs ql
+             JOIN profiles p ON p.id = ql.kid_id
+             WHERE ql.quest_id = ? AND ql.period_key = ?
+               AND ql.status IN ('CREDITED', 'PENDING_APPROVAL')`,
+            quest.id,
+            periodKey
+          )
+        : await tx.all<QuestLog & { kid_name: string }>(
+            `SELECT ql.*, p.name AS kid_name
+             FROM quest_logs ql
+             JOIN profiles p ON p.id = ql.kid_id
+             WHERE ql.quest_id = ? AND ql.kid_id = ? AND ql.period_key = ?
+               AND ql.status IN ('CREDITED', 'PENDING_APPROVAL')`,
+            quest.id,
+            kidId,
+            periodKey
+          );
+
+    if (existingLogs.length >= quest.max_per_period) {
+      const other = existingLogs.find((l) => l.kid_id !== kidId);
+      if (quest.scope === "HOUSEHOLD_SHARED" && other) {
+        throw new EconomyError(
+          `Already claimed by ${other.kid_name} for this period`,
+          409
+        );
+      }
+      throw new EconomyError(
+        `Completion limit (${quest.max_per_period}) reached for this period`,
+        409
+      );
+    }
+
+    const trimmedNote = note?.trim() || null;
+    if (trimmedNote && trimmedNote.length > 500) {
+      throw new EconomyError(
+        "Comment must be 500 characters or fewer",
+        400
+      );
+    }
+
+    const sanitizedPhotos = sanitizeQuestPhotos(photos);
+    if (
+      quest.verification_mode === "PARENT_APPROVAL" &&
+      sanitizedPhotos.length === 0
+    ) {
+      throw new EconomyError(
+        "At least one photo is required for parent check-in tasks",
+        400
+      );
+    }
+
+    const isAuto = quest.verification_mode === "AUTO_TRUST";
+    const status = isAuto ? "CREDITED" : "PENDING_APPROVAL";
+    const creditsAwarded = isAuto ? quest.credit_reward : 0;
+    const completedIso = now.toISOString();
+
+    const insertRes = await tx.run(
+      `INSERT INTO quest_logs (
+        household_id, quest_id, kid_id, period_key, status, credits_awarded, note, photos_json, logged_at, completed_at, reviewed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      household.id,
+      quest.id,
+      kidId,
+      periodKey,
+      status,
+      creditsAwarded,
+      trimmedNote,
+      JSON.stringify(sanitizedPhotos),
+      completedIso,
+      completedIso,
+      isAuto ? completedIso : null
+    );
+
+    const logId = insertRes.lastInsertRowid;
+
+    if (isAuto) {
+      await tx.run(
+        `INSERT INTO credit_ledger (
+          household_id, kid_id, entry_type, available_delta, escrow_delta,
+          reference_type, reference_id, description
+        ) VALUES (?, ?, 'EARN', ?, 0, 'QUEST_LOG', ?, ?)`,
+        household.id,
+        kidId,
+        quest.credit_reward,
+        logId,
+        `Completed quest: ${quest.title}`
+      );
+    }
+
+    const log = (await tx.get<QuestLog>(
+      "SELECT * FROM quest_logs WHERE id = ?",
+      logId
+    ))!;
+    const wallet = await getKidWallet(tx, kidId, household, now);
+
+    return { log, wallet };
+  });
+}
+
+export async function reviewQuestLog(
+  db: DbExecutor,
+  household: Household,
+  logId: number,
+  parentId: number,
+  action: "APPROVE" | "REJECT" | "REVOKE"
+): Promise<QuestLog> {
+  return withTransaction(db, async (tx) => {
+    const parent = await getProfileById(tx, household.id, parentId);
+    if (!parent || parent.role !== "PARENT") {
+      throw new EconomyError("Parent authorization required", 403);
+    }
+
+    const log = await tx.get<QuestLog>(
+      "SELECT * FROM quest_logs WHERE id = ? AND household_id = ?",
+      logId,
+      household.id
+    );
+
+    if (!log) {
+      throw new EconomyError("Quest log not found", 404);
+    }
+
+    const quest = (await tx.get<Quest>(
+      "SELECT * FROM quests WHERE id = ?",
+      log.quest_id
+    ))!;
+
+    const nowIso = new Date().toISOString();
+
+    if (action === "APPROVE") {
+      if (log.status !== "PENDING_APPROVAL") {
+        throw new EconomyError("Only pending quests can be approved", 409);
+      }
+      await tx.run(
+        `UPDATE quest_logs
+         SET status = 'CREDITED', credits_awarded = ?, reviewed_at = ?, reviewed_by = ?
+         WHERE id = ?`,
+        quest.credit_reward,
+        nowIso,
+        parentId,
+        log.id
+      );
+
+      await tx.run(
+        `INSERT INTO credit_ledger (
+          household_id, kid_id, entry_type, available_delta, escrow_delta,
+          reference_type, reference_id, description
+        ) VALUES (?, ?, 'EARN', ?, 0, 'QUEST_LOG', ?, ?)`,
+        household.id,
+        log.kid_id,
+        quest.credit_reward,
+        log.id,
+        `Approved quest: ${quest.title}`
+      );
+    } else if (action === "REJECT") {
+      if (log.status !== "PENDING_APPROVAL") {
+        throw new EconomyError("Only pending quests can be rejected", 409);
+      }
+      await tx.run(
+        `UPDATE quest_logs
+         SET status = 'REJECTED', reviewed_at = ?, reviewed_by = ?
+         WHERE id = ?`,
+        nowIso,
+        parentId,
+        log.id
+      );
+    } else if (action === "REVOKE") {
+      if (log.status !== "CREDITED") {
+        throw new EconomyError("Only credited quests can be revoked", 409);
+      }
+      await tx.run(
+        `UPDATE quest_logs
+         SET status = 'REVOKED', reviewed_at = ?, reviewed_by = ?
+         WHERE id = ?`,
+        nowIso,
+        parentId,
+        log.id
+      );
+
+      await tx.run(
+        `INSERT INTO credit_ledger (
+          household_id, kid_id, entry_type, available_delta, escrow_delta,
+          reference_type, reference_id, description
+        ) VALUES (?, ?, 'REVOKE', ?, 0, 'QUEST_LOG', ?, ?)`,
+        household.id,
+        log.kid_id,
+        -log.credits_awarded,
+        log.id,
+        `Revoked quest: ${quest.title}`
+      );
+    }
+
+    return (await tx.get<QuestLog>(
+      "SELECT * FROM quest_logs WHERE id = ?",
+      log.id
+    ))!;
+  });
+}
+
+export async function purchaseReward(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  rewardId: number,
+  customCredits?: number,
+  note?: string
+): Promise<{ redemption: Redemption; wallet: KidWallet }> {
+  return withTransaction(db, async (tx) => {
+    const kid = await getProfileById(tx, household.id, kidId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+
+    const reward = await tx.get<Reward>(
+      "SELECT * FROM rewards WHERE id = ? AND household_id = ?",
+      rewardId,
+      household.id
+    );
+
+    if (!reward || reward.is_active !== 1) {
+      throw new EconomyError("Reward not found or unavailable", 404);
+    }
+
+    if (reward.stock !== null && reward.stock <= 0) {
+      throw new EconomyError("This reward is out of stock", 409);
+    }
+
+    let cost = reward.credit_cost;
+    let cashSnapshot: number | null = null;
+
+    if (reward.type === "CASH_OUT") {
+      const minCashCredits = household.min_cashout_credits || 100;
+      if (customCredits !== undefined) {
+        if (!Number.isInteger(customCredits) || customCredits < minCashCredits) {
+          throw new EconomyError(
+            `Cash out amount must be a whole number of at least ${minCashCredits} credits`,
+            400
+          );
+        }
+        cost = customCredits;
+      } else if (cost < minCashCredits) {
+        throw new EconomyError(
+          `Cash out amount must be at least ${minCashCredits} credits`,
+          400
+        );
+      }
+      cashSnapshot = creditsToMoneyMinor(
+        cost,
+        household.rate_credits,
+        household.rate_money_minor
+      );
+      if (cashSnapshot <= 0) {
+        throw new EconomyError(
+          "Credit amount is too small to convert to money at the current rate",
+          400
+        );
+      }
+    }
+
+    const wallet = await getKidWallet(tx, kidId, household);
+    if (wallet.available_credits < cost) {
+      throw new EconomyError(
+        wallet.available_credits < 0
+          ? `You currently owe ${Math.abs(wallet.available_credits)} credits before making purchases`
+          : `Not enough available credits (need ${cost}, have ${wallet.available_credits})`,
+        409
+      );
+    }
+
+    if (reward.stock !== null) {
+      await tx.run("UPDATE rewards SET stock = stock - 1 WHERE id = ?", reward.id);
+    }
+
+    const insertRes = await tx.run(
+      `INSERT INTO redemptions (
+        household_id, reward_id, kid_id, title_snapshot, icon_snapshot,
+        type_snapshot, credit_cost_snapshot, cash_value_snapshot, status, note
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?)`,
+      household.id,
+      reward.id,
+      kidId,
+      reward.title,
+      reward.icon,
+      reward.type,
+      cost,
+      cashSnapshot,
+      note?.trim() || null
+    );
+
+    const redemptionId = insertRes.lastInsertRowid;
+
+    await tx.run(
+      `INSERT INTO credit_ledger (
+        household_id, kid_id, entry_type, available_delta, escrow_delta,
+        reference_type, reference_id, description
+      ) VALUES (?, ?, 'ESCROW_HOLD', ?, ?, 'REDEMPTION', ?, ?)`,
+      household.id,
+      kidId,
+      -cost,
+      cost,
+      redemptionId,
+      `Held in escrow for reward: ${reward.title}`
+    );
+
+    const redemption = (await tx.get<Redemption>(
+      "SELECT * FROM redemptions WHERE id = ?",
+      redemptionId
+    ))!;
+    const updatedWallet = await getKidWallet(tx, kidId, household);
+
+    return { redemption, wallet: updatedWallet };
+  });
+}
+
+export async function transitionRedemption(
+  db: DbExecutor,
+  household: Household,
+  redemptionId: number,
+  actor: { id: number; role: "PARENT" | "KID" },
+  action: "MARK_DELIVERED" | "CONFIRM_RECEIVED" | "FORCE_SETTLE" | "CANCEL"
+): Promise<Redemption> {
+  return withTransaction(db, async (tx) => {
+    const redemption = await tx.get<Redemption>(
+      "SELECT * FROM redemptions WHERE id = ? AND household_id = ?",
+      redemptionId,
+      household.id
+    );
+
+    if (!redemption) {
+      throw new EconomyError("Purchase request not found", 404);
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (action === "MARK_DELIVERED") {
+      if (actor.role !== "PARENT") {
+        throw new EconomyError("Only parents can mark an item as given", 403);
+      }
+      if (redemption.status !== "REQUESTED") {
+        throw new EconomyError("Purchase is not awaiting delivery", 409);
+      }
+      await tx.run(
+        `UPDATE redemptions
+         SET status = 'PARENT_DELIVERED', delivered_at = ?
+         WHERE id = ?`,
+        nowIso,
+        redemption.id
+      );
+    } else if (action === "CONFIRM_RECEIVED") {
+      if (actor.role !== "KID" || actor.id !== redemption.kid_id) {
+        throw new EconomyError(
+          "Only the purchasing kid can confirm receipt here",
+          403
+        );
+      }
+      if (
+        redemption.status !== "REQUESTED" &&
+        redemption.status !== "PARENT_DELIVERED"
+      ) {
+        throw new EconomyError(
+          "This purchase is already finalized or cancelled",
+          409
+        );
+      }
+      await tx.run(
+        `UPDATE redemptions
+         SET status = 'RECEIVED_SETTLED',
+             delivered_at = COALESCE(delivered_at, ?),
+             settled_at = ?,
+             settled_by = ?
+         WHERE id = ?`,
+        nowIso,
+        nowIso,
+        actor.id,
+        redemption.id
+      );
+
+      await tx.run(
+        `INSERT INTO credit_ledger (
+          household_id, kid_id, entry_type, available_delta, escrow_delta,
+          reference_type, reference_id, description
+        ) VALUES (?, ?, 'ESCROW_SETTLE', 0, ?, 'REDEMPTION', ?, ?)`,
+        household.id,
+        redemption.kid_id,
+        -redemption.credit_cost_snapshot,
+        redemption.id,
+        `Deducted after receipt confirmed: ${redemption.title_snapshot}`
+      );
+    } else if (action === "FORCE_SETTLE") {
+      if (actor.role !== "PARENT") {
+        throw new EconomyError("Parent authorization required", 403);
+      }
+      if (
+        redemption.status !== "REQUESTED" &&
+        redemption.status !== "PARENT_DELIVERED"
+      ) {
+        throw new EconomyError(
+          "This purchase is already finalized or cancelled",
+          409
+        );
+      }
+      await tx.run(
+        `UPDATE redemptions
+         SET status = 'RECEIVED_SETTLED',
+             delivered_at = COALESCE(delivered_at, ?),
+             settled_at = ?,
+             settled_by = ?
+         WHERE id = ?`,
+        nowIso,
+        nowIso,
+        actor.id,
+        redemption.id
+      );
+
+      await tx.run(
+        `INSERT INTO credit_ledger (
+          household_id, kid_id, entry_type, available_delta, escrow_delta,
+          reference_type, reference_id, description
+        ) VALUES (?, ?, 'ESCROW_SETTLE', 0, ?, 'REDEMPTION', ?, ?)`,
+        household.id,
+        redemption.kid_id,
+        -redemption.credit_cost_snapshot,
+        redemption.id,
+        `Settled by parent: ${redemption.title_snapshot}`
+      );
+    } else if (action === "CANCEL") {
+      if (actor.role === "KID") {
+        if (actor.id !== redemption.kid_id) {
+          throw new EconomyError("Cannot cancel another kid's purchase", 403);
+        }
+        if (redemption.status !== "REQUESTED") {
+          throw new EconomyError(
+            "Cannot cancel after parent has already marked it given",
+            409
+          );
+        }
+      } else if (
+        redemption.status !== "REQUESTED" &&
+        redemption.status !== "PARENT_DELIVERED"
+      ) {
+        throw new EconomyError("Only active requests can be cancelled", 409);
+      }
+
+      await tx.run(
+        "UPDATE redemptions SET status = 'CANCELLED' WHERE id = ?",
+        redemption.id
+      );
+
+      await tx.run(
+        `UPDATE rewards
+         SET stock = CASE WHEN stock IS NOT NULL THEN stock + 1 ELSE NULL END
+         WHERE id = ?`,
+        redemption.reward_id
+      );
+
+      await tx.run(
+        `INSERT INTO credit_ledger (
+          household_id, kid_id, entry_type, available_delta, escrow_delta,
+          reference_type, reference_id, description
+        ) VALUES (?, ?, 'ESCROW_RELEASE_REFUND', ?, ?, 'REDEMPTION', ?, ?)`,
+        household.id,
+        redemption.kid_id,
+        redemption.credit_cost_snapshot,
+        -redemption.credit_cost_snapshot,
+        redemption.id,
+        `Refunded cancelled reward: ${redemption.title_snapshot}`
+      );
+    }
+
+    return (await tx.get<Redemption>(
+      "SELECT * FROM redemptions WHERE id = ?",
+      redemption.id
+    ))!;
+  });
+}
+
+export async function adjustCreditsManually(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  parentId: number,
+  delta: number,
+  description: string
+): Promise<LedgerEntry> {
+  return withTransaction(db, async (tx) => {
+    const parent = await getProfileById(tx, household.id, parentId);
+    if (!parent || parent.role !== "PARENT") {
+      throw new EconomyError("Parent authorization required", 403);
+    }
+    const kid = await getProfileById(tx, household.id, kidId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+    if (!Number.isInteger(delta) || delta === 0) {
+      throw new EconomyError("Adjustment must be a non-zero whole number", 400);
+    }
+
+    const res = await tx.run(
+      `INSERT INTO credit_ledger (
+        household_id, kid_id, entry_type, available_delta, escrow_delta,
+        reference_type, reference_id, description
+      ) VALUES (?, ?, 'MANUAL_ADJUST', ?, 0, 'PROFILE', ?, ?)`,
+      household.id,
+      kidId,
+      delta,
+      parentId,
+      description.trim() || (delta > 0 ? "Parent bonus" : "Parent deduction")
+    );
+
+    return (await tx.get<LedgerEntry>(
+      "SELECT * FROM credit_ledger WHERE id = ?",
+      res.lastInsertRowid
+    ))!;
+  });
+}
+
+export function isKidBonusMuted(
+  profile: Profile,
+  now: Date = new Date()
+): boolean {
+  if (!profile.bonus_muted_until) return false;
+  const untilMs = Date.parse(profile.bonus_muted_until);
+  if (Number.isNaN(untilMs)) return false;
+  return untilMs > now.getTime();
+}
+
+export async function createBonusRequest(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  title: string,
+  requestedCredits: number,
+  reason?: string,
+  now: Date = new Date()
+): Promise<BonusRequest> {
+  return withTransaction(db, async (tx) => {
+    const kid = await getProfileById(tx, household.id, kidId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+
+    if (isKidBonusMuted(kid, now)) {
+      throw new EconomyError(
+        "Bonus credit requests are paused by your parent for 24 hours. Keep doing your regular quests!",
+        403
+      );
+    }
+
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      throw new EconomyError("Please describe what good chore you did", 400);
+    }
+    if (
+      !Number.isInteger(requestedCredits) ||
+      requestedCredits <= 0 ||
+      requestedCredits > 5000
+    ) {
+      throw new EconomyError("Requested credits must be between 1 and 5000", 400);
+    }
+
+    const res = await tx.run(
+      `INSERT INTO bonus_requests (
+        household_id, kid_id, title, reason, requested_credits, status
+      ) VALUES (?, ?, ?, ?, ?, 'PENDING')`,
+      household.id,
+      kidId,
+      cleanTitle,
+      reason?.trim() || null,
+      requestedCredits
+    );
+
+    return (await tx.get<BonusRequest>(
+      "SELECT * FROM bonus_requests WHERE id = ?",
+      res.lastInsertRowid
+    ))!;
+  });
+}
+
+export async function reviewBonusRequest(
+  db: DbExecutor,
+  household: Household,
+  requestId: number,
+  parentId: number,
+  action: "APPROVE" | "REJECT",
+  approvedCredits?: number,
+  parentNote?: string
+): Promise<BonusRequest> {
+  return withTransaction(db, async (tx) => {
+    const parent = await getProfileById(tx, household.id, parentId);
+    if (!parent || parent.role !== "PARENT") {
+      throw new EconomyError("Parent authorization required", 403);
+    }
+
+    const reqRow = await tx.get<BonusRequest>(
+      "SELECT * FROM bonus_requests WHERE id = ? AND household_id = ?",
+      requestId,
+      household.id
+    );
+
+    if (!reqRow) {
+      throw new EconomyError("Bonus request not found", 404);
+    }
+    if (reqRow.status !== "PENDING") {
+      throw new EconomyError("Bonus request has already been reviewed", 409);
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (action === "APPROVE") {
+      const award =
+        approvedCredits !== undefined
+          ? approvedCredits
+          : reqRow.requested_credits;
+      if (!Number.isInteger(award) || award <= 0) {
+        throw new EconomyError("Approved credits must be a positive integer", 400);
+      }
+
+      await tx.run(
+        `UPDATE bonus_requests
+         SET status = 'APPROVED', approved_credits = ?, parent_note = ?, reviewed_at = ?, reviewed_by = ?
+         WHERE id = ?`,
+        award,
+        parentNote?.trim() || null,
+        nowIso,
+        parentId,
+        reqRow.id
+      );
+
+      await tx.run(
+        `INSERT INTO credit_ledger (
+          household_id, kid_id, entry_type, available_delta, escrow_delta,
+          reference_type, reference_id, description
+        ) VALUES (?, ?, 'EARN', ?, 0, 'BONUS_REQUEST', ?, ?)`,
+        household.id,
+        reqRow.kid_id,
+        award,
+        reqRow.id,
+        `Bonus approved: ${reqRow.title}`
+      );
+    } else {
+      await tx.run(
+        `UPDATE bonus_requests
+         SET status = 'REJECTED', approved_credits = 0, parent_note = ?, reviewed_at = ?, reviewed_by = ?
+         WHERE id = ?`,
+        parentNote?.trim() || null,
+        nowIso,
+        parentId,
+        reqRow.id
+      );
+    }
+
+    return (await tx.get<BonusRequest>(
+      "SELECT * FROM bonus_requests WHERE id = ?",
+      reqRow.id
+    ))!;
+  });
+}
+
+export async function setKidBonusMute(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  parentId: number,
+  mute: boolean,
+  now: Date = new Date()
+): Promise<Profile> {
+  return withTransaction(db, async (tx) => {
+    const parent = await getProfileById(tx, household.id, parentId);
+    if (!parent || parent.role !== "PARENT") {
+      throw new EconomyError("Parent authorization required", 403);
+    }
+    const kid = await getProfileById(tx, household.id, kidId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+
+    const mutedUntil = mute
+      ? new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
+      : null;
+
+    await tx.run(
+      "UPDATE profiles SET bonus_muted_until = ? WHERE id = ? AND household_id = ?",
+      mutedUntil,
+      kidId,
+      household.id
+    );
+
+    return (await tx.get<Profile>(
+      "SELECT * FROM profiles WHERE id = ?",
+      kidId
+    ))!;
+  });
+}
+
+export async function createQuestRequest(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  input: {
+    title: string;
+    description?: string;
+    icon?: string;
+    category: QuestCategory;
+    suggested_cadence: QuestCadence;
+    suggested_scope: QuestScope;
+  }
+): Promise<QuestRequest> {
+  return withTransaction(db, async (tx) => {
+    const kid = await getProfileById(tx, household.id, kidId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+    const cleanTitle = input.title.trim();
+    if (!cleanTitle) {
+      throw new EconomyError("Please enter a habit or chore title", 400);
+    }
+
+    const res = await tx.run(
+      `INSERT INTO quest_requests (
+        household_id, kid_id, title, description, icon, category,
+        suggested_cadence, suggested_scope, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+      household.id,
+      kidId,
+      cleanTitle,
+      input.description?.trim() || "",
+      input.icon?.trim() || "⭐",
+      input.category === "HABIT" ? "HABIT" : "CHORE",
+      input.suggested_cadence,
+      input.suggested_scope
+    );
+
+    return (await tx.get<QuestRequest>(
+      "SELECT * FROM quest_requests WHERE id = ?",
+      res.lastInsertRowid
+    ))!;
+  });
+}
+
+export async function reviewQuestRequest(
+  db: DbExecutor,
+  household: Household,
+  requestId: number,
+  parentId: number,
+  action: "APPROVE" | "REJECT",
+  options?: {
+    credit_reward?: number;
+    verification_mode?: VerificationMode;
+    scope?: QuestScope;
+    cadence?: QuestCadence;
+    max_per_period?: number;
+    assigned_kid_id?: number | null;
+    parent_note?: string;
+  }
+): Promise<{ request: QuestRequest; createdQuest: Quest | null }> {
+  return withTransaction(db, async (tx) => {
+    const parent = await getProfileById(tx, household.id, parentId);
+    if (!parent || parent.role !== "PARENT") {
+      throw new EconomyError("Parent authorization required", 403);
+    }
+
+    const reqRow = await tx.get<QuestRequest>(
+      "SELECT * FROM quest_requests WHERE id = ? AND household_id = ?",
+      requestId,
+      household.id
+    );
+
+    if (!reqRow) {
+      throw new EconomyError("Quest suggestion not found", 404);
+    }
+    if (reqRow.status !== "PENDING") {
+      throw new EconomyError("Quest suggestion already reviewed", 409);
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (action === "REJECT") {
+      await tx.run(
+        `UPDATE quest_requests
+         SET status = 'REJECTED', parent_note = ?, reviewed_at = ?, reviewed_by = ?
+         WHERE id = ?`,
+        options?.parent_note?.trim() || null,
+        nowIso,
+        parentId,
+        reqRow.id
+      );
+
+      const updated = (await tx.get<QuestRequest>(
+        "SELECT * FROM quest_requests WHERE id = ?",
+        reqRow.id
+      ))!;
+      return { request: updated, createdQuest: null };
+    }
+
+    const reward = Number(options?.credit_reward);
+    if (!Number.isInteger(reward) || reward <= 0) {
+      throw new EconomyError("Please set a positive credit price", 400);
+    }
+    const maxPerPeriod = Number(options?.max_per_period ?? 1);
+    if (!Number.isInteger(maxPerPeriod) || maxPerPeriod <= 0) {
+      throw new EconomyError("Max per period must be at least 1", 400);
+    }
+
+    const verificationMode: VerificationMode =
+      options?.verification_mode === "AUTO_TRUST"
+        ? "AUTO_TRUST"
+        : "PARENT_APPROVAL";
+    const scope: QuestScope = options?.scope ?? reqRow.suggested_scope;
+    const cadence: QuestCadence = options?.cadence ?? reqRow.suggested_cadence;
+    const assignedKidId =
+      options?.assigned_kid_id !== undefined ? options.assigned_kid_id : null;
+
+    if (assignedKidId !== null) {
+      const assigned = await getProfileById(tx, household.id, assignedKidId);
+      if (!assigned || assigned.role !== "KID") {
+        throw new EconomyError("Assigned kid not found", 404);
+      }
+    }
+
+    const qRes = await tx.run(
+      `INSERT INTO quests (
+        household_id, title, description, icon, category, credit_reward,
+        verification_mode, scope, cadence, max_per_period, assigned_kid_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      household.id,
+      reqRow.title,
+      reqRow.description,
+      reqRow.icon,
+      reqRow.category,
+      reward,
+      verificationMode,
+      scope,
+      cadence,
+      maxPerPeriod,
+      assignedKidId
+    );
+
+    const questId = qRes.lastInsertRowid;
+
+    await tx.run(
+      `UPDATE quest_requests
+       SET status = 'APPROVED', created_quest_id = ?, parent_note = ?, reviewed_at = ?, reviewed_by = ?
+       WHERE id = ?`,
+      questId,
+      options?.parent_note?.trim() || null,
+      nowIso,
+      parentId,
+      reqRow.id
+    );
+
+    const updated = (await tx.get<QuestRequest>(
+      "SELECT * FROM quest_requests WHERE id = ?",
+      reqRow.id
+    ))!;
+    const createdQuest = (await tx.get<Quest>(
+      "SELECT * FROM quests WHERE id = ?",
+      questId
+    ))!;
+
+    return { request: updated, createdQuest };
+  });
+}
+
+export async function createRewardRequest(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  input: {
+    title: string;
+    description?: string;
+    icon?: string;
+    suggested_credits?: number | null;
+  }
+): Promise<RewardRequest> {
+  return withTransaction(db, async (tx) => {
+    const kid = await getProfileById(tx, household.id, kidId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+    const cleanTitle = input.title.trim();
+    if (!cleanTitle) {
+      throw new EconomyError("Please enter a reward name", 400);
+    }
+
+    let suggestedCredits: number | null = null;
+    if (
+      input.suggested_credits !== undefined &&
+      input.suggested_credits !== null
+    ) {
+      const parsed = Number(input.suggested_credits);
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        throw new EconomyError(
+          "Suggested credits must be a positive whole number",
+          400
+        );
+      }
+      suggestedCredits = parsed;
+    }
+
+    const res = await tx.run(
+      `INSERT INTO reward_requests (
+        household_id, kid_id, title, description, icon, suggested_credits, status
+      ) VALUES (?, ?, ?, ?, ?, ?, 'PENDING')`,
+      household.id,
+      kidId,
+      cleanTitle,
+      input.description?.trim() || "",
+      input.icon?.trim() || "🎁",
+      suggestedCredits
+    );
+
+    return (await tx.get<RewardRequest>(
+      "SELECT * FROM reward_requests WHERE id = ?",
+      res.lastInsertRowid
+    ))!;
+  });
+}
+
+export async function reviewRewardRequest(
+  db: DbExecutor,
+  household: Household,
+  requestId: number,
+  parentId: number,
+  action: "APPROVE" | "REJECT",
+  options?: {
+    credit_cost?: number;
+    stock?: number | null;
+    title?: string;
+    description?: string;
+    icon?: string;
+    parent_note?: string;
+  }
+): Promise<{ request: RewardRequest; createdReward: Reward | null }> {
+  return withTransaction(db, async (tx) => {
+    const parent = await getProfileById(tx, household.id, parentId);
+    if (!parent || parent.role !== "PARENT") {
+      throw new EconomyError("Parent authorization required", 403);
+    }
+
+    const reqRow = await tx.get<RewardRequest>(
+      "SELECT * FROM reward_requests WHERE id = ? AND household_id = ?",
+      requestId,
+      household.id
+    );
+
+    if (!reqRow) {
+      throw new EconomyError("Reward request not found", 404);
+    }
+    if (reqRow.status !== "PENDING") {
+      throw new EconomyError("Reward request already reviewed", 409);
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (action === "REJECT") {
+      await tx.run(
+        `UPDATE reward_requests
+         SET status = 'REJECTED', parent_note = ?, reviewed_at = ?, reviewed_by = ?
+         WHERE id = ?`,
+        options?.parent_note?.trim() || null,
+        nowIso,
+        parentId,
+        reqRow.id
+      );
+
+      const updated = (await tx.get<RewardRequest>(
+        "SELECT * FROM reward_requests WHERE id = ?",
+        reqRow.id
+      ))!;
+      return { request: updated, createdReward: null };
+    }
+
+    const cost = Number(options?.credit_cost);
+    if (!Number.isInteger(cost) || cost <= 0) {
+      throw new EconomyError("Please set a positive credit price", 400);
+    }
+
+    let stockVal: number | null = null;
+    if (options?.stock !== undefined && options.stock !== null) {
+      const parsedStock = Number(options.stock);
+      if (!Number.isInteger(parsedStock) || parsedStock <= 0) {
+        throw new EconomyError("Stock must be a positive integer or empty", 400);
+      }
+      stockVal = parsedStock;
+    }
+
+    const rewardTitle = options?.title?.trim() || reqRow.title;
+    const rewardDesc =
+      options?.description !== undefined
+        ? options.description.trim()
+        : reqRow.description;
+    const rewardIcon = options?.icon?.trim() || reqRow.icon || "🎁";
+
+    const rRes = await tx.run(
+      `INSERT INTO rewards (
+        household_id, title, description, icon, type, credit_cost, stock, is_active
+      ) VALUES (?, ?, ?, ?, 'ITEM_OR_PRIVILEGE', ?, ?, 1)`,
+      household.id,
+      rewardTitle,
+      rewardDesc,
+      rewardIcon,
+      cost,
+      stockVal
+    );
+
+    const rewardId = rRes.lastInsertRowid;
+
+    await tx.run(
+      `UPDATE reward_requests
+       SET status = 'APPROVED', created_reward_id = ?, parent_note = ?, reviewed_at = ?, reviewed_by = ?
+       WHERE id = ?`,
+      rewardId,
+      options?.parent_note?.trim() || null,
+      nowIso,
+      parentId,
+      reqRow.id
+    );
+
+    const updated = (await tx.get<RewardRequest>(
+      "SELECT * FROM reward_requests WHERE id = ?",
+      reqRow.id
+    ))!;
+    const createdReward = (await tx.get<Reward>(
+      "SELECT * FROM rewards WHERE id = ?",
+      rewardId
+    ))!;
+
+    return { request: updated, createdReward };
+  });
+}
+
+export async function sendFamilyMessage(
+  db: DbExecutor,
+  household: Household,
+  sender: Profile,
+  channelType: MessageChannelType,
+  body: string,
+  recipientId?: number | null
+): Promise<FamilyMessage> {
+  return withTransaction(db, async (tx) => {
+    const cleanBody = body.trim();
+    if (!cleanBody) {
+      throw new EconomyError("Message cannot be empty", 400);
+    }
+    if (cleanBody.length > 1000) {
+      throw new EconomyError("Message is too long (max 1000 characters)", 400);
+    }
+
+    if (channelType === "GROUP") {
+      const res = await tx.run(
+        `INSERT INTO messages (household_id, sender_id, channel_type, recipient_id, body)
+         VALUES (?, ?, 'GROUP', NULL, ?)`,
+        household.id,
+        sender.id,
+        cleanBody
+      );
+      return (await tx.get<FamilyMessage>(
+        "SELECT * FROM messages WHERE id = ?",
+        res.lastInsertRowid
+      ))!;
+    }
+
+    if (!recipientId || recipientId === sender.id) {
+      throw new EconomyError("Choose a valid person to message", 400);
+    }
+
+    const recipient = await getProfileById(tx, household.id, recipientId);
+    if (!recipient) {
+      throw new EconomyError("Recipient not found", 404);
+    }
+
+    // Kids can message Parents directly (or reply to Parents), not siblings directly
+    if (sender.role === "KID" && recipient.role !== "PARENT") {
+      throw new EconomyError(
+        "Kids can message the Family Group or any Parent directly",
+        403
+      );
+    }
+
+    const res = await tx.run(
+      `INSERT INTO messages (household_id, sender_id, channel_type, recipient_id, body)
+       VALUES (?, ?, 'DIRECT', ?, ?)`,
+      household.id,
+      sender.id,
+      recipient.id,
+      cleanBody
+    );
+
+    return (await tx.get<FamilyMessage>(
+      "SELECT * FROM messages WHERE id = ?",
+      res.lastInsertRowid
+    ))!;
+  });
+}
+
+export async function getThreadMessages(
+  db: DbExecutor,
+  household: Household,
+  viewer: Profile,
+  channelType: MessageChannelType,
+  peerId?: number | null
+): Promise<
+  (FamilyMessage & {
+    sender_name: string;
+    sender_avatar: string;
+    sender_role: string;
+  })[]
+> {
+  if (channelType === "GROUP") {
+    return db.all<
+      FamilyMessage & {
+        sender_name: string;
+        sender_avatar: string;
+        sender_role: string;
+      }
+    >(
+      `SELECT m.*, p.name AS sender_name, p.avatar_emoji AS sender_avatar, p.role AS sender_role
+       FROM messages m
+       JOIN profiles p ON p.id = m.sender_id
+       WHERE m.household_id = ? AND m.channel_type = 'GROUP'
+       ORDER BY m.id ASC
+       LIMIT 200`,
+      household.id
+    );
+  }
+
+  if (!peerId) {
+    throw new EconomyError("peerId is required for direct messages", 400);
+  }
+  const peer = await getProfileById(db, household.id, peerId);
+  if (!peer) {
+    throw new EconomyError("Conversation partner not found", 404);
+  }
+  if (viewer.role === "KID" && peer.role !== "PARENT") {
+    throw new EconomyError(
+      "Kids can only view direct messages with Parents",
+      403
+    );
+  }
+
+  return db.all<
+    FamilyMessage & {
+      sender_name: string;
+      sender_avatar: string;
+      sender_role: string;
+    }
+  >(
+    `SELECT m.*, p.name AS sender_name, p.avatar_emoji AS sender_avatar, p.role AS sender_role
+     FROM messages m
+     JOIN profiles p ON p.id = m.sender_id
+     WHERE m.household_id = ?
+       AND m.channel_type = 'DIRECT'
+       AND ((m.sender_id = ? AND m.recipient_id = ?) OR (m.sender_id = ? AND m.recipient_id = ?))
+     ORDER BY m.id ASC
+     LIMIT 200`,
+    household.id,
+    viewer.id,
+    peer.id,
+    peer.id,
+    viewer.id
+  );
+}

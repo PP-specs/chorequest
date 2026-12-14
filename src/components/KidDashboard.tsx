@@ -1,0 +1,2354 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  ArrowUp,
+  Camera,
+  CheckCircle2,
+  Clock,
+  Coins,
+  Flame,
+  Gift,
+  HandHeart,
+  History,
+  ImagePlus,
+  Laptop,
+  Lightbulb,
+  Lock,
+  MessageCircle,
+  Pencil,
+  ShoppingBag,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  VolumeX,
+  XCircle,
+} from "lucide-react";
+import CustomIconPicker from "@/components/CustomIconPicker";
+import FamilyMessages from "@/components/FamilyMessages";
+import Modal from "@/components/Modal";
+import PhotoAttachments from "@/components/PhotoAttachments";
+import PiggyBank from "@/components/PiggyBank";
+import {
+  formatCompletedDateTime,
+  formatMoney,
+  parseQuestPhotos,
+  previewCashMinor,
+  type KidDashboardData,
+} from "@/lib/client-types";
+import { compressImageFileToDataUrl } from "@/lib/photo-utils";
+import { useDeviceProfile } from "@/lib/device";
+import type { QuestWithProgress, Reward } from "@/db/types";
+
+type Tab = "quests" | "shop" | "messages" | "purchases";
+
+const SUGGEST_ICONS = ["📚", "🧹", "🛏️", "🪴", "🦷", "🛁", "💧", "🐶", "🎹", "⭐"];
+const REWARD_REQUEST_ICONS = ["🎁", "🎮", "🍕", "🍦", "🚲", "🎬", "🎨", "🧸", "🎧", "⚽"];
+const KID_AVATARS = ["🦊", "🐼", "🦁", "🦄", "🐸", "🚀", "🌟", "🦖"];
+
+export default function KidDashboard() {
+  const router = useRouter();
+  const { isPhone } = useDeviceProfile();
+  const [data, setData] = useState<KidDashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<Tab>("quests");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [cashCreditsMap, setCashCreditsMap] = useState<Record<number, string>>(
+    {}
+  );
+
+  // Scroll-triggered slow coin drop & counter count-up state
+  const heroRef = useRef<HTMLElement | null>(null);
+  const [isHeroVisible, setIsHeroVisible] = useState(false);
+  const [displayedCredits, setDisplayedCredits] = useState<number | null>(null);
+  const displayedCreditsRef = useRef<number | null>(null);
+  const [pendingDrop, setPendingDrop] = useState(0);
+  const [dropTrigger, setDropTrigger] = useState(0);
+  const [droppedAmount, setDroppedAmount] = useState(0);
+  const [pendingSpend, setPendingSpend] = useState(0);
+  const [breakTrigger, setBreakTrigger] = useState(0);
+  const [breakFromCredits, setBreakFromCredits] = useState(0);
+  const [breakToCredits, setBreakToCredits] = useState(0);
+  const [upgradeTrigger, setUpgradeTrigger] = useState(0);
+  const [upgradeFromCredits, setUpgradeFromCredits] = useState(0);
+  const [upgradeToCredits, setUpgradeToCredits] = useState(0);
+  const [animCycle, setAnimCycle] = useState(0);
+  const animTimerRef = useRef<number | null>(null);
+  const isAnimatingRef = useRef(false);
+
+  // Custom icon modal
+  const [iconModalOpen, setIconModalOpen] = useState(false);
+  const [customIcon, setCustomIcon] = useState("🦊");
+
+  // Bonus credit request modal
+  const [bonusOpen, setBonusOpen] = useState(false);
+  const [bonusTitle, setBonusTitle] = useState("");
+  const [bonusCredits, setBonusCredits] = useState("15");
+  const [bonusReason, setBonusReason] = useState("");
+
+  // Suggest new habit/chore modal
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [suggestTitle, setSuggestTitle] = useState("");
+  const [suggestDesc, setSuggestDesc] = useState("");
+  const [suggestIcon, setSuggestIcon] = useState("⭐");
+  const [suggestCategory, setSuggestCategory] = useState<"HABIT" | "CHORE">(
+    "HABIT"
+  );
+  const [suggestCadence, setSuggestCadence] = useState<
+    "DAILY" | "WEEKLY" | "ONE_TIME"
+  >("DAILY");
+  const [suggestScope, setSuggestScope] = useState<
+    "PERSONAL" | "HOUSEHOLD_SHARED"
+  >("PERSONAL");
+
+  // Request new reward modal
+  const [rewardReqOpen, setRewardReqOpen] = useState(false);
+  const [rewardReqTitle, setRewardReqTitle] = useState("");
+  const [rewardReqDesc, setRewardReqDesc] = useState("");
+  const [rewardReqIcon, setRewardReqIcon] = useState("🎁");
+  const [rewardReqCredits, setRewardReqCredits] = useState("");
+
+  // Quest check-in modal (optional comment for all quests, compulsory photo for parent check-in)
+  const [checkInQuest, setCheckInQuest] = useState<QuestWithProgress | null>(
+    null
+  );
+  const [checkInComment, setCheckInComment] = useState("");
+  const [checkInPhotos, setCheckInPhotos] = useState<string[]>([]);
+  const [checkInError, setCheckInError] = useState<string | null>(null);
+  const [compressingPhotos, setCompressingPhotos] = useState(false);
+
+  const updateDisplayed = useCallback((val: number) => {
+    displayedCreditsRef.current = val;
+    setDisplayedCredits(val);
+  }, []);
+
+  const syncCreditsState = useCallback(
+    (kidId: number, actualCredits: number) => {
+      if (isAnimatingRef.current) return;
+
+      const key = `chorequest_seen_credits_${kidId}`;
+      let seenRaw: string | null = null;
+      try {
+        seenRaw = sessionStorage.getItem(key);
+      } catch {
+        seenRaw = null;
+      }
+
+      if (seenRaw === null) {
+        try {
+          sessionStorage.setItem(key, String(actualCredits));
+        } catch {
+          // ignore
+        }
+        updateDisplayed(actualCredits);
+        setPendingDrop(0);
+        setPendingSpend(0);
+        return;
+      }
+
+      const seen = Number(seenRaw);
+      if (Number.isNaN(seen)) {
+        updateDisplayed(actualCredits);
+        setPendingDrop(0);
+        setPendingSpend(0);
+        return;
+      }
+
+      if (actualCredits > seen) {
+        if (displayedCreditsRef.current === null) {
+          updateDisplayed(seen);
+        }
+        setPendingDrop(actualCredits - seen);
+        setPendingSpend(0);
+      } else if (actualCredits < seen) {
+        if (displayedCreditsRef.current === null) {
+          updateDisplayed(seen);
+        }
+        setPendingSpend(seen - actualCredits);
+        setPendingDrop(0);
+      } else if (displayedCreditsRef.current === null) {
+        updateDisplayed(actualCredits);
+      }
+    },
+    [updateDisplayed]
+  );
+
+  const loadDashboard = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const res = await fetch("/api/dashboard", {
+          cache: "no-store",
+          signal,
+        });
+        if (signal?.aborted) return;
+        if (res.status === 401) {
+          router.replace("/");
+          return;
+        }
+        const json = await res.json();
+        if (signal?.aborted) return;
+        if (!res.ok) {
+          setBanner({ type: "error", text: json.error || "Failed to load" });
+          return;
+        }
+        if (json.role !== "KID") {
+          router.replace("/parent");
+          return;
+        }
+        const typed = json as KidDashboardData;
+        setData(typed);
+        setCustomIcon(typed.profile.avatar_emoji);
+        syncCreditsState(typed.profile.id, typed.wallet.available_credits);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setBanner({ type: "error", text: "Network error loading dashboard" });
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [router, syncCreditsState]
+  );
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetch("/api/dashboard", { cache: "no-store", signal: ctrl.signal })
+      .then(async (res) => {
+        if (ctrl.signal.aborted) return;
+        if (res.status === 401) {
+          router.replace("/");
+          return;
+        }
+        const json = await res.json();
+        if (ctrl.signal.aborted) return;
+        if (!res.ok) {
+          setBanner({ type: "error", text: json.error || "Failed to load" });
+          return;
+        }
+        if (json.role !== "KID") {
+          router.replace("/parent");
+          return;
+        }
+        const typed = json as KidDashboardData;
+        setData(typed);
+        setCustomIcon(typed.profile.avatar_emoji);
+        syncCreditsState(typed.profile.id, typed.wallet.available_credits);
+      })
+      .catch((err) => {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setBanner({ type: "error", text: "Network error loading dashboard" });
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [router, syncCreditsState]);
+
+  // Observe whether Credits Hero is visible in viewport
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          setIsHeroVisible(entry.isIntersecting);
+        }
+      },
+      { threshold: 0.65 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [loading]);
+
+  // Trigger slow coin drop + slow counter count-up ONLY when Credits Hero is visible
+  useEffect(() => {
+    if (!data || !isHeroVisible || pendingDrop <= 0 || isAnimatingRef.current) {
+      return;
+    }
+
+    const target = data.wallet.available_credits;
+    const start = displayedCreditsRef.current ?? target - pendingDrop;
+    const delta = target - start;
+    if (delta <= 0) return;
+
+    const kidId = data.profile.id;
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const timer = window.setTimeout(() => {
+      isAnimatingRef.current = true;
+      setPendingDrop(0);
+
+      if (prefersReduced) {
+        try {
+          sessionStorage.setItem(
+            `chorequest_seen_credits_${kidId}`,
+            String(target)
+          );
+        } catch {
+          // ignore
+        }
+        updateDisplayed(target);
+        isAnimatingRef.current = false;
+        return;
+      }
+
+      const crossesToVault = start < 500 && target >= 500;
+      if (crossesToVault) {
+        setUpgradeFromCredits(start);
+        setUpgradeToCredits(target);
+        setUpgradeTrigger((t) => t + 1);
+      } else {
+        setDroppedAmount(delta);
+        setDropTrigger((t) => t + 1);
+      }
+
+      if (animTimerRef.current) clearInterval(animTimerRef.current);
+      const durationMs = crossesToVault ? 4900 : 2000;
+      const startTime = performance.now();
+
+      animTimerRef.current = window.setInterval(() => {
+        const progress = Math.min(1, (performance.now() - startTime) / durationMs);
+        const countProgress = crossesToVault
+          ? progress < 0.24
+            ? 0
+            : Math.min(1, (progress - 0.24) / 0.72)
+          : progress;
+        const eased = 1 - Math.pow(1 - countProgress, 2.2);
+        updateDisplayed(Math.round(start + delta * eased));
+        if (progress >= 1) {
+          if (animTimerRef.current) {
+            clearInterval(animTimerRef.current);
+            animTimerRef.current = null;
+          }
+          try {
+            sessionStorage.setItem(
+              `chorequest_seen_credits_${kidId}`,
+              String(target)
+            );
+          } catch {
+            // ignore
+          }
+          updateDisplayed(target);
+          isAnimatingRef.current = false;
+          setAnimCycle((c) => c + 1);
+        }
+      }, 32);
+    }, 90);
+
+    return () => clearTimeout(timer);
+  }, [data, isHeroVisible, pendingDrop, animCycle, updateDisplayed]);
+
+  // Trigger 4.0s piggy/vault break animation & count-down ONLY when Credits Hero is visible
+  useEffect(() => {
+    if (!data || !isHeroVisible || pendingSpend <= 0 || isAnimatingRef.current) {
+      return;
+    }
+
+    const target = data.wallet.available_credits;
+    const start = displayedCreditsRef.current ?? target + pendingSpend;
+    const diff = start - target;
+    if (diff <= 0) return;
+
+    const kidId = data.profile.id;
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const timer = window.setTimeout(() => {
+      isAnimatingRef.current = true;
+      setPendingSpend(0);
+
+      if (prefersReduced) {
+        try {
+          sessionStorage.setItem(
+            `chorequest_seen_credits_${kidId}`,
+            String(target)
+          );
+        } catch {
+          // ignore
+        }
+        updateDisplayed(target);
+        isAnimatingRef.current = false;
+        return;
+      }
+
+      const crossesToPiggy = start >= 500 && target < 500;
+      if (crossesToPiggy) {
+        setBreakFromCredits(start);
+        setBreakToCredits(target);
+        setBreakTrigger((t) => t + 1);
+      }
+
+      if (animTimerRef.current) clearInterval(animTimerRef.current);
+      const durationMs = crossesToPiggy ? 4650 : 1400;
+      const startTime = performance.now();
+
+      animTimerRef.current = window.setInterval(() => {
+        const progress = Math.min(
+          1,
+          (performance.now() - startTime) / durationMs
+        );
+        const countProgress = crossesToPiggy
+          ? progress < 0.22
+            ? 0
+            : Math.min(1, (progress - 0.22) / 0.72)
+          : progress;
+        const eased = 1 - Math.pow(1 - countProgress, 2);
+        updateDisplayed(Math.round(start - diff * eased));
+        if (progress >= 1) {
+          if (animTimerRef.current) {
+            clearInterval(animTimerRef.current);
+            animTimerRef.current = null;
+          }
+          try {
+            sessionStorage.setItem(
+              `chorequest_seen_credits_${kidId}`,
+              String(target)
+            );
+          } catch {
+            // ignore
+          }
+          updateDisplayed(target);
+          isAnimatingRef.current = false;
+          setAnimCycle((c) => c + 1);
+        }
+      }, 32);
+    }, 90);
+
+    return () => clearTimeout(timer);
+  }, [data, isHeroVisible, pendingSpend, animCycle, updateDisplayed]);
+
+  useEffect(() => {
+    return () => {
+      if (animTimerRef.current) clearInterval(animTimerRef.current);
+    };
+  }, []);
+
+  async function handleSwitchProfile() {
+    await fetch("/api/session", { method: "DELETE" });
+    router.push("/");
+  }
+
+  async function handleSaveCustomIcon(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = customIcon.trim();
+    if (!cleaned) return;
+    setBusyId("save-icon");
+    try {
+      const res = await fetch("/api/profiles/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatar_emoji: cleaned }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "error", text: json.error || "Could not update icon" });
+        return;
+      }
+      setIconModalOpen(false);
+      setBanner({ type: "success", text: "Updated your custom icon!" });
+      await loadDashboard();
+    } catch {
+      setBanner({ type: "error", text: "Network error updating icon" });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function openCheckInModal(quest: QuestWithProgress) {
+    setCheckInQuest(quest);
+    setCheckInComment("");
+    setCheckInPhotos([]);
+    setCheckInError(null);
+  }
+
+  async function handleSelectCheckInFiles(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    const remaining = 3 - checkInPhotos.length;
+    if (remaining <= 0) {
+      setCheckInError("You can attach up to 3 photos.");
+      return;
+    }
+
+    setCheckInError(null);
+    setCompressingPhotos(true);
+    try {
+      const processed: string[] = [];
+      for (const file of files.slice(0, remaining)) {
+        const compressed = await compressImageFileToDataUrl(file);
+        processed.push(compressed);
+      }
+      setCheckInPhotos((prev) => [...prev, ...processed].slice(0, 3));
+    } catch (err) {
+      setCheckInError(
+        err instanceof Error ? err.message : "Could not process selected photo"
+      );
+    } finally {
+      setCompressingPhotos(false);
+    }
+  }
+
+  async function handleSubmitCheckIn(e: React.FormEvent) {
+    e.preventDefault();
+    if (!checkInQuest) return;
+    if (
+      checkInQuest.verification_mode === "PARENT_APPROVAL" &&
+      checkInPhotos.length === 0
+    ) {
+      setCheckInError("Please attach at least one photo for parent check-in.");
+      return;
+    }
+
+    setBusyId(`quest-${checkInQuest.id}`);
+    setCheckInError(null);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/quests/${checkInQuest.id}/log`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          note: checkInComment.trim() || undefined,
+          photos: checkInPhotos,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setCheckInError(json.error || "Could not log quest");
+        return;
+      }
+      const completedQuest = checkInQuest;
+      setCheckInQuest(null);
+      setCheckInComment("");
+      setCheckInPhotos([]);
+      setBanner({
+        type: "success",
+        text:
+          completedQuest.verification_mode === "AUTO_TRUST"
+            ? isHeroVisible
+              ? `Awesome! +${completedQuest.credit_reward} credits earned — dropping into your Piggy Bank!`
+              : `Awesome! +${completedQuest.credit_reward} credits earned — scroll up to drop them into your Piggy Bank!`
+            : `Submitted "${completedQuest.title}" with photo proof for parent check-in!`,
+      });
+      await loadDashboard();
+    } catch {
+      setCheckInError("Failed to log quest");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSubmitBonus(e: React.FormEvent) {
+    e.preventDefault();
+    setBusyId("bonus-submit");
+    setBanner(null);
+    try {
+      const res = await fetch("/api/bonus-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: bonusTitle,
+          requestedCredits: Number(bonusCredits),
+          reason: bonusReason,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({
+          type: "error",
+          text: json.error || "Could not send bonus request",
+        });
+        return;
+      }
+      setBonusOpen(false);
+      setBonusTitle("");
+      setBonusReason("");
+      setBanner({
+        type: "success",
+        text: `Asked your parent for +${bonusCredits} bonus credits!`,
+      });
+      await loadDashboard();
+    } catch {
+      setBanner({ type: "error", text: "Network error sending bonus request" });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSubmitQuestSuggestion(e: React.FormEvent) {
+    e.preventDefault();
+    setBusyId("suggest-submit");
+    setBanner(null);
+    try {
+      const res = await fetch("/api/quest-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: suggestTitle,
+          description: suggestDesc,
+          icon: suggestIcon.trim() || "⭐",
+          category: suggestCategory,
+          suggested_cadence: suggestCadence,
+          suggested_scope: suggestScope,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({
+          type: "error",
+          text: json.error || "Could not send suggestion",
+        });
+        return;
+      }
+      setSuggestOpen(false);
+      setSuggestTitle("");
+      setSuggestDesc("");
+      setBanner({
+        type: "success",
+        text: `Suggested "${suggestTitle}"! Your parent can now set its credit price.`,
+      });
+      await loadDashboard();
+    } catch {
+      setBanner({ type: "error", text: "Network error sending suggestion" });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSubmitRewardRequest(e: React.FormEvent) {
+    e.preventDefault();
+    setBusyId("reward-req-submit");
+    setBanner(null);
+    try {
+      const res = await fetch("/api/reward-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: rewardReqTitle,
+          description: rewardReqDesc,
+          icon: rewardReqIcon.trim() || "🎁",
+          suggested_credits: rewardReqCredits.trim()
+            ? Number(rewardReqCredits)
+            : null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({
+          type: "error",
+          text: json.error || "Could not send reward request",
+        });
+        return;
+      }
+      const submittedTitle = rewardReqTitle;
+      setRewardReqOpen(false);
+      setRewardReqTitle("");
+      setRewardReqDesc("");
+      setRewardReqIcon("🎁");
+      setRewardReqCredits("");
+      setBanner({
+        type: "success",
+        text: `Requested "${submittedTitle}"! Your parent can now add it to the Reward Shop.`,
+      });
+      await loadDashboard();
+    } catch {
+      setBanner({ type: "error", text: "Network error requesting reward" });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleBuyReward(reward: Reward) {
+    setBusyId(`buy-${reward.id}`);
+    setBanner(null);
+    const minCash = data?.household.min_cashout_credits || 100;
+    const customCredits =
+      reward.type === "CASH_OUT"
+        ? Number(
+            cashCreditsMap[reward.id] ?? Math.max(reward.credit_cost, minCash)
+          )
+        : undefined;
+    try {
+      const res = await fetch("/api/redemptions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rewardId: reward.id, customCredits }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "error", text: json.error || "Purchase failed" });
+        return;
+      }
+      setBanner({
+        type: "success",
+        text: `Requested "${reward.title}"! Credits are held in escrow until you receive it and tick Done.`,
+      });
+      await loadDashboard();
+    } catch {
+      setBanner({ type: "error", text: "Network error purchasing reward" });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRedemptionAction(
+    redemptionId: number,
+    action: "CONFIRM_RECEIVED" | "CANCEL"
+  ) {
+    setBusyId(`red-${redemptionId}`);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/redemptions/${redemptionId}/action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "error", text: json.error || "Action failed" });
+        return;
+      }
+      setBanner({
+        type: "success",
+        text:
+          action === "CONFIRM_RECEIVED"
+            ? "Confirmed received! Credits finalized from escrow."
+            : "Purchase cancelled and credits returned to your wallet.",
+      });
+      await loadDashboard();
+    } catch {
+      setBanner({ type: "error", text: "Failed to update purchase" });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  if (loading || !data) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <div className="text-4xl animate-bounce">🚀</div>
+          <p className="text-slate-300 font-medium">Loading your quests...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const {
+    household,
+    profile,
+    isBonusMuted,
+    wallet,
+    quests,
+    rewards,
+    redemptions,
+    bonusRequests,
+    questRequests,
+    rewardRequests,
+    messagePeers,
+    recentLogs,
+  } = data;
+
+  const shownCredits =
+    displayedCredits !== null ? displayedCredits : wallet.available_credits;
+  const shownMoneyMinor = previewCashMinor(
+    Math.max(0, shownCredits),
+    household.rate_credits,
+    household.rate_money_minor
+  );
+
+  const habits = quests.filter((q) => q.category === "HABIT");
+  const chores = quests.filter((q) => q.category === "CHORE");
+  const activeRedemptions = redemptions.filter(
+    (r) => r.status === "REQUESTED" || r.status === "PARENT_DELIVERED"
+  );
+  const pendingBonuses = bonusRequests.filter((b) => b.status === "PENDING");
+  const pendingRewardReqs = rewardRequests.filter(
+    (rr) => rr.status === "PENDING"
+  );
+
+  return (
+    <div className={`min-h-screen ${isPhone ? "pb-28" : "pb-20"}`}>
+      <header className="sticky top-0 z-30 bg-slate-950/85 backdrop-blur-xl border-b border-white/10 pt-[env(safe-area-inset-top)]">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setCustomIcon(profile.avatar_emoji);
+              setIconModalOpen(true);
+            }}
+            className="flex items-center gap-2.5 sm:gap-3 min-w-0 group text-left rounded-2xl p-1 -m-1 hover:bg-white/5 transition"
+            title="Click to customize your icon"
+            aria-label="Customize your profile icon"
+          >
+            <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-indigo-500/25 to-amber-500/20 border border-white/15 flex items-center justify-center text-2xl shrink-0 group-hover:scale-105 transition">
+              {profile.avatar_emoji}
+              <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-slate-900 border border-white/20 flex items-center justify-center">
+                <Pencil className="w-2.5 h-2.5 text-amber-300" />
+              </span>
+            </div>
+            <div className="min-w-0">
+              <div className="font-bold text-white leading-tight truncate flex items-center gap-1.5">
+                <span className="truncate">Hi, {profile.name}!</span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-white/10 text-indigo-200 border border-white/10 shrink-0">
+                  {isPhone ? (
+                    <Smartphone className="w-2.5 h-2.5 text-amber-300" />
+                  ) : (
+                    <Laptop className="w-2.5 h-2.5 text-amber-300" />
+                  )}
+                  <span className="hidden xs:inline">
+                    {isPhone ? "Mobile" : "Laptop"}
+                  </span>
+                </span>
+              </div>
+              <div className="text-xs text-slate-400 truncate">
+                {household.icon || "🏆"} {household.name}
+              </div>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!isPhone && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSuggestOpen(true)}
+                  aria-label="Suggest a habit or chore"
+                  title="Suggest a habit or chore"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-bold text-emerald-300 transition"
+                >
+                  <Lightbulb className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Suggest Quest</span>
+                </button>
+                {isBonusMuted ? (
+                  <span
+                    title={
+                      profile.bonus_muted_until
+                        ? `Paused until ${new Date(profile.bonus_muted_until).toLocaleString()}`
+                        : "Paused by parent"
+                    }
+                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/30 text-xs font-semibold text-amber-200"
+                  >
+                    <VolumeX className="w-3.5 h-3.5" />
+                    Bonus Paused
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setBonusOpen(true)}
+                    aria-label="Ask for bonus credits"
+                    title="Ask for bonus credits"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-xs font-bold text-indigo-200 transition"
+                  >
+                    <HandHeart className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Ask Bonus</span>
+                  </button>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              onClick={handleSwitchProfile}
+              aria-label="Switch profile"
+              title="Switch profile"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/15 bg-slate-900/70 hover:bg-slate-800 text-xs font-semibold text-slate-200 transition"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span className={isPhone ? "" : "hidden sm:inline"}>
+                {isPhone ? "Switch" : "Switch Profile"}
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Scroll-up pill when new credits or spend-break animation is waiting off-screen */}
+      {!isHeroVisible && (pendingDrop > 0 || pendingSpend > 0) && (
+        <div className="fixed top-[66px] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] animate-fade-slide-up">
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full text-slate-950 text-xs font-extrabold shadow-xl text-center leading-tight transition ${
+              pendingSpend > 0
+                ? "bg-rose-400 hover:bg-rose-300 shadow-rose-500/30"
+                : "bg-amber-400 hover:bg-amber-300 shadow-amber-500/30"
+            }`}
+          >
+            <ArrowUp className="w-3.5 h-3.5 animate-bounce shrink-0" />
+            <span className="truncate max-w-[78vw] sm:max-w-none">
+              {pendingSpend > 0
+                ? shownCredits >= 500 && wallet.available_credits < 500
+                  ? `-${pendingSpend} Credits Spent! Vault Break Ready — Scroll up`
+                  : `-${pendingSpend} Credits Spent! Scroll up`
+                : shownCredits < 500 && wallet.available_credits >= 500
+                  ? `+${pendingDrop} Credits! Vault Unlock Ready — Scroll up`
+                  : `+${pendingDrop} Credits Ready! Scroll up`}
+            </span>
+          </button>
+        </div>
+      )}
+
+      <main className="max-w-5xl mx-auto px-3.5 sm:px-4 pt-4 sm:pt-6 space-y-4 sm:space-y-6">
+        {/* Wallet Hero + Right-Anchored 3D Piggy Bank / 3D Infinite Vault */}
+        <section
+          id="credits-hero"
+          ref={heroRef}
+          className={`relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900/95 via-indigo-950/90 to-slate-900/95 border border-white/15 shadow-2xl shadow-black/50 backdrop-blur-xl ${
+            isPhone ? "p-4 space-y-4" : "p-5 sm:p-7"
+          }`}
+        >
+          <div
+            className={
+              isPhone
+                ? "space-y-4"
+                : "grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] items-center gap-6"
+            }
+          >
+            <div className={isPhone ? "flex items-center justify-between gap-2" : "space-y-5 min-w-0"}>
+              <div className={`space-y-1 ${isPhone ? "min-w-0 flex-1 text-left" : "text-center md:text-left"}`}>
+                <div
+                  className={`text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-indigo-200 flex items-center gap-1.5 ${
+                    isPhone ? "justify-start" : "justify-center md:justify-start"
+                  }`}
+                >
+                  <Coins className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-yellow-300 shrink-0" />
+                  Available Credits
+                </div>
+                <div
+                  className={`${
+                    isPhone ? "text-4xl" : "text-5xl sm:text-6xl"
+                  } font-extrabold tracking-tight tabular-nums text-yellow-300 drop-shadow-[0_0_18px_rgba(253,224,71,0.25)]`}
+                >
+                  {shownCredits}
+                </div>
+                <div className="text-xs sm:text-sm text-slate-300 tabular-nums">
+                  Worth{" "}
+                  <strong className="text-white inline-block min-w-[3.5rem] sm:min-w-[4.5rem] tabular-nums">
+                    {formatMoney(shownMoneyMinor, household.currency_symbol)}
+                  </strong>
+                  {!isPhone && (
+                    <span className="text-slate-400">
+                      {" "}
+                      ({household.rate_credits} ={" "}
+                      {formatMoney(
+                        household.rate_money_minor,
+                        household.currency_symbol
+                      )}
+                      )
+                    </span>
+                  )}
+                </div>
+                {isPhone && (
+                  <div className="text-[10px] text-slate-400 tabular-nums">
+                    {household.rate_credits} cr ={" "}
+                    {formatMoney(
+                      household.rate_money_minor,
+                      household.currency_symbol
+                    )}
+                  </div>
+                )}
+                {wallet.available_credits < 0 && (
+                  <div className="inline-flex items-center gap-1.5 mt-1.5 bg-rose-500/20 border border-rose-400/35 rounded-xl px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-rose-200">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    Credit Debt: Earn {Math.abs(wallet.available_credits)} credits back!
+                  </div>
+                )}
+              </div>
+
+              {isPhone && (
+                <div className="flex items-center justify-end shrink-0">
+                  <PiggyBank
+                    credits={shownCredits}
+                    moneyMinor={shownMoneyMinor}
+                    currencySymbol={household.currency_symbol}
+                    dropTrigger={dropTrigger}
+                    droppedAmount={droppedAmount}
+                    breakTrigger={breakTrigger}
+                    breakFromCredits={breakFromCredits}
+                    breakToCredits={breakToCredits}
+                    upgradeTrigger={upgradeTrigger}
+                    upgradeFromCredits={upgradeFromCredits}
+                    upgradeToCredits={upgradeToCredits}
+                  />
+                </div>
+              )}
+
+              {!isPhone && (
+                <div className="grid grid-cols-2 gap-3 max-w-md mx-auto md:mx-0">
+                  <div className="rounded-2xl bg-slate-950/60 p-3.5 sm:p-4 border border-white/10">
+                    <div className="text-xs text-slate-300 flex items-center gap-1">
+                      <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      In Escrow
+                    </div>
+                    <div className="text-2xl font-bold mt-1 tabular-nums text-white">
+                      {wallet.escrow_credits}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5 leading-tight">
+                      Deducted when ticked Received
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl bg-slate-950/60 p-3.5 sm:p-4 border border-white/10">
+                    <div className="text-xs text-slate-300 flex items-center gap-1">
+                      <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                      Daily Streak
+                    </div>
+                    <div className="text-2xl font-bold mt-1 tabular-nums text-white">
+                      {wallet.streak_days}{" "}
+                      <span className="text-sm font-semibold text-slate-300">
+                        {wallet.streak_days === 1 ? "day" : "days"}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5 leading-tight tabular-nums">
+                      Earned total: {wallet.lifetime_earned}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {isPhone ? (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-2xl bg-slate-950/60 p-3 border border-white/10">
+                  <div className="text-[11px] text-slate-300 flex items-center gap-1">
+                    <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    In Escrow
+                  </div>
+                  <div className="text-xl font-bold mt-0.5 tabular-nums text-white">
+                    {wallet.escrow_credits}
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
+                    On receipt tick
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-slate-950/60 p-3 border border-white/10">
+                  <div className="text-[11px] text-slate-300 flex items-center gap-1">
+                    <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                    Daily Streak
+                  </div>
+                  <div className="text-xl font-bold mt-0.5 tabular-nums text-white">
+                    {wallet.streak_days}{" "}
+                    <span className="text-xs font-semibold text-slate-300">
+                      {wallet.streak_days === 1 ? "day" : "days"}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5 leading-tight tabular-nums">
+                    Earned: {wallet.lifetime_earned}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center md:justify-end shrink-0">
+                <PiggyBank
+                  credits={shownCredits}
+                  moneyMinor={shownMoneyMinor}
+                  currencySymbol={household.currency_symbol}
+                  dropTrigger={dropTrigger}
+                  droppedAmount={droppedAmount}
+                  breakTrigger={breakTrigger}
+                  breakFromCredits={breakFromCredits}
+                  breakToCredits={breakToCredits}
+                  upgradeTrigger={upgradeTrigger}
+                  upgradeFromCredits={upgradeFromCredits}
+                  upgradeToCredits={upgradeToCredits}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
+        {isBonusMuted && (
+          <div className="rounded-2xl bg-amber-500/15 border border-amber-400/30 px-4 py-3 text-xs sm:text-sm text-amber-100 flex items-center gap-2.5">
+            <VolumeX className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              <strong>Bonus requests are paused for 24h</strong> by a parent
+              {profile.bonus_muted_until
+                ? ` (until ${new Date(profile.bonus_muted_until).toLocaleString()})`
+                : ""}
+              . Regular daily quests and messaging still work!
+            </span>
+          </div>
+        )}
+
+        {banner && (
+          <div
+            className={`rounded-2xl px-4 py-3 text-sm font-medium flex items-center justify-between gap-2 border animate-fade-slide-up ${
+              banner.type === "success"
+                ? "bg-emerald-500/15 border-emerald-400/30 text-emerald-200"
+                : "bg-rose-500/15 border-rose-400/30 text-rose-200"
+            }`}
+          >
+            <span>{banner.text}</span>
+            <button
+              onClick={() => setBanner(null)}
+              className="text-xs underline opacity-75 hover:opacity-100 shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Prominent Pending Receipt Confirmation Strip */}
+        {activeRedemptions.length > 0 && (
+          <section className="rounded-3xl bg-amber-500/10 border border-amber-400/35 p-4 sm:p-5 space-y-3 shadow-xs animate-fade-slide-up">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-amber-200 flex items-center gap-2 text-sm sm:text-base">
+                <Gift className="w-5 h-5 text-amber-400" />
+                Rewards Waiting for Confirmation ({activeRedemptions.length})
+              </h2>
+              <span className="text-xs font-medium text-amber-200/80">
+                Tick &ldquo;I Got It!&rdquo; after you receive the item
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {activeRedemptions.map((r) => (
+                <div
+                  key={r.id}
+                  className="bg-slate-900/85 rounded-2xl border border-amber-400/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="text-3xl shrink-0">{r.icon_snapshot}</div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate">
+                        {r.title_snapshot}
+                      </div>
+                      <div className="text-xs text-slate-300">
+                        {r.credit_cost_snapshot} credits held
+                        {r.cash_value_snapshot !== null && (
+                          <>
+                            {" "}
+                            (
+                            {formatMoney(
+                              r.cash_value_snapshot,
+                              household.currency_symbol
+                            )}
+                            )
+                          </>
+                        )}
+                      </div>
+                      <span
+                        className={`inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                          r.status === "PARENT_DELIVERED"
+                            ? "bg-emerald-500/20 text-emerald-200"
+                            : "bg-amber-500/20 text-amber-200"
+                        }`}
+                      >
+                        {r.status === "PARENT_DELIVERED"
+                          ? "Parent handed it over — tick to finalize!"
+                          : "Waiting for parent"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex sm:flex-col gap-1.5 shrink-0">
+                    <button
+                      onClick={() =>
+                        handleRedemptionAction(r.id, "CONFIRM_RECEIVED")
+                      }
+                      disabled={busyId === `red-${r.id}`}
+                      className="flex-1 sm:flex-initial px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-bold shadow-xs transition active:scale-95"
+                    >
+                      ✓ I Got It!
+                    </button>
+                    {r.status === "REQUESTED" && (
+                      <button
+                        onClick={() => handleRedemptionAction(r.id, "CANCEL")}
+                        disabled={busyId === `red-${r.id}`}
+                        className="px-3 py-1.5 rounded-xl border border-white/15 hover:bg-white/5 text-slate-300 text-[11px] font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Navigation Tabs + Action Shortcuts (Tabs move to bottom dock on phone) */}
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          {!isPhone && (
+            <div className="flex gap-1.5 bg-slate-900/80 p-1.5 rounded-2xl border border-white/10 shadow-xs overflow-x-auto max-w-full no-scrollbar">
+              <button
+                onClick={() => setTab("quests")}
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                  tab === "quests"
+                    ? "bg-indigo-500 text-white shadow-sm"
+                    : "text-slate-300 hover:bg-white/5"
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+                Quests & Habits
+              </button>
+              <button
+                onClick={() => setTab("shop")}
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                  tab === "shop"
+                    ? "bg-indigo-500 text-white shadow-sm"
+                    : "text-slate-300 hover:bg-white/5"
+                }`}
+              >
+                <ShoppingBag className="w-4 h-4" />
+                Reward Shop
+              </button>
+              <button
+                onClick={() => setTab("messages")}
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                  tab === "messages"
+                    ? "bg-indigo-500 text-white shadow-sm"
+                    : "text-slate-300 hover:bg-white/5"
+                }`}
+              >
+                <MessageCircle className="w-4 h-4" />
+                Messages
+              </button>
+              <button
+                onClick={() => setTab("purchases")}
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                  tab === "purchases"
+                    ? "bg-indigo-500 text-white shadow-sm"
+                    : "text-slate-300 hover:bg-white/5"
+                }`}
+              >
+                <History className="w-4 h-4" />
+                History
+              </button>
+            </div>
+          )}
+
+          <div className={`${isPhone ? "grid grid-cols-2 sm:grid-cols-3 w-full" : "flex flex-wrap w-full sm:w-auto"} gap-2`}>
+            <button
+              onClick={() => setSuggestOpen(true)}
+              className="min-h-[42px] px-3 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
+            >
+              <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+              <span>{isPhone ? "Suggest Quest" : "Suggest Habit / Chore"}</span>
+            </button>
+            <button
+              onClick={() => setRewardReqOpen(true)}
+              className="min-h-[42px] px-3 py-2 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
+            >
+              <Gift className="w-3.5 h-3.5 shrink-0" />
+              <span>Request Reward</span>
+              {pendingRewardReqs.length > 0 && (
+                <span className="bg-slate-950/80 text-indigo-200 text-[10px] px-1.5 py-0.5 rounded-full">
+                  {pendingRewardReqs.length}
+                </span>
+              )}
+            </button>
+            {!isBonusMuted && (
+              <button
+                onClick={() => setBonusOpen(true)}
+                className={`${isPhone ? "col-span-2 sm:col-span-1" : ""} min-h-[42px] px-3.5 py-2 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5`}
+              >
+                <HandHeart className="w-3.5 h-3.5 shrink-0" />
+                <span>Ask Bonus</span>
+                {pendingBonuses.length > 0 && (
+                  <span className="bg-slate-950 text-amber-300 text-[10px] px-1.5 py-0.5 rounded-full">
+                    {pendingBonuses.length}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Tab 1: Quests & Habits */}
+        {tab === "quests" && (
+          <div className="space-y-8 animate-fade-slide-up">
+            <QuestSection
+              title="Daily Habits"
+              subtitle="Personal routines you do every day"
+              quests={habits}
+              busyId={busyId}
+              onComplete={openCheckInModal}
+            />
+            <QuestSection
+              title="Household Chores"
+              subtitle="Help out at home to earn bonus credits"
+              quests={chores}
+              busyId={busyId}
+              onComplete={openCheckInModal}
+            />
+          </div>
+        )}
+
+        {/* Tab 2: Reward Shop */}
+        {tab === "shop" && (
+          <div className="space-y-4 animate-fade-slide-up">
+            <div className="rounded-3xl border border-indigo-400/25 bg-indigo-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                  <Gift className="w-4 h-4 text-indigo-300" />
+                  Wish something else was in the shop?
+                </h2>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Send a reward idea to your parent so they can set its credit price!
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRewardReqOpen(true)}
+                className="px-4 py-2.5 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold shadow-sm transition shrink-0 flex items-center justify-center gap-1.5"
+              >
+                <Gift className="w-3.5 h-3.5" />
+                Request New Reward
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {rewards.map((reward) => {
+              const isCash = reward.type === "CASH_OUT";
+              const minCash = household.min_cashout_credits || 100;
+              const rawCash =
+                cashCreditsMap[reward.id] ??
+                String(Math.max(reward.credit_cost, minCash));
+              const parsedCash = Number(rawCash);
+              const chosenCredits = isCash ? parsedCash : reward.credit_cost;
+              const cashValid =
+                !isCash ||
+                (Number.isInteger(parsedCash) && parsedCash >= minCash);
+              const cashPreviewMinor = isCash
+                ? previewCashMinor(
+                    Math.max(0, chosenCredits || 0),
+                    household.rate_credits,
+                    household.rate_money_minor
+                  )
+                : null;
+              const outOfStock = reward.stock !== null && reward.stock <= 0;
+              const canAfford =
+                cashValid &&
+                wallet.available_credits >= chosenCredits &&
+                !outOfStock;
+
+              return (
+                <div
+                  key={reward.id}
+                  className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 flex flex-col justify-between gap-4 shadow-lg hover:border-white/20 transition"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-4xl">{reward.icon}</span>
+                      {reward.stock !== null && (
+                        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white/10 text-slate-300">
+                          {reward.stock} left
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="text-lg font-bold text-white">
+                      {reward.title}
+                    </h3>
+                    {reward.description && (
+                      <p className="text-xs text-slate-400">
+                        {reward.description}
+                      </p>
+                    )}
+
+                    {isCash && (
+                      <div className="pt-2 space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-300">
+                          Credits to convert (min {minCash}):
+                        </label>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={minCash}
+                          step={10}
+                          value={rawCash}
+                          onChange={(e) =>
+                            setCashCreditsMap({
+                              ...cashCreditsMap,
+                              [reward.id]: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-sm font-semibold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                        />
+                        <div className="text-xs font-bold text-emerald-300">
+                          ={" "}
+                          {formatMoney(
+                            cashPreviewMinor || 0,
+                            household.currency_symbol
+                          )}{" "}
+                          real money
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    onClick={() => handleBuyReward(reward)}
+                    disabled={!canAfford || busyId === `buy-${reward.id}`}
+                    className={`w-full py-3 px-4 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 active:scale-[0.98] ${
+                      canAfford
+                        ? "bg-indigo-500 hover:bg-indigo-400 text-white shadow-sm"
+                        : "bg-slate-800/90 text-slate-300/80 cursor-not-allowed border border-white/10"
+                    }`}
+                  >
+                    {outOfStock
+                      ? "Out of Stock"
+                      : !cashValid
+                        ? `Minimum ${minCash} credits`
+                        : canAfford
+                          ? `Buy for ${chosenCredits} Credits`
+                          : `Need ${Math.max(0, chosenCredits - wallet.available_credits)} more credits`}
+                  </button>
+                </div>
+              );
+            })}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Messages */}
+        {tab === "messages" && (
+          <div className="animate-fade-slide-up">
+            <FamilyMessages currentProfile={profile} peers={messagePeers} />
+          </div>
+        )}
+
+        {/* Tab 4: History */}
+        {tab === "purchases" && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 animate-fade-slide-up">
+            <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
+              <h3 className="font-bold text-white">All Purchases</h3>
+              {redemptions.length === 0 ? (
+                <p className="text-sm text-slate-400">No rewards bought yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {redemptions.map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-950/60 border border-white/10"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-2xl shrink-0">{r.icon_snapshot}</span>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-white truncate">
+                            {r.title_snapshot}
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            {r.credit_cost_snapshot} credits
+                            {r.cash_value_snapshot !== null &&
+                              ` (${formatMoney(r.cash_value_snapshot, household.currency_symbol)})`}
+                          </div>
+                        </div>
+                      </div>
+                      <StatusBadge status={r.status} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
+              <h3 className="font-bold text-white">
+                My Suggested Habits & Chores
+              </h3>
+              {questRequests.length === 0 ? (
+                <p className="text-sm text-slate-400">
+                  No suggested quests yet. Tap &ldquo;Suggest Habit / Chore&rdquo; to pitch one!
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {questRequests.map((qr) => (
+                    <div
+                      key={qr.id}
+                      className="p-3 rounded-2xl bg-slate-950/60 border border-white/10 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-white">
+                          {qr.icon} {qr.title}
+                        </span>
+                        {qr.status === "APPROVED" && (
+                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full">
+                            Added!
+                          </span>
+                        )}
+                        {qr.status === "PENDING" && (
+                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full">
+                            Parent Setting Price
+                          </span>
+                        )}
+                        {qr.status === "REJECTED" && (
+                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full">
+                            Declined
+                          </span>
+                        )}
+                      </div>
+                      {qr.parent_note && (
+                        <p className="text-xs text-slate-400">
+                          Parent note: {qr.parent_note}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
+              <h3 className="font-bold text-white">
+                My Requested Rewards
+              </h3>
+              {rewardRequests.length === 0 ? (
+                <p className="text-sm text-slate-400">
+                  No reward requests yet. Tap &ldquo;Request Reward&rdquo; to pitch a new prize!
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {rewardRequests.map((rr) => (
+                    <div
+                      key={rr.id}
+                      className="p-3 rounded-2xl bg-slate-950/60 border border-white/10 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-white">
+                          {rr.icon} {rr.title}
+                        </span>
+                        {rr.status === "APPROVED" && (
+                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full">
+                            Added to Shop!
+                          </span>
+                        )}
+                        {rr.status === "PENDING" && (
+                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full">
+                            Parent Reviewing
+                          </span>
+                        )}
+                        {rr.status === "REJECTED" && (
+                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full">
+                            Declined
+                          </span>
+                        )}
+                      </div>
+                      {rr.suggested_credits && (
+                        <div className="text-xs text-slate-400">
+                          Suggested price: {rr.suggested_credits} credits
+                        </div>
+                      )}
+                      {rr.parent_note && (
+                        <p className="text-xs text-slate-400">
+                          Parent note: {rr.parent_note}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
+              <h3 className="font-bold text-white">Bonus Credit Requests</h3>
+              {bonusRequests.length === 0 ? (
+                <p className="text-sm text-slate-400">
+                  No bonus credit requests sent yet.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {bonusRequests.map((b) => (
+                    <div
+                      key={b.id}
+                      className="p-3 rounded-2xl bg-slate-950/60 border border-white/10 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-white">
+                          {b.title}
+                        </span>
+                        {b.status === "APPROVED" && (
+                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full">
+                            +{b.approved_credits}
+                          </span>
+                        )}
+                        {b.status === "PENDING" && (
+                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full">
+                            Asked +{b.requested_credits}
+                          </span>
+                        )}
+                        {b.status === "REJECTED" && (
+                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full">
+                            Declined
+                          </span>
+                        )}
+                      </div>
+                      {b.parent_note && (
+                        <p className="text-xs text-slate-400">
+                          Parent note: {b.parent_note}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
+              <h3 className="font-bold text-white">Recent Quest Log</h3>
+              {recentLogs.length === 0 ? (
+                <p className="text-sm text-slate-400">No quests logged yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {recentLogs.slice(0, 12).map((l) => {
+                    const logPhotos = parseQuestPhotos(l.photos_json);
+                    return (
+                      <div
+                        key={l.id}
+                        className="flex items-start justify-between gap-3 p-3 rounded-2xl bg-slate-950/60 border border-white/10"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="text-xl shrink-0">{l.quest_icon}</span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-white truncate">
+                              {l.quest_title}
+                            </div>
+                            <div className="text-xs text-slate-400 flex flex-wrap items-center gap-x-2">
+                              <span>{l.period_key}</span>
+                              <span>•</span>
+                              <span>
+                                Completed{" "}
+                                {formatCompletedDateTime(
+                                  l.completed_at || l.logged_at,
+                                  household.timezone
+                                )}
+                              </span>
+                            </div>
+                            {l.note && (
+                              <p className="mt-1 text-xs text-slate-200 italic break-words">
+                                &ldquo;{l.note}&rdquo;
+                              </p>
+                            )}
+                            <PhotoAttachments
+                              photos={logPhotos}
+                              label={l.quest_title}
+                              compact
+                            />
+                          </div>
+                        </div>
+                        <div className="shrink-0">
+                          {l.status === "CREDITED" && (
+                            <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-1 rounded-full">
+                              +{l.credits_awarded}
+                            </span>
+                          )}
+                          {l.status === "PENDING_APPROVAL" && (
+                            <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-1 rounded-full">
+                              Pending
+                            </span>
+                          )}
+                          {l.status === "REJECTED" && (
+                            <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-1 rounded-full">
+                              Rejected
+                            </span>
+                          )}
+                          {l.status === "REVOKED" && (
+                            <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-1 rounded-full">
+                              Revoked
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Customize My Icon Modal */}
+      <Modal
+        open={iconModalOpen}
+        onClose={() => setIconModalOpen(false)}
+        maxWidthClass="max-w-sm"
+        title="Choose Your Custom Icon"
+      >
+        <form onSubmit={handleSaveCustomIcon} className="space-y-4">
+          <CustomIconPicker
+            value={customIcon}
+            onChange={setCustomIcon}
+            presets={KID_AVATARS}
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setIconModalOpen(false)}
+              className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busyId === "save-icon" || !customIcon.trim()}
+              className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-sm font-bold text-white"
+            >
+              Save Icon
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Ask for Bonus Credits Modal */}
+      <Modal
+        open={bonusOpen}
+        onClose={() => setBonusOpen(false)}
+        title={
+          <>
+            <HandHeart className="w-5 h-5 text-amber-400" />
+            Ask for Bonus Credits
+          </>
+        }
+      >
+        <p className="text-xs text-slate-400">
+          Tell your parent about an extra helpful chore or good habit you did!
+        </p>
+        <form onSubmit={handleSubmitBonus} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              What did you do?
+            </label>
+            <input
+              type="text"
+              required
+              value={bonusTitle}
+              onChange={(e) => setBonusTitle(e.target.value)}
+              placeholder="e.g. Helped fold all towels neatly"
+              className="w-full rounded-xl bg-slate-950 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              How many bonus credits?
+            </label>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={5000}
+              required
+              value={bonusCredits}
+              onChange={(e) => setBonusCredits(e.target.value)}
+              className="w-full rounded-xl bg-slate-950 border border-white/15 px-3.5 py-2.5 text-sm font-semibold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              Details (optional)
+            </label>
+            <textarea
+              rows={2}
+              value={bonusReason}
+              onChange={(e) => setBonusReason(e.target.value)}
+              placeholder="Add any extra note for your parent..."
+              className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setBonusOpen(false)}
+              className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busyId === "bonus-submit"}
+              className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-sm font-bold text-white"
+            >
+              {busyId === "bonus-submit" ? "Sending..." : "Send Request"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Suggest New Habit / Chore Modal */}
+      <Modal
+        open={suggestOpen}
+        onClose={() => setSuggestOpen(false)}
+        title={
+          <>
+            <Lightbulb className="w-5 h-5 text-emerald-400" />
+            Suggest a Habit or Chore
+          </>
+        }
+      >
+        <p className="text-xs text-slate-400">
+          Pitch a new daily habit or household chore! Your parent will review it and set the credit reward price.
+        </p>
+        <form onSubmit={handleSubmitQuestSuggestion} className="space-y-3.5">
+          <CustomIconPicker
+            label="Icon"
+            value={suggestIcon}
+            onChange={setSuggestIcon}
+            presets={SUGGEST_ICONS}
+          />
+          <input
+            type="text"
+            required
+            value={suggestTitle}
+            onChange={(e) => setSuggestTitle(e.target.value)}
+            placeholder="e.g. Practice reading 20 mins"
+            className="w-full rounded-xl bg-slate-950 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-400 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+          />
+          <input
+            type="text"
+            value={suggestDesc}
+            onChange={(e) => setSuggestDesc(e.target.value)}
+            placeholder="Description (optional)"
+            className="w-full rounded-xl bg-slate-950 border border-white/15 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1">
+                Type
+              </label>
+              <select
+                value={suggestCategory}
+                onChange={(e) =>
+                  setSuggestCategory(e.target.value as "HABIT" | "CHORE")
+                }
+                className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-xs text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              >
+                <option value="HABIT">Daily Habit</option>
+                <option value="CHORE">Chore</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1">
+                Schedule
+              </label>
+              <select
+                value={suggestCadence}
+                onChange={(e) =>
+                  setSuggestCadence(
+                    e.target.value as "DAILY" | "WEEKLY" | "ONE_TIME"
+                  )
+                }
+                className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-xs text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              >
+                <option value="DAILY">Daily</option>
+                <option value="WEEKLY">Weekly</option>
+                <option value="ONE_TIME">One-Time</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1">
+                Who
+              </label>
+              <select
+                value={suggestScope}
+                onChange={(e) =>
+                  setSuggestScope(
+                    e.target.value as "PERSONAL" | "HOUSEHOLD_SHARED"
+                  )
+                }
+                className="w-full rounded-xl bg-slate-950 border border-white/15 px-2.5 py-2 text-xs text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              >
+                <option value="PERSONAL">Personal</option>
+                <option value="HOUSEHOLD_SHARED">Shared</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setSuggestOpen(false)}
+              className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busyId === "suggest-submit"}
+              className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-sm font-bold text-slate-950"
+            >
+              {busyId === "suggest-submit" ? "Sending..." : "Send Suggestion"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Request New Reward Modal */}
+      <Modal
+        open={rewardReqOpen}
+        onClose={() => setRewardReqOpen(false)}
+        title={
+          <>
+            <Gift className="w-5 h-5 text-indigo-400" />
+            Request a New Reward
+          </>
+        }
+      >
+        <p className="text-xs text-slate-400">
+          Ask your parent to add a new prize, treat, or privilege to the Reward Shop!
+        </p>
+        <form onSubmit={handleSubmitRewardRequest} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              Icon
+            </label>
+            <CustomIconPicker
+              value={rewardReqIcon}
+              onChange={setRewardReqIcon}
+              presets={REWARD_REQUEST_ICONS}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              Reward Name
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="e.g., Extra 30 mins gaming or Ice cream outing"
+              value={rewardReqTitle}
+              onChange={(e) => setRewardReqTitle(e.target.value)}
+              className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              Details / Why You Want It (Optional)
+            </label>
+            <textarea
+              rows={2}
+              placeholder="Tell your parent a bit more..."
+              value={rewardReqDesc}
+              onChange={(e) => setRewardReqDesc(e.target.value)}
+              className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              Suggested Credit Cost (Optional — Parent Sets Final Price)
+            </label>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              placeholder="e.g., 150"
+              value={rewardReqCredits}
+              onChange={(e) => setRewardReqCredits(e.target.value)}
+              className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setRewardReqOpen(false)}
+              className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busyId === "reward-req-submit"}
+              className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-sm font-bold text-white"
+            >
+              {busyId === "reward-req-submit" ? "Sending..." : "Send Request"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Quest Check-In Modal (Photo Proof + Optional Comment) */}
+      <Modal
+        open={checkInQuest !== null}
+        onClose={() => {
+          if (!busyId?.startsWith("quest-")) {
+            setCheckInQuest(null);
+          }
+        }}
+        title={
+          checkInQuest ? (
+            <span className="flex items-center gap-2">
+              <span className="text-2xl">{checkInQuest.icon}</span>
+              <span className="truncate">{checkInQuest.title}</span>
+            </span>
+          ) : (
+            "Complete Quest"
+          )
+        }
+      >
+        {checkInQuest && (
+          <form onSubmit={handleSubmitCheckIn} className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/25">
+                +{checkInQuest.credit_reward} Credits
+              </span>
+              <span
+                className={`text-xs font-semibold px-2.5 py-1 rounded-full inline-flex items-center gap-1 ${
+                  checkInQuest.verification_mode === "PARENT_APPROVAL"
+                    ? "bg-indigo-500/25 text-indigo-200 border border-indigo-400/30"
+                    : "bg-emerald-500/20 text-emerald-300 border border-emerald-400/25"
+                }`}
+              >
+                {checkInQuest.verification_mode === "PARENT_APPROVAL" ? (
+                  <>
+                    <Camera className="w-3.5 h-3.5" />
+                    Parent Check-In (Photo Required)
+                  </>
+                ) : (
+                  "Instant Credits"
+                )}
+              </span>
+            </div>
+
+            {checkInError && (
+              <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 px-3 py-2 text-xs font-semibold text-rose-200">
+                {checkInError}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-200">
+                  {checkInQuest.verification_mode === "PARENT_APPROVAL"
+                    ? "Check-In Photo Proof (Required)"
+                    : "Attach Photo (Optional)"}
+                </label>
+                <span className="text-[11px] text-slate-400">
+                  {checkInPhotos.length}/3 photos
+                </span>
+              </div>
+
+              {checkInPhotos.length > 0 && (
+                <div className="grid grid-cols-3 gap-2.5">
+                  {checkInPhotos.map((src, idx) => (
+                    <div
+                      key={`${idx}-${src.slice(0, 24)}`}
+                      className="relative aspect-square rounded-2xl overflow-hidden border border-white/15 bg-slate-950"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={src}
+                        alt={`Selected check-in photo ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCheckInPhotos((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                        aria-label={`Remove photo ${idx + 1}`}
+                        className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-950/85 hover:bg-rose-500 text-white flex items-center justify-center border border-white/20 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {checkInPhotos.length < 3 && (
+                isPhone ? (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label
+                      className={`min-h-[76px] flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-3 py-3 cursor-pointer transition text-center ${
+                        checkInQuest.verification_mode === "PARENT_APPROVAL" &&
+                        checkInPhotos.length === 0
+                          ? "border-amber-400/50 bg-amber-500/10 hover:bg-amber-500/15 text-amber-100"
+                          : "border-white/15 bg-slate-950/60 hover:border-indigo-400/50 text-slate-300"
+                      }`}
+                    >
+                      <Camera className="w-5 h-5 text-amber-300" />
+                      <span className="text-xs font-bold">
+                        {compressingPhotos ? "Processing..." : "Take Photo"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        disabled={compressingPhotos}
+                        onChange={handleSelectCheckInFiles}
+                        className="sr-only"
+                      />
+                    </label>
+                    <label className="min-h-[76px] flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-white/15 bg-slate-950/60 hover:border-indigo-400/50 text-slate-300 px-3 py-3 cursor-pointer transition text-center">
+                      <ImagePlus className="w-5 h-5 text-indigo-300" />
+                      <span className="text-xs font-bold">
+                        {compressingPhotos ? "Processing..." : "Photo Library"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={compressingPhotos}
+                        onChange={handleSelectCheckInFiles}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <label
+                    className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-4 cursor-pointer transition text-center ${
+                      checkInQuest.verification_mode === "PARENT_APPROVAL" &&
+                      checkInPhotos.length === 0
+                        ? "border-amber-400/50 bg-amber-500/10 hover:bg-amber-500/15 text-amber-100"
+                        : "border-white/15 bg-slate-950/60 hover:border-indigo-400/50 text-slate-300"
+                    }`}
+                  >
+                    <ImagePlus className="w-6 h-6 text-amber-300" />
+                    <span className="text-xs font-bold">
+                      {compressingPhotos
+                        ? "Processing photo..."
+                        : checkInPhotos.length === 0
+                          ? "Choose Image(s)"
+                          : "Add Another Photo"}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      JPG, PNG, or WebP (up to 3 photos)
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={compressingPhotos}
+                      onChange={handleSelectCheckInFiles}
+                      className="sr-only"
+                    />
+                  </label>
+                )
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-slate-300">
+                  Have Your Say / Comment (Optional)
+                </label>
+                <span className="text-[11px] text-slate-400">
+                  {checkInComment.length}/500
+                </span>
+              </div>
+              <textarea
+                rows={3}
+                maxLength={500}
+                placeholder="Tell your parent how it went or leave a note..."
+                value={checkInComment}
+                onChange={(e) => setCheckInComment(e.target.value)}
+                className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busyId === `quest-${checkInQuest.id}`}
+                onClick={() => setCheckInQuest(null)}
+                className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300 hover:bg-white/5"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  compressingPhotos ||
+                  busyId === `quest-${checkInQuest.id}` ||
+                  (checkInQuest.verification_mode === "PARENT_APPROVAL" &&
+                    checkInPhotos.length === 0)
+                }
+                className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 disabled:cursor-not-allowed text-sm font-bold text-slate-950 transition"
+              >
+                {busyId === `quest-${checkInQuest.id}`
+                  ? "Submitting..."
+                  : checkInQuest.verification_mode === "PARENT_APPROVAL"
+                    ? "Submit Photo Check-In"
+                    : `Claim +${checkInQuest.credit_reward} Credits!`}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Phone Bottom Thumb Navigation Dock */}
+      {isPhone && (
+        <nav
+          aria-label="Kid navigation"
+          className="fixed bottom-0 inset-x-0 z-40 bg-slate-950/92 backdrop-blur-xl border-t border-white/15 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-4 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+        >
+          {(
+            [
+              { id: "quests", label: "Quests", Icon: Sparkles },
+              { id: "shop", label: "Shop", Icon: ShoppingBag },
+              { id: "messages", label: "Chat", Icon: MessageCircle },
+              { id: "purchases", label: "History", Icon: History },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] font-bold transition ${
+                  active
+                    ? "bg-indigo-500/25 text-indigo-200 border border-indigo-400/35"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? "text-amber-300" : ""}`} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+    </div>
+  );
+}
+
+function QuestSection({
+  title,
+  subtitle,
+  quests,
+  busyId,
+  onComplete,
+}: {
+  title: string;
+  subtitle: string;
+  quests: QuestWithProgress[];
+  busyId: string | null;
+  onComplete: (q: QuestWithProgress) => void;
+}) {
+  return (
+    <section className="space-y-3">
+      <div>
+        <h2 className="text-lg font-bold text-white">{title}</h2>
+        <p className="text-xs text-slate-400">{subtitle}</p>
+      </div>
+      {quests.length === 0 ? (
+        <div className="bg-slate-900/75 rounded-2xl border border-white/10 p-6 text-sm text-slate-400">
+          No quests in this category yet. Ask a parent or suggest one!
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {quests.map((q) => {
+            const totalUsed = q.completed_count + q.pending_count;
+            return (
+              <div
+                key={q.id}
+                className={`rounded-3xl border p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4 transition backdrop-blur-md ${
+                  q.can_complete
+                    ? "bg-slate-900/75 border-white/10 shadow-lg hover:border-indigo-400/50 hover:bg-slate-900/90"
+                    : "bg-slate-950/75 border-white/5"
+                }`}
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 border border-indigo-400/20 flex items-center justify-center text-2xl shrink-0">
+                    {q.icon}
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <div
+                      className={`font-bold ${
+                        q.can_complete ? "text-white" : "text-slate-300"
+                      }`}
+                    >
+                      {q.title}
+                    </div>
+                    {q.description && (
+                      <p className="text-xs text-slate-400 line-clamp-2">
+                        {q.description}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/25">
+                        +{q.credit_reward} Credits
+                      </span>
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
+                        {totalUsed}/{q.max_per_period} {q.cadence.toLowerCase()}
+                      </span>
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 inline-flex items-center gap-1">
+                        {q.verification_mode === "AUTO_TRUST" ? (
+                          "Instant"
+                        ) : (
+                          <>
+                            <Camera className="w-3 h-3" />
+                            Photo Check-In
+                          </>
+                        )}
+                      </span>
+                      {q.scope === "HOUSEHOLD_SHARED" && (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
+                          Shared Chore
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="shrink-0">
+                  {q.can_complete ? (
+                    <button
+                      onClick={() => onComplete(q)}
+                      disabled={busyId === `quest-${q.id}`}
+                      className="min-h-[44px] px-3.5 sm:px-4 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-bold shadow-xs transition active:scale-95 flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {busyId === `quest-${q.id}`
+                        ? "..."
+                        : q.verification_mode === "PARENT_APPROVAL"
+                          ? "Check In"
+                          : "Done!"}
+                    </button>
+                  ) : (
+                    <div className="text-right text-xs font-semibold text-slate-300 max-w-[115px]">
+                      {q.pending_count > 0 && (
+                        <Clock className="w-4 h-4 text-amber-400 ml-auto mb-0.5" />
+                      )}
+                      {q.blocked_reason || "Done"}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  if (status === "RECEIVED_SETTLED") {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 shrink-0">
+        <CheckCircle2 className="w-3.5 h-3.5" /> Received
+      </span>
+    );
+  }
+  if (status === "CANCELLED") {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-white/10 text-slate-300 shrink-0">
+        <XCircle className="w-3.5 h-3.5" /> Cancelled
+      </span>
+    );
+  }
+  if (status === "PARENT_DELIVERED") {
+    return (
+      <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-200 shrink-0">
+        Given — Tick Received
+      </span>
+    );
+  }
+  return (
+    <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 shrink-0">
+      Pending
+    </span>
+  );
+}

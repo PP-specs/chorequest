@@ -1,0 +1,253 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/db";
+import {
+  handleApiError,
+  requireAuth,
+  sanitizeHousehold,
+} from "@/lib/api-helpers";
+import {
+  getKidWallet,
+  getProfiles,
+  getQuestsForKid,
+  isKidBonusMuted,
+  toPublicProfile,
+} from "@/lib/economy";
+import type {
+  BonusRequest,
+  LedgerEntry,
+  Quest,
+  QuestRequest,
+  Redemption,
+  Reward,
+  RewardRequest,
+} from "@/db/types";
+
+export async function GET() {
+  try {
+    const ctx = await requireAuth();
+    const db = await getDb();
+    const { household, profile } = ctx;
+
+    const [rewards, allProfiles] = await Promise.all([
+      db.all<Reward>(
+        `SELECT * FROM rewards
+         WHERE household_id = ? AND is_active = 1
+         ORDER BY type ASC, credit_cost ASC, id ASC`,
+        household.id
+      ),
+      getProfiles(db, household.id),
+    ]);
+
+    const messagePeers = allProfiles
+      .filter((p) => {
+        if (p.id === profile.id) return false;
+        if (profile.role === "KID") return p.role === "PARENT";
+        return true;
+      })
+      .map(toPublicProfile);
+
+    if (profile.role === "KID") {
+      const [
+        wallet,
+        quests,
+        redemptions,
+        recentLogs,
+        bonusRequests,
+        questRequests,
+        rewardRequests,
+        ledger,
+      ] = await Promise.all([
+        getKidWallet(db, profile.id, household),
+        getQuestsForKid(db, household, profile.id),
+        db.all<Redemption>(
+          `SELECT * FROM redemptions
+           WHERE household_id = ? AND kid_id = ?
+           ORDER BY CASE status WHEN 'PARENT_DELIVERED' THEN 0 WHEN 'REQUESTED' THEN 1 ELSE 2 END, id DESC
+           LIMIT 50`,
+          household.id,
+          profile.id
+        ),
+        db.all(
+          `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon
+           FROM quest_logs ql
+           JOIN quests q ON q.id = ql.quest_id
+           WHERE ql.household_id = ? AND ql.kid_id = ?
+           ORDER BY ql.id DESC
+           LIMIT 40`,
+          household.id,
+          profile.id
+        ),
+        db.all<BonusRequest>(
+          `SELECT * FROM bonus_requests
+           WHERE household_id = ? AND kid_id = ?
+           ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
+           LIMIT 30`,
+          household.id,
+          profile.id
+        ),
+        db.all<QuestRequest>(
+          `SELECT * FROM quest_requests
+           WHERE household_id = ? AND kid_id = ?
+           ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
+           LIMIT 30`,
+          household.id,
+          profile.id
+        ),
+        db.all<RewardRequest>(
+          `SELECT * FROM reward_requests
+           WHERE household_id = ? AND kid_id = ?
+           ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
+           LIMIT 30`,
+          household.id,
+          profile.id
+        ),
+        db.all<LedgerEntry>(
+          `SELECT * FROM credit_ledger
+           WHERE household_id = ? AND kid_id = ?
+           ORDER BY id DESC
+           LIMIT 40`,
+          household.id,
+          profile.id
+        ),
+      ]);
+
+      return NextResponse.json({
+        role: "KID",
+        household: sanitizeHousehold(household),
+        profile: toPublicProfile(profile),
+        isBonusMuted: isKidBonusMuted(profile),
+        wallet,
+        quests,
+        rewards,
+        redemptions,
+        bonusRequests,
+        questRequests,
+        rewardRequests,
+        messagePeers,
+        recentLogs,
+        ledger,
+      });
+    }
+
+    // PARENT dashboard payload
+    const parents = allProfiles
+      .filter((p) => p.role === "PARENT")
+      .map(toPublicProfile);
+
+    const kidProfiles = allProfiles.filter((p) => p.role === "KID");
+
+    const [
+      kids,
+      quests,
+      pendingLogs,
+      bonusRequests,
+      questRequests,
+      rewardRequests,
+      recentLogs,
+      redemptions,
+      ledger,
+    ] = await Promise.all([
+      Promise.all(
+        kidProfiles.map(async (k) => ({
+          ...toPublicProfile(k),
+          is_bonus_muted: isKidBonusMuted(k),
+          wallet: await getKidWallet(db, k.id, household),
+        }))
+      ),
+      db.all<Quest & { assigned_kid_name: string | null }>(
+        `SELECT q.*, p.name AS assigned_kid_name
+         FROM quests q
+         LEFT JOIN profiles p ON p.id = q.assigned_kid_id
+         WHERE q.household_id = ? AND q.is_active = 1
+         ORDER BY q.category ASC, q.id ASC`,
+        household.id
+      ),
+      db.all(
+        `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon, q.credit_reward AS quest_credit_reward,
+                p.name AS kid_name, p.avatar_emoji AS kid_avatar
+         FROM quest_logs ql
+         JOIN quests q ON q.id = ql.quest_id
+         JOIN profiles p ON p.id = ql.kid_id
+         WHERE ql.household_id = ? AND ql.status = 'PENDING_APPROVAL'
+         ORDER BY ql.id ASC`,
+        household.id
+      ),
+      db.all(
+        `SELECT br.*, p.name AS kid_name, p.avatar_emoji AS kid_avatar, p.bonus_muted_until AS kid_muted_until
+         FROM bonus_requests br
+         JOIN profiles p ON p.id = br.kid_id
+         WHERE br.household_id = ?
+         ORDER BY CASE br.status WHEN 'PENDING' THEN 0 ELSE 1 END, br.id DESC
+         LIMIT 50`,
+        household.id
+      ),
+      db.all(
+        `SELECT qr.*, p.name AS kid_name, p.avatar_emoji AS kid_avatar
+         FROM quest_requests qr
+         JOIN profiles p ON p.id = qr.kid_id
+         WHERE qr.household_id = ?
+         ORDER BY CASE qr.status WHEN 'PENDING' THEN 0 ELSE 1 END, qr.id DESC
+         LIMIT 50`,
+        household.id
+      ),
+      db.all(
+        `SELECT rr.*, p.name AS kid_name, p.avatar_emoji AS kid_avatar
+         FROM reward_requests rr
+         JOIN profiles p ON p.id = rr.kid_id
+         WHERE rr.household_id = ?
+         ORDER BY CASE rr.status WHEN 'PENDING' THEN 0 ELSE 1 END, rr.id DESC
+         LIMIT 50`,
+        household.id
+      ),
+      db.all(
+        `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon,
+                p.name AS kid_name, p.avatar_emoji AS kid_avatar
+         FROM quest_logs ql
+         JOIN quests q ON q.id = ql.quest_id
+         JOIN profiles p ON p.id = ql.kid_id
+         WHERE ql.household_id = ?
+         ORDER BY ql.id DESC
+         LIMIT 60`,
+        household.id
+      ),
+      db.all(
+        `SELECT r.*, p.name AS kid_name, p.avatar_emoji AS kid_avatar
+         FROM redemptions r
+         JOIN profiles p ON p.id = r.kid_id
+         WHERE r.household_id = ?
+         ORDER BY CASE r.status WHEN 'REQUESTED' THEN 0 WHEN 'PARENT_DELIVERED' THEN 1 ELSE 2 END, r.id DESC
+         LIMIT 80`,
+        household.id
+      ),
+      db.all(
+        `SELECT l.*, p.name AS kid_name, p.avatar_emoji AS kid_avatar
+         FROM credit_ledger l
+         JOIN profiles p ON p.id = l.kid_id
+         WHERE l.household_id = ?
+         ORDER BY l.id DESC
+         LIMIT 60`,
+        household.id
+      ),
+    ]);
+
+    return NextResponse.json({
+      role: "PARENT",
+      household: sanitizeHousehold(household),
+      profile: toPublicProfile(profile),
+      parents,
+      kids,
+      quests,
+      pendingLogs,
+      bonusRequests,
+      questRequests,
+      rewardRequests,
+      messagePeers,
+      recentLogs,
+      rewards,
+      redemptions,
+      ledger,
+    });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

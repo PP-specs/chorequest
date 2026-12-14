@@ -1,0 +1,692 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createDatabase, generateFamilyCode, type DbClient } from "@/db";
+import { hashPin } from "@/lib/auth";
+import {
+  adjustCreditsManually,
+  createBonusRequest,
+  createQuestRequest,
+  createRewardRequest,
+  EconomyError,
+  getHousehold,
+  getHouseholdByCode,
+  getKidWallet,
+  getProfileById,
+  getQuestsForKid,
+  getThreadMessages,
+  isKidBonusMuted,
+  logQuestCompletion,
+  purchaseReward,
+  reviewBonusRequest,
+  reviewQuestLog,
+  reviewQuestRequest,
+  reviewRewardRequest,
+  sendFamilyMessage,
+  setKidBonusMute,
+  transitionRedemption,
+} from "@/lib/economy";
+import { seedStarterData } from "@/lib/seed";
+import type { Household, Quest, Reward } from "@/db/types";
+
+async function setupTestContext(): Promise<{
+  db: DbClient;
+  household: Household;
+  parentId: number;
+  kid1Id: number;
+  kid2Id: number;
+}> {
+  const db = await createDatabase(":memory:");
+  const hRes = await db.run(
+    `INSERT INTO households (
+      name, family_code, currency_code, currency_symbol, rate_credits, rate_money_minor, timezone, parent_pin_hash
+    ) VALUES ('Test Family', ?, 'INR', '₹', 100, 5000, 'Asia/Kolkata', ?)`,
+    generateFamilyCode(),
+    hashPin("1234")
+  );
+  const householdId = hRes.lastInsertRowid;
+
+  const parentId = (
+    await db.run(
+      `INSERT INTO profiles (household_id, name, role, avatar_emoji, color_theme, pin_hash)
+       VALUES (?, 'Mom', 'PARENT', '👑', 'slate', ?)`,
+      householdId,
+      hashPin("1234")
+    )
+  ).lastInsertRowid;
+
+  const kid1Id = (
+    await db.run(
+      `INSERT INTO profiles (household_id, name, role, avatar_emoji, color_theme)
+       VALUES (?, 'Aarav', 'KID', '🦊', 'indigo')`,
+      householdId
+    )
+  ).lastInsertRowid;
+
+  const kid2Id = (
+    await db.run(
+      `INSERT INTO profiles (household_id, name, role, avatar_emoji, color_theme)
+       VALUES (?, 'Meera', 'KID', '🐼', 'emerald')`,
+      householdId
+    )
+  ).lastInsertRowid;
+
+  await seedStarterData(db, householdId);
+  const household = (await getHousehold(db))!;
+  return { db, household, parentId, kid1Id, kid2Id };
+}
+
+const SAMPLE_PHOTO =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+describe("ChoreQuest Economy & Escrow", () => {
+  let db: DbClient;
+  let household: Household;
+  let parentId: number;
+  let kid1Id: number;
+  let kid2Id: number;
+
+  beforeEach(async () => {
+    const ctx = await setupTestContext();
+    db = ctx.db;
+    household = ctx.household;
+    parentId = ctx.parentId;
+    kid1Id = ctx.kid1Id;
+    kid2Id = ctx.kid2Id;
+  });
+
+  afterEach(() => {
+    db?.close();
+  });
+
+  it("enforces daily cap on AUTO_TRUST habits and resets on next local day", async () => {
+    const brushQuest = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title LIKE 'Brush Teeth%'"
+    ))!;
+
+    const day1Morning = new Date("2026-12-13T03:00:00Z"); // 08:30 IST
+    const day1Night = new Date("2026-12-13T16:00:00Z"); // 21:30 IST
+    const day1Third = new Date("2026-12-13T17:00:00Z"); // 22:30 IST
+    const day2Morning = new Date("2026-12-14T02:30:00Z"); // 08:00 IST next day
+
+    await logQuestCompletion(db, household, kid1Id, brushQuest.id, undefined, day1Morning);
+    const second = await logQuestCompletion(db, household, kid1Id, brushQuest.id, undefined, day1Night);
+    expect(second.wallet.available_credits).toBe(20);
+
+    await expect(
+      logQuestCompletion(db, household, kid1Id, brushQuest.id, undefined, day1Third)
+    ).rejects.toThrowError(EconomyError);
+
+    const nextDay = await logQuestCompletion(db, household, kid1Id, brushQuest.id, undefined, day2Morning);
+    expect(nextDay.wallet.available_credits).toBe(30);
+  });
+
+  it("locks HOUSEHOLD_SHARED chores once claimed by a sibling", async () => {
+    const waterPlants = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title = 'Water the Plants'"
+    ))!;
+
+    const now = new Date("2026-12-13T10:00:00Z");
+    await logQuestCompletion(db, household, kid1Id, waterPlants.id, undefined, now, [
+      SAMPLE_PHOTO,
+    ]);
+
+    const kid2Quests = await getQuestsForKid(db, household, kid2Id, now);
+    const sharedView = kid2Quests.find((q) => q.id === waterPlants.id)!;
+    expect(sharedView.can_complete).toBe(false);
+    expect(sharedView.shared_claimed_by_name).toBe("Aarav");
+
+    await expect(
+      logQuestCompletion(db, household, kid2Id, waterPlants.id, undefined, now, [
+        SAMPLE_PHOTO,
+      ])
+    ).rejects.toThrow(/Already claimed by Aarav/);
+  });
+
+  it("handles PARENT_APPROVAL flow without awarding credits until approved", async () => {
+    const waterPlants = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title = 'Water the Plants'"
+    ))!;
+
+    const { log, wallet: before } = await logQuestCompletion(
+      db,
+      household,
+      kid1Id,
+      waterPlants.id,
+      "Watered all balcony pots!",
+      new Date(),
+      [SAMPLE_PHOTO]
+    );
+    expect(log.status).toBe("PENDING_APPROVAL");
+    expect(log.note).toBe("Watered all balcony pots!");
+    expect(JSON.parse(log.photos_json)).toEqual([SAMPLE_PHOTO]);
+    expect(before.available_credits).toBe(0);
+
+    const approved = await reviewQuestLog(db, household, log.id, parentId, "APPROVE");
+    expect(approved.status).toBe("CREDITED");
+
+    const after = await getKidWallet(db, kid1Id, household);
+    expect(after.available_credits).toBe(waterPlants.credit_reward);
+  });
+
+  it("prevents double-spend via escrow and finalizes only on receipt confirmation", async () => {
+    await adjustCreditsManually(db, household, kid1Id, parentId, 100, "Initial test");
+
+    const screenTime = (await db.get<Reward>(
+      "SELECT * FROM rewards WHERE credit_cost = 60"
+    ))!;
+
+    // Purchase 1 (60 credits): moves 60 from available -> escrow
+    const buy1 = await purchaseReward(db, household, kid1Id, screenTime.id);
+    expect(buy1.wallet.available_credits).toBe(40);
+    expect(buy1.wallet.escrow_credits).toBe(60);
+
+    // Purchase 2 (60 credits): blocked because only 40 available (even though not ticked received yet!)
+    await expect(purchaseReward(db, household, kid1Id, screenTime.id)).rejects.toThrow(
+      /Not enough available credits/
+    );
+
+    // Parent marks delivered
+    const delivered = await transitionRedemption(
+      db,
+      household,
+      buy1.redemption.id,
+      { id: parentId, role: "PARENT" },
+      "MARK_DELIVERED"
+    );
+    expect(delivered.status).toBe("PARENT_DELIVERED");
+
+    // Kid cannot cancel after parent marked delivered
+    await expect(
+      transitionRedemption(
+        db,
+        household,
+        buy1.redemption.id,
+        { id: kid1Id, role: "KID" },
+        "CANCEL"
+      )
+    ).rejects.toThrow(/Cannot cancel after parent/);
+
+    // Kid ticks Received -> escrow settles to 0, available stays 40
+    const settled = await transitionRedemption(
+      db,
+      household,
+      buy1.redemption.id,
+      { id: kid1Id, role: "KID" },
+      "CONFIRM_RECEIVED"
+    );
+    expect(settled.status).toBe("RECEIVED_SETTLED");
+
+    const finalWallet = await getKidWallet(db, kid1Id, household);
+    expect(finalWallet.available_credits).toBe(40);
+    expect(finalWallet.escrow_credits).toBe(0);
+  });
+
+  it("supports Parent Force-Settle fallback and Cancel/Refund with stock restoration", async () => {
+    const limitedRes = await db.run(
+      `INSERT INTO rewards (household_id, title, description, icon, type, credit_cost, stock)
+       VALUES (?, 'Sticker Pack', '', '🏷️', 'ITEM_OR_PRIVILEGE', 50, 1)`,
+      household.id
+    );
+    const limitedId = limitedRes.lastInsertRowid;
+
+    await adjustCreditsManually(db, household, kid1Id, parentId, 100, "Bonus");
+
+    const p1 = await purchaseReward(db, household, kid1Id, limitedId);
+    const stockAfterBuy = (
+      await db.get<{ stock: number }>("SELECT stock FROM rewards WHERE id = ?", limitedId)
+    )!.stock;
+    expect(stockAfterBuy).toBe(0);
+
+    // Cancel refunds credits and restores stock
+    await transitionRedemption(
+      db,
+      household,
+      p1.redemption.id,
+      { id: kid1Id, role: "KID" },
+      "CANCEL"
+    );
+    expect((await getKidWallet(db, kid1Id, household)).available_credits).toBe(100);
+    expect((await getKidWallet(db, kid1Id, household)).escrow_credits).toBe(0);
+    const stockAfterCancel = (
+      await db.get<{ stock: number }>("SELECT stock FROM rewards WHERE id = ?", limitedId)
+    )!.stock;
+    expect(stockAfterCancel).toBe(1);
+
+    // Re-buy and force-settle by parent
+    const p2 = await purchaseReward(db, household, kid1Id, limitedId);
+    await transitionRedemption(
+      db,
+      household,
+      p2.redemption.id,
+      { id: parentId, role: "PARENT" },
+      "FORCE_SETTLE"
+    );
+    expect((await getKidWallet(db, kid1Id, household)).available_credits).toBe(50);
+    expect((await getKidWallet(db, kid1Id, household)).escrow_credits).toBe(0);
+  });
+
+  it("snapshots Cash Out value at purchase time and isolates from later rate changes", async () => {
+    await adjustCreditsManually(db, household, kid1Id, parentId, 200, "Saved credits");
+    const cashOut = (await db.get<Reward>(
+      "SELECT * FROM rewards WHERE type = 'CASH_OUT'"
+    ))!;
+
+    // At 100 credits = ₹50 (5000 paise), 100 credits = 5000 paise
+    const buy = await purchaseReward(db, household, kid1Id, cashOut.id, 100);
+    expect(buy.redemption.cash_value_snapshot).toBe(5000);
+
+    // Parent changes rate to 100 credits = ₹10
+    await db.run(
+      "UPDATE households SET rate_money_minor = 1000 WHERE id = ?",
+      household.id
+    );
+
+    const saved = (await db.get<{ cash_value_snapshot: number }>(
+      "SELECT * FROM redemptions WHERE id = ?",
+      buy.redemption.id
+    ))!;
+    expect(saved.cash_value_snapshot).toBe(5000);
+  });
+
+  it("tracks negative credit debt if a spent AUTO_TRUST quest is revoked", async () => {
+    const brushQuest = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title LIKE 'Brush Teeth%'"
+    ))!;
+    const screenTime = (await db.get<Reward>(
+      "SELECT * FROM rewards WHERE credit_cost = 60"
+    ))!;
+
+    await adjustCreditsManually(db, household, kid1Id, parentId, 50, "Starting");
+    const { log } = await logQuestCompletion(db, household, kid1Id, brushQuest.id);
+    expect((await getKidWallet(db, kid1Id, household)).lifetime_earned).toBe(60);
+    // Kid now has 60 credits and immediately buys 60-credit reward
+    await purchaseReward(db, household, kid1Id, screenTime.id);
+    expect((await getKidWallet(db, kid1Id, household)).available_credits).toBe(0);
+
+    // Parent revokes fraudulent Brush Teeth log -> kid goes into -10 debt and earned total drops
+    await reviewQuestLog(db, household, log.id, parentId, "REVOKE");
+    const afterRevoke = await getKidWallet(db, kid1Id, household);
+    expect(afterRevoke.available_credits).toBe(-10);
+    expect(afterRevoke.lifetime_earned).toBe(50);
+
+    // Kid cannot buy another reward while in debt
+    await adjustCreditsManually(db, household, kid1Id, parentId, 5, "Small bonus");
+    expect((await getKidWallet(db, kid1Id, household)).available_credits).toBe(-5);
+    await expect(purchaseReward(db, household, kid1Id, screenTime.id)).rejects.toThrow(
+      /currently owe 5 credits/
+    );
+  });
+
+  it("supports bonus credit requests with parent adjustment and 24h muting", async () => {
+    const t0 = new Date("2026-12-13T10:00:00Z");
+    const req = await createBonusRequest(
+      db,
+      household,
+      kid1Id,
+      "Helped organize bookshelf",
+      50,
+      "Did all 3 shelves",
+      t0
+    );
+    expect(req.status).toBe("PENDING");
+
+    // Parent approves 35 instead of 50
+    const approved = await reviewBonusRequest(
+      db,
+      household,
+      req.id,
+      parentId,
+      "APPROVE",
+      35,
+      "Great job!"
+    );
+    expect(approved.status).toBe("APPROVED");
+    expect(approved.approved_credits).toBe(35);
+    expect((await getKidWallet(db, kid1Id, household)).available_credits).toBe(35);
+
+    // Parent mutes kid for 24h
+    const mutedKid = await setKidBonusMute(db, household, kid1Id, parentId, true, t0);
+    expect(isKidBonusMuted(mutedKid, t0)).toBe(true);
+
+    // Kid cannot request bonus 12 hours later
+    const t12h = new Date("2026-12-13T22:00:00Z");
+    await expect(
+      createBonusRequest(db, household, kid1Id, "More credits?", 20, undefined, t12h)
+    ).rejects.toThrow(/paused by your parent for 24 hours/);
+
+    // Regular quests still work while bonus-muted
+    const brushQuest = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title LIKE 'Brush Teeth%'"
+    ))!;
+    const regular = await logQuestCompletion(db, household, kid1Id, brushQuest.id, undefined, t12h);
+    expect(regular.wallet.available_credits).toBe(45);
+
+    // After 24h + 1 min, mute expires automatically
+    const t25h = new Date("2026-12-14T11:00:00Z");
+    const reqAfter = await createBonusRequest(
+      db,
+      household,
+      kid1Id,
+      "Cleaned playroom",
+      25,
+      undefined,
+      t25h
+    );
+    expect(reqAfter.status).toBe("PENDING");
+
+    // Parent can also unmute immediately
+    await setKidBonusMute(db, household, kid1Id, parentId, true, t25h);
+    const unmuted = await setKidBonusMute(db, household, kid1Id, parentId, false, t25h);
+    expect(isKidBonusMuted(unmuted, t25h)).toBe(false);
+  });
+
+  it("lets kids suggest new habits/chores and parents set the reward price", async () => {
+    const suggestion = await createQuestRequest(db, household, kid1Id, {
+      title: "Practice guitar 15 mins",
+      description: "Play chords cleanly",
+      icon: "🎸",
+      category: "HABIT",
+      suggested_cadence: "DAILY",
+      suggested_scope: "PERSONAL",
+    });
+    expect(suggestion.status).toBe("PENDING");
+
+    const { request, createdQuest } = await reviewQuestRequest(
+      db,
+      household,
+      suggestion.id,
+      parentId,
+      "APPROVE",
+      {
+        credit_reward: 35,
+        verification_mode: "PARENT_APPROVAL",
+      }
+    );
+    expect(request.status).toBe("APPROVED");
+    expect(createdQuest?.credit_reward).toBe(35);
+    expect(createdQuest?.title).toBe("Practice guitar 15 mins");
+
+    const quests = await getQuestsForKid(db, household, kid1Id);
+    expect(quests.some((q) => q.id === createdQuest?.id)).toBe(true);
+  });
+
+  it("enforces Family Group and 1-on-1 DM messaging rules and privacy", async () => {
+    const parent2Id = (
+      await db.run(
+        `INSERT INTO profiles (household_id, name, role, avatar_emoji, color_theme)
+         VALUES (?, 'Dad', 'PARENT', '👨', 'slate')`,
+        household.id
+      )
+    ).lastInsertRowid;
+
+    const mom = (await getProfileById(db, household.id, parentId))!;
+    const dad = (await getProfileById(db, household.id, parent2Id))!;
+    const aarav = (await getProfileById(db, household.id, kid1Id))!;
+    const meera = (await getProfileById(db, household.id, kid2Id))!;
+
+    // Group chat visible to everyone
+    await sendFamilyMessage(db, household, aarav, "GROUP", "Can we update chores?");
+    await sendFamilyMessage(db, household, mom, "GROUP", "Sure, let's check!");
+    expect((await getThreadMessages(db, household, meera, "GROUP")).length).toBe(2);
+
+    // Kid -> single Parent DM
+    await sendFamilyMessage(db, household, aarav, "DIRECT", "Hi Dad, please check my plants!", dad.id);
+    // Parent partner-to-partner DM
+    await sendFamilyMessage(db, household, mom, "DIRECT", "Should we raise screen time price?", dad.id);
+
+    // Aarav sees only his thread with Dad, never Mom<->Dad chat
+    const aaravDadMsgs = await getThreadMessages(db, household, aarav, "DIRECT", dad.id);
+    expect(aaravDadMsgs.length).toBe(1);
+    expect(aaravDadMsgs[0].body).toContain("plants");
+
+    const momDadMsgs = await getThreadMessages(db, household, mom, "DIRECT", dad.id);
+    expect(momDadMsgs.length).toBe(1);
+    expect(momDadMsgs[0].body).toContain("screen time");
+
+    // Kids cannot DM siblings directly
+    await expect(
+      sendFamilyMessage(db, household, aarav, "DIRECT", "Hey Meera", meera.id)
+    ).rejects.toThrow(/Family Group or any Parent/);
+    await expect(
+      getThreadMessages(db, household, aarav, "DIRECT", meera.id)
+    ).rejects.toThrow(/only view direct messages with Parents/);
+  });
+
+  it("blocks recompleting a revoked chore for that day and caps Fill Water Bottles at 3x/day", async () => {
+    const fillBottles = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title = 'Fill Water Bottles'"
+    ))!;
+    expect(fillBottles.max_per_period).toBe(3);
+
+    const day1 = new Date("2026-12-13T10:00:00Z");
+    const day2 = new Date("2026-12-14T10:00:00Z");
+
+    // 3 completions allowed per day, 4th blocked
+    const l1 = await logQuestCompletion(db, household, kid1Id, fillBottles.id, undefined, day1);
+    await logQuestCompletion(db, household, kid1Id, fillBottles.id, undefined, day1);
+    await logQuestCompletion(db, household, kid1Id, fillBottles.id, undefined, day1);
+    await expect(
+      logQuestCompletion(db, household, kid1Id, fillBottles.id, undefined, day1)
+    ).rejects.toThrow(/Completion limit/);
+
+    // Parent revokes one of Kid 1's logs -> Kid 1 cannot recomplete that quest on day1
+    await reviewQuestLog(db, household, l1.log.id, parentId, "REVOKE");
+    const viewAfterRevoke = (
+      await getQuestsForKid(db, household, kid1Id, day1)
+    ).find((q) => q.id === fillBottles.id)!;
+    expect(viewAfterRevoke.can_complete).toBe(false);
+    expect(viewAfterRevoke.blocked_reason).toContain("Revoked");
+
+    await expect(
+      logQuestCompletion(db, household, kid1Id, fillBottles.id, undefined, day1)
+    ).rejects.toThrow(/revoked by your parent/);
+
+    // Next day resets cleanly
+    const nextDay = await logQuestCompletion(db, household, kid1Id, fillBottles.id, undefined, day2);
+    expect(nextDay.log.status).toBe("CREDITED");
+  });
+
+  it("assigns a unique family_code per household and looks it up cleanly", async () => {
+    const found = await getHouseholdByCode(db, household.family_code);
+    expect(found?.id).toBe(household.id);
+
+    const c2 = generateFamilyCode();
+    expect(c2).not.toBe(household.family_code);
+    expect(c2).toMatch(/^CQ-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  });
+
+  it("decreases lifetime_earned when a parent revokes credits and clamps at zero", async () => {
+    const brushQuest = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title LIKE 'Brush Teeth%'"
+    ))!;
+
+    const { log } = await logQuestCompletion(db, household, kid1Id, brushQuest.id);
+    expect((await getKidWallet(db, kid1Id, household)).lifetime_earned).toBe(10);
+
+    await reviewQuestLog(db, household, log.id, parentId, "REVOKE");
+    const w = await getKidWallet(db, kid1Id, household);
+    expect(w.available_credits).toBe(0);
+    expect(w.lifetime_earned).toBe(0);
+  });
+
+  it("enforces default 100 minimum cash out credits and respects parent updates", async () => {
+    expect(household.min_cashout_credits).toBe(100);
+    await adjustCreditsManually(db, household, kid1Id, parentId, 300, "Allowance boost");
+    const cashOut = (await db.get<Reward>(
+      "SELECT * FROM rewards WHERE type = 'CASH_OUT'"
+    ))!;
+
+    await expect(purchaseReward(db, household, kid1Id, cashOut.id, 90)).rejects.toThrow(
+      /at least 100 credits/
+    );
+
+    const ok100 = await purchaseReward(db, household, kid1Id, cashOut.id, 100);
+    expect(ok100.redemption.credit_cost_snapshot).toBe(100);
+
+    await db.run(
+      "UPDATE households SET min_cashout_credits = 150 WHERE id = ?",
+      household.id
+    );
+    const updatedHousehold = (await getHousehold(db))!;
+    expect(updatedHousehold.min_cashout_credits).toBe(150);
+
+    await expect(
+      purchaseReward(db, updatedHousehold, kid1Id, cashOut.id, 100)
+    ).rejects.toThrow(/at least 150 credits/);
+
+    const ok150 = await purchaseReward(db, updatedHousehold, kid1Id, cashOut.id, 150);
+    expect(ok150.redemption.credit_cost_snapshot).toBe(150);
+  });
+
+  it("requires photos for PARENT_APPROVAL check-ins and supports optional comments on both modes", async () => {
+    const validPhoto =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const waterPlants = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title = 'Water the Plants'"
+    ))!;
+    const brushTeeth = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE title LIKE 'Brush Teeth%'"
+    ))!;
+
+    // Compulsory photo enforcement on check-in tasks
+    await expect(
+      logQuestCompletion(db, household, kid1Id, waterPlants.id, "Did it!")
+    ).rejects.toThrow(/At least one photo is required/);
+    await expect(
+      logQuestCompletion(db, household, kid1Id, waterPlants.id, "Did it!", new Date(), [])
+    ).rejects.toThrow(/At least one photo is required/);
+
+    // Invalid photo format and too many photos are rejected
+    await expect(
+      logQuestCompletion(db, household, kid1Id, waterPlants.id, undefined, new Date(), [
+        "https://not-a-data-url.example/pic.jpg",
+      ])
+    ).rejects.toThrow(/Unsupported photo format/);
+    await expect(
+      logQuestCompletion(db, household, kid1Id, waterPlants.id, undefined, new Date(), [
+        validPhoto,
+        validPhoto,
+        validPhoto,
+        validPhoto,
+      ])
+    ).rejects.toThrow(/up to 3 photos/);
+
+    // Valid photo check-in + optional comment succeeds
+    const checkInRes = await logQuestCompletion(
+      db,
+      household,
+      kid1Id,
+      waterPlants.id,
+      "Even wiped the tray!",
+      new Date(),
+      [validPhoto]
+    );
+    expect(checkInRes.log.status).toBe("PENDING_APPROVAL");
+    expect(checkInRes.log.note).toBe("Even wiped the tray!");
+    expect(JSON.parse(checkInRes.log.photos_json)).toEqual([validPhoto]);
+
+    // Instant quest works WITHOUT photo while still saving optional comment
+    const instantRes = await logQuestCompletion(
+      db,
+      household,
+      kid1Id,
+      brushTeeth.id,
+      "Used mint toothpaste"
+    );
+    expect(instantRes.log.status).toBe("CREDITED");
+    expect(instantRes.log.note).toBe("Used mint toothpaste");
+    expect(JSON.parse(instantRes.log.photos_json)).toEqual([]);
+  });
+
+  it("lets kids request new rewards and lets parents price & add them to the catalog", async () => {
+    const req1 = await createRewardRequest(db, household, kid1Id, {
+      title: "Skateboard Stickers",
+      description: "Holographic deck pack",
+      icon: "🛹",
+      suggested_credits: 120,
+    });
+    expect(req1.status).toBe("PENDING");
+    expect(req1.suggested_credits).toBe(120);
+
+    const approved = await reviewRewardRequest(
+      db,
+      household,
+      req1.id,
+      parentId,
+      "APPROVE",
+      {
+        credit_cost: 150,
+        stock: 2,
+        parent_note: "Sounds fun!",
+      }
+    );
+    expect(approved.request.status).toBe("APPROVED");
+    expect(approved.createdReward?.title).toBe("Skateboard Stickers");
+    expect(approved.createdReward?.credit_cost).toBe(150);
+    expect(approved.createdReward?.stock).toBe(2);
+
+    const activeRewards = await db.all<Reward>(
+      "SELECT * FROM rewards WHERE household_id = ? AND is_active = 1",
+      household.id
+    );
+    expect(activeRewards.some((r) => r.id === approved.createdReward?.id)).toBe(
+      true
+    );
+
+    const req2 = await createRewardRequest(db, household, kid2Id, {
+      title: "New Video Game Console",
+    });
+    const declined = await reviewRewardRequest(
+      db,
+      household,
+      req2.id,
+      parentId,
+      "REJECT",
+      { parent_note: "Too big right now" }
+    );
+    expect(declined.request.status).toBe("REJECTED");
+    expect(declined.createdReward).toBeNull();
+  });
+
+  it("stores exact completed_at and logged_at ISO timestamps on quest logs", async () => {
+    const quests = await db.all<Quest>(
+      "SELECT * FROM quests WHERE household_id = ?",
+      household.id
+    );
+
+    const autoQuest = quests.find((q) => q.verification_mode === "AUTO_TRUST");
+    const checkInQuest = quests.find(
+      (q) => q.verification_mode === "PARENT_APPROVAL"
+    );
+    expect(autoQuest).toBeTruthy();
+    expect(checkInQuest).toBeTruthy();
+
+    const instantTime = new Date("2026-12-13T10:15:32.456Z");
+    const instantRes = await logQuestCompletion(
+      db,
+      household,
+      kid1Id,
+      autoQuest!.id,
+      "All brushed",
+      instantTime,
+      []
+    );
+    expect(instantRes.log.completed_at).toBe("2026-12-13T10:15:32.456Z");
+    expect(instantRes.log.logged_at).toBe("2026-12-13T10:15:32.456Z");
+    expect(instantRes.log.reviewed_at).toBe("2026-12-13T10:15:32.456Z");
+
+    const checkInTime = new Date("2026-12-13T14:27:09.123Z");
+    const checkInRes = await logQuestCompletion(
+      db,
+      household,
+      kid1Id,
+      checkInQuest!.id,
+      "Folded cleanly",
+      checkInTime,
+      [SAMPLE_PHOTO]
+    );
+    expect(checkInRes.log.status).toBe("PENDING_APPROVAL");
+    expect(checkInRes.log.completed_at).toBe("2026-12-13T14:27:09.123Z");
+    expect(checkInRes.log.logged_at).toBe("2026-12-13T14:27:09.123Z");
+    expect(checkInRes.log.reviewed_at).toBeNull();
+  });
+});

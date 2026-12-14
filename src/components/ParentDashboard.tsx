@@ -1,0 +1,2629 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeftRight,
+  Check,
+  Clock,
+  Coins,
+  Gift,
+  HandHeart,
+  Laptop,
+  Lightbulb,
+  ListChecks,
+  MessageCircle,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Settings,
+  Shield,
+  ShieldCheck,
+  Smartphone,
+  Trash2,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import CustomIconPicker from "@/components/CustomIconPicker";
+import FamilyMessages from "@/components/FamilyMessages";
+import Modal from "@/components/Modal";
+import PhotoAttachments from "@/components/PhotoAttachments";
+import {
+  formatCompletedDateTime,
+  formatMoney,
+  parseQuestPhotos,
+  type ParentDashboardData,
+} from "@/lib/client-types";
+import { useDeviceProfile } from "@/lib/device";
+import type { PublicProfile, Quest, Reward } from "@/db/types";
+
+type ParentTab = "queue" | "quests" | "rewards" | "messages" | "kids";
+
+const FAMILY_ICONS = ["🏆", "🏡", "🦁", "🚀", "🌟", "💎", "🏰", "🌈"];
+const QUEST_ICONS = ["🦷", "🛁", "🎒", "💧", "🪴", "👕", "📚", "🧹", "🛏️", "⭐"];
+const REWARD_ICONS = ["🎮", "🍕", "🎁", "💵", "🍦", "🚲", "🎬", "🎨"];
+const KID_AVATARS = ["🦊", "🐼", "🦁", "🦄", "🐸", "🚀", "🌟", "🦖"];
+const PARENT_AVATARS = ["👑", "👩", "👨", "🧔", "👵", "👴", "🦸"];
+
+const INPUT_CLS =
+  "w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none";
+
+export default function ParentDashboard() {
+  const router = useRouter();
+  const { isPhone } = useDeviceProfile();
+  const [data, setData] = useState<ParentDashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<ParentTab>("queue");
+  const [banner, setBanner] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [selfIconOpen, setSelfIconOpen] = useState(false);
+  const [selfIcon, setSelfIcon] = useState("👑");
+
+  const [qTitle, setQTitle] = useState("");
+  const [qDesc, setQDesc] = useState("");
+  const [qIcon, setQIcon] = useState("⭐");
+  const [qCategory, setQCategory] = useState<"HABIT" | "CHORE">("CHORE");
+  const [qCredits, setQCredits] = useState("20");
+  const [qVerify, setQVerify] = useState<"AUTO_TRUST" | "PARENT_APPROVAL">(
+    "PARENT_APPROVAL"
+  );
+  const [qScope, setQScope] = useState<"PERSONAL" | "HOUSEHOLD_SHARED">(
+    "HOUSEHOLD_SHARED"
+  );
+  const [qCadence, setQCadence] = useState<"DAILY" | "WEEKLY" | "ONE_TIME">(
+    "DAILY"
+  );
+  const [qMax, setQMax] = useState("1");
+  const [qAssignedKid, setQAssignedKid] = useState<string>("");
+
+  const [editingQuest, setEditingQuest] = useState<Quest | null>(null);
+
+  const [rTitle, setRTitle] = useState("");
+  const [rDesc, setRDesc] = useState("");
+  const [rIcon, setRIcon] = useState("🎁");
+  const [rType, setRType] = useState<"ITEM_OR_PRIVILEGE" | "CASH_OUT">(
+    "ITEM_OR_PRIVILEGE"
+  );
+  const [rCost, setRCost] = useState("100");
+  const [rStock, setRStock] = useState<string>("");
+
+  const [editingReward, setEditingReward] = useState<Reward | null>(null);
+  const [editRewardStock, setEditRewardStock] = useState<string>("");
+
+  const [bonusAwardMap, setBonusAwardMap] = useState<Record<number, number>>({});
+  const [suggestPriceMap, setSuggestPriceMap] = useState<Record<number, number>>(
+    {}
+  );
+  const [suggestVerifyMap, setSuggestVerifyMap] = useState<
+    Record<number, "AUTO_TRUST" | "PARENT_APPROVAL">
+  >({});
+  const [rewardReqPriceMap, setRewardReqPriceMap] = useState<
+    Record<number, number>
+  >({});
+  const [rewardReqStockMap, setRewardReqStockMap] = useState<
+    Record<number, string>
+  >({});
+
+  const [familyName, setFamilyName] = useState("");
+  const [familyIcon, setFamilyIcon] = useState("🏆");
+  const [rateCredits, setRateCredits] = useState("100");
+  const [rateMajor, setRateMajor] = useState("50");
+  const [currencySymbol, setCurrencySymbol] = useState("₹");
+  const [currencyCode, setCurrencyCode] = useState("INR");
+  const [timezone, setTimezone] = useState("Asia/Kolkata");
+  const [minCashoutCredits, setMinCashoutCredits] = useState("100");
+  const [newFamilyPin, setNewFamilyPin] = useState("");
+
+  const [newParentName, setNewParentName] = useState("");
+  const [newParentAvatar, setNewParentAvatar] = useState("👨");
+  const [newKidName, setNewKidName] = useState("");
+  const [newKidAvatar, setNewKidAvatar] = useState("🦁");
+  const [editingProfile, setEditingProfile] = useState<PublicProfile | null>(
+    null
+  );
+
+  const [adjKidId, setAdjKidId] = useState<number>(0);
+  const [adjDelta, setAdjDelta] = useState<string>("10");
+  const [adjReason, setAdjReason] = useState("");
+
+  const applyHouseholdSettingsState = useCallback(
+    (typed: ParentDashboardData) => {
+      setFamilyName(typed.household.name);
+      setFamilyIcon(typed.household.icon || "🏆");
+      setRateCredits(String(typed.household.rate_credits));
+      setRateMajor(String(typed.household.rate_money_minor / 100));
+      setCurrencySymbol(typed.household.currency_symbol);
+      setCurrencyCode(typed.household.currency_code);
+      setTimezone(typed.household.timezone);
+      setMinCashoutCredits(String(typed.household.min_cashout_credits || 100));
+    },
+    []
+  );
+
+  const loadDashboard = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const res = await fetch("/api/dashboard", {
+          cache: "no-store",
+          signal,
+        });
+        if (signal?.aborted) return;
+        if (res.status === 401) {
+          router.replace("/");
+          return;
+        }
+        const json = await res.json();
+        if (signal?.aborted) return;
+        if (!res.ok) {
+          setBanner({ type: "error", text: json.error || "Failed to load" });
+          return;
+        }
+        if (json.role !== "PARENT") {
+          router.replace("/kid");
+          return;
+        }
+        const typed = json as ParentDashboardData;
+        setData(typed);
+        applyHouseholdSettingsState(typed);
+        if (typed.kids.length > 0) {
+          setAdjKidId((prev) => (prev === 0 ? typed.kids[0].id : prev));
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setBanner({ type: "error", text: "Network error loading dashboard" });
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [router, applyHouseholdSettingsState]
+  );
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetch("/api/dashboard", { cache: "no-store", signal: ctrl.signal })
+      .then(async (res) => {
+        if (ctrl.signal.aborted) return;
+        if (res.status === 401) {
+          router.replace("/");
+          return;
+        }
+        const json = await res.json();
+        if (ctrl.signal.aborted) return;
+        if (!res.ok) {
+          setBanner({ type: "error", text: json.error || "Failed to load" });
+          return;
+        }
+        if (json.role !== "PARENT") {
+          router.replace("/kid");
+          return;
+        }
+        const typed = json as ParentDashboardData;
+        setData(typed);
+        applyHouseholdSettingsState(typed);
+        if (typed.kids.length > 0) {
+          setAdjKidId((prev) => (prev === 0 ? typed.kids[0].id : prev));
+        }
+      })
+      .catch((err) => {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setBanner({ type: "error", text: "Network error loading dashboard" });
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [router, applyHouseholdSettingsState]);
+
+  async function handleSwitchProfile() {
+    await fetch("/api/session", { method: "DELETE" });
+    router.push("/");
+  }
+
+  async function runAction(
+    url: string,
+    method: string,
+    body: unknown,
+    successText: string
+  ) {
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "error", text: json.error || "Operation failed" });
+        return false;
+      }
+      setBanner({ type: "success", text: successText });
+      await loadDashboard();
+      return true;
+    } catch {
+      setBanner({ type: "error", text: "Network error" });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveSelfIcon(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = selfIcon.trim();
+    if (!cleaned) return;
+    const ok = await runAction(
+      "/api/profiles/me",
+      "PATCH",
+      { avatar_emoji: cleaned },
+      "Updated your profile icon!"
+    );
+    if (ok) setSelfIconOpen(false);
+  }
+
+  async function handleCreateQuest(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await runAction(
+      "/api/quests",
+      "POST",
+      {
+        title: qTitle,
+        description: qDesc,
+        icon: qIcon.trim() || "⭐",
+        category: qCategory,
+        credit_reward: Number(qCredits),
+        verification_mode: qVerify,
+        scope: qScope,
+        cadence: qCadence,
+        max_per_period: Number(qMax),
+        assigned_kid_id: qAssignedKid ? Number(qAssignedKid) : null,
+      },
+      `Created quest "${qTitle}"`
+    );
+    if (ok) {
+      setQTitle("");
+      setQDesc("");
+    }
+  }
+
+  async function handleUpdateQuest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingQuest) return;
+    const ok = await runAction(
+      `/api/quests/${editingQuest.id}`,
+      "PATCH",
+      {
+        title: editingQuest.title,
+        description: editingQuest.description,
+        icon: editingQuest.icon.trim() || "⭐",
+        category: editingQuest.category,
+        credit_reward: Number(editingQuest.credit_reward),
+        verification_mode: editingQuest.verification_mode,
+        scope: editingQuest.scope,
+        cadence: editingQuest.cadence,
+        max_per_period: Number(editingQuest.max_per_period),
+        assigned_kid_id: editingQuest.assigned_kid_id,
+      },
+      `Updated quest "${editingQuest.title}"`
+    );
+    if (ok) setEditingQuest(null);
+  }
+
+  async function handleCreateReward(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await runAction(
+      "/api/rewards",
+      "POST",
+      {
+        title: rTitle,
+        description: rDesc,
+        icon: rIcon.trim() || "🎁",
+        type: rType,
+        credit_cost: Number(rCost),
+        stock: rStock.trim() === "" ? null : Number(rStock),
+      },
+      `Added reward "${rTitle}"`
+    );
+    if (ok) {
+      setRTitle("");
+      setRDesc("");
+      setRStock("");
+    }
+  }
+
+  async function handleUpdateReward(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingReward) return;
+    const ok = await runAction(
+      `/api/rewards/${editingReward.id}`,
+      "PATCH",
+      {
+        title: editingReward.title,
+        description: editingReward.description,
+        icon: editingReward.icon.trim() || "🎁",
+        type: editingReward.type,
+        credit_cost: Number(editingReward.credit_cost),
+        stock: editRewardStock.trim() === "" ? null : Number(editRewardStock),
+      },
+      `Updated reward "${editingReward.title}"`
+    );
+    if (ok) setEditingReward(null);
+  }
+
+  async function handleSaveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await runAction(
+      "/api/household",
+      "PATCH",
+      {
+        name: familyName,
+        icon: familyIcon.trim() || "🏆",
+        rateCredits: Number(rateCredits),
+        rateMoneyMinor: Math.round(Number(rateMajor) * 100),
+        currencySymbol,
+        currencyCode,
+        timezone,
+        minCashoutCredits: Number(minCashoutCredits),
+        newFamilyPin: newFamilyPin.trim() || undefined,
+      },
+      "Updated family identity, money rate & settings"
+    );
+    if (ok) setNewFamilyPin("");
+  }
+
+  async function handleAddParent(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await runAction(
+      "/api/profiles",
+      "POST",
+      {
+        role: "PARENT",
+        name: newParentName,
+        avatar_emoji: newParentAvatar.trim() || "👑",
+      },
+      `Added parent profile "${newParentName}" (uses Family PIN)`
+    );
+    if (ok) setNewParentName("");
+  }
+
+  async function handleAddKid(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await runAction(
+      "/api/profiles",
+      "POST",
+      {
+        role: "KID",
+        name: newKidName,
+        avatar_emoji: newKidAvatar.trim() || "🦊",
+      },
+      `Added kid profile "${newKidName}"`
+    );
+    if (ok) setNewKidName("");
+  }
+
+  async function handleUpdateProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingProfile) return;
+    const ok = await runAction(
+      `/api/profiles/${editingProfile.id}`,
+      "PATCH",
+      {
+        name: editingProfile.name,
+        avatar_emoji: editingProfile.avatar_emoji.trim() || "⭐",
+      },
+      `Updated profile "${editingProfile.name}"`
+    );
+    if (ok) setEditingProfile(null);
+  }
+
+  async function handleManualAdjust(e: React.FormEvent) {
+    e.preventDefault();
+    const ok = await runAction(
+      "/api/ledger/adjust",
+      "POST",
+      {
+        kidId: adjKidId,
+        delta: Number(adjDelta),
+        description: adjReason,
+      },
+      "Adjusted kid credits"
+    );
+    if (ok) setAdjReason("");
+  }
+
+  if (loading || !data) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <div className="text-4xl animate-bounce">👑</div>
+          <p className="text-slate-300 font-medium">
+            Loading Parent Command Center...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const {
+    household,
+    profile,
+    parents,
+    kids,
+    quests,
+    pendingLogs,
+    bonusRequests,
+    questRequests,
+    rewardRequests,
+    messagePeers,
+    recentLogs,
+    rewards,
+    redemptions,
+    ledger,
+  } = data;
+
+  const pendingDeliveries = redemptions.filter(
+    (r) => r.status === "REQUESTED" || r.status === "PARENT_DELIVERED"
+  );
+  const pendingBonusRequests = bonusRequests.filter(
+    (b) => b.status === "PENDING"
+  );
+  const pendingQuestRequests = questRequests.filter(
+    (q) => q.status === "PENDING"
+  );
+  const pendingRewardRequests = rewardRequests.filter(
+    (rr) => rr.status === "PENDING"
+  );
+  const totalQueueCount =
+    pendingDeliveries.length +
+    pendingLogs.length +
+    pendingBonusRequests.length +
+    pendingQuestRequests.length +
+    pendingRewardRequests.length;
+
+  return (
+    <div className={`min-h-screen ${isPhone ? "pb-28" : "pb-20"}`}>
+      <header className="sticky top-0 z-30 bg-slate-950/85 backdrop-blur-xl text-white border-b border-white/10 pt-[env(safe-area-inset-top)]">
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSelfIcon(profile.avatar_emoji);
+                setSelfIconOpen(true);
+              }}
+              className="relative w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-xl shrink-0 hover:scale-105 transition"
+              title="Click to customize your profile icon"
+              aria-label="Customize your profile icon"
+            >
+              {profile.avatar_emoji}
+              <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-slate-900 border border-white/20 flex items-center justify-center">
+                <Pencil className="w-2.5 h-2.5 text-amber-300" />
+              </span>
+            </button>
+            <div className="min-w-0">
+              <div className="font-bold flex items-center gap-1.5 sm:gap-2 truncate">
+                <span className="truncate">
+                  {household.icon || "🏆"} {household.name}
+                </span>
+                <span className="hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
+                  {profile.name} (Parent)
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-white/10 text-indigo-200 border border-white/10 shrink-0">
+                  {isPhone ? (
+                    <Smartphone className="w-2.5 h-2.5 text-amber-300" />
+                  ) : (
+                    <Laptop className="w-2.5 h-2.5 text-amber-300" />
+                  )}
+                  <span className="hidden xs:inline">
+                    {isPhone ? "Mobile" : "Laptop"}
+                  </span>
+                </span>
+              </div>
+              <div className="text-xs text-slate-400 truncate">
+                Code:{" "}
+                <span className="font-mono text-amber-300">
+                  {household.family_code}
+                </span>
+                {!isPhone && (
+                  <>
+                    {" "}
+                    • {household.rate_credits} Credits ={" "}
+                    {formatMoney(
+                      household.rate_money_minor,
+                      household.currency_symbol
+                    )}{" "}
+                    • {household.timezone}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSwitchProfile}
+            aria-label="Switch profile"
+            title="Switch profile"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white shrink-0 transition"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <span className={isPhone ? "" : "hidden sm:inline"}>
+              {isPhone ? "Switch" : "Switch Profile"}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto px-3.5 sm:px-4 pt-4 sm:pt-6 space-y-5 sm:space-y-6">
+        {/* Quick Stats Strip */}
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          <StatCard
+            label="Pending Deliveries"
+            value={pendingDeliveries.length}
+            accent="text-indigo-200 bg-indigo-500/15 border-indigo-400/25"
+          />
+          <StatCard
+            label="Chore Approvals"
+            value={pendingLogs.length}
+            accent="text-emerald-200 bg-emerald-500/15 border-emerald-400/25"
+          />
+          <StatCard
+            label={isPhone ? "Kid Requests" : "Kid Requests (Bonus, Quests & Rewards)"}
+            value={
+              pendingBonusRequests.length +
+              pendingQuestRequests.length +
+              pendingRewardRequests.length
+            }
+            accent="text-amber-200 bg-amber-500/15 border-amber-400/25"
+          />
+          <StatCard
+            label="Household Members"
+            value={parents.length + kids.length}
+            sub={`${parents.length} parent${parents.length > 1 ? "s" : ""}, ${kids.length} kid${kids.length > 1 ? "s" : ""}`}
+            accent="text-slate-100 bg-slate-900/75 border-white/10"
+          />
+        </section>
+
+        {banner && (
+          <div
+            className={`rounded-2xl px-4 py-3 text-sm font-medium flex items-center justify-between gap-2 border animate-fade-slide-up ${
+              banner.type === "success"
+                ? "bg-emerald-500/15 border-emerald-400/30 text-emerald-200"
+                : "bg-rose-500/15 border-rose-400/30 text-rose-200"
+            }`}
+          >
+            <span>{banner.text}</span>
+            <button
+              onClick={() => setBanner(null)}
+              className="text-xs underline opacity-75 shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Navigation (Top bar on laptop, fixed bottom thumb dock on phone) */}
+        {!isPhone && (
+          <div className="flex gap-1.5 bg-slate-900/80 p-1.5 rounded-2xl border border-white/10 shadow-xs overflow-x-auto max-w-full w-fit no-scrollbar">
+            <TabBtn
+              active={tab === "queue"}
+              onClick={() => setTab("queue")}
+              icon={<ShieldCheck className="w-4 h-4" />}
+              label={`Action Queue (${totalQueueCount})`}
+            />
+            <TabBtn
+              active={tab === "quests"}
+              onClick={() => setTab("quests")}
+              icon={<ListChecks className="w-4 h-4" />}
+              label={`Quests (${quests.length})`}
+            />
+            <TabBtn
+              active={tab === "rewards"}
+              onClick={() => setTab("rewards")}
+              icon={<Gift className="w-4 h-4" />}
+              label="Rewards & Settings"
+            />
+            <TabBtn
+              active={tab === "messages"}
+              onClick={() => setTab("messages")}
+              icon={<MessageCircle className="w-4 h-4" />}
+              label="Messages"
+            />
+            <TabBtn
+              active={tab === "kids"}
+              onClick={() => setTab("kids")}
+              icon={<Users className="w-4 h-4" />}
+              label="Family & Audit"
+            />
+          </div>
+        )}
+
+        {/* Tab 1: Action Queue */}
+        {tab === "queue" && (
+          <div className="space-y-6 animate-fade-slide-up">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                    <Gift className="w-5 h-5 text-indigo-400" />
+                    Bought Rewards ({pendingDeliveries.length})
+                  </h2>
+                  <span className="text-xs text-slate-400">
+                    Escrow settles on kid receipt tick
+                  </span>
+                </div>
+
+                {pendingDeliveries.length === 0 ? (
+                  <p className="text-sm text-slate-400 py-4">
+                    No pending reward purchases right now.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {pendingDeliveries.map((r) => (
+                      <div
+                        key={r.id}
+                        className="rounded-2xl border border-white/10 p-4 space-y-3 bg-slate-950/60"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="text-3xl shrink-0">
+                              {r.icon_snapshot}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">
+                                {r.title_snapshot}
+                              </div>
+                              <div className="text-xs text-slate-300">
+                                Bought by{" "}
+                                <strong>
+                                  {r.kid_avatar} {r.kid_name}
+                                </strong>{" "}
+                                • {r.credit_cost_snapshot} credits
+                                {r.cash_value_snapshot !== null && (
+                                  <span className="font-semibold text-emerald-300">
+                                    {" "}
+                                    (Pay{" "}
+                                    {formatMoney(
+                                      r.cash_value_snapshot,
+                                      household.currency_symbol
+                                    )}
+                                    )
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                              r.status === "PARENT_DELIVERED"
+                                ? "bg-indigo-500/20 text-indigo-200"
+                                : "bg-amber-500/20 text-amber-200"
+                            }`}
+                          >
+                            {r.status === "PARENT_DELIVERED"
+                              ? "Given (Awaiting Tick)"
+                              : "Needs Delivery"}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          {r.status === "REQUESTED" && (
+                            <button
+                              disabled={busy}
+                              onClick={() =>
+                                runAction(
+                                  `/api/redemptions/${r.id}/action`,
+                                  "POST",
+                                  { action: "MARK_DELIVERED" },
+                                  `Marked "${r.title_snapshot}" as given to ${r.kid_name}`
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold transition"
+                            >
+                              Mark Given
+                            </button>
+                          )}
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/redemptions/${r.id}/action`,
+                                "POST",
+                                { action: "FORCE_SETTLE" },
+                                `Force-settled "${r.title_snapshot}"`
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition"
+                          >
+                            Force Settle
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/redemptions/${r.id}/action`,
+                                "POST",
+                                { action: "CANCEL" },
+                                `Cancelled "${r.title_snapshot}" and refunded credits`
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl border border-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-bold transition"
+                          >
+                            Cancel & Refund
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <ListChecks className="w-5 h-5 text-emerald-400" />
+                  Quest Approvals ({pendingLogs.length})
+                </h2>
+
+                {pendingLogs.length === 0 ? (
+                  <p className="text-sm text-slate-400 py-4">
+                    No chores waiting for approval right now.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {pendingLogs.map((l) => {
+                      const photos = parseQuestPhotos(l.photos_json);
+                      return (
+                        <div
+                          key={l.id}
+                          className="rounded-2xl border border-white/10 p-4 flex items-start justify-between gap-3 bg-slate-950/60"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <span className="text-2xl shrink-0">
+                              {l.quest_icon}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">
+                                {l.quest_title}
+                              </div>
+                              <div className="text-xs text-slate-300">
+                                {l.kid_avatar} {l.kid_name} •{" "}
+                                <strong className="text-amber-300">
+                                  +{l.quest_credit_reward} credits
+                                </strong>{" "}
+                                • {l.period_key}
+                              </div>
+                              <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200/90 bg-emerald-500/10 border border-emerald-400/20 px-2 py-0.5 rounded-full">
+                                <Clock className="w-3 h-3 text-emerald-300 shrink-0" />
+                                Completed{" "}
+                                {formatCompletedDateTime(
+                                  l.completed_at || l.logged_at,
+                                  household.timezone
+                                )}
+                              </div>
+                              {l.note && (
+                                <p className="mt-1.5 rounded-xl bg-slate-900/90 border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 italic break-words">
+                                  &ldquo;{l.note}&rdquo;
+                                </p>
+                              )}
+                              <PhotoAttachments
+                                photos={photos}
+                                label={`${l.kid_name} — ${l.quest_title}`}
+                              />
+                            </div>
+                          </div>
+                          <div className="flex gap-1.5 shrink-0">
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/quest-logs/${l.id}/review`,
+                                "POST",
+                                { action: "APPROVE" },
+                                `Approved "${l.quest_title}" (+${l.quest_credit_reward} credits)`
+                              )
+                            }
+                            className="min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition"
+                            title="Approve"
+                            aria-label="Approve quest"
+                          >
+                            <Check className="w-4 h-4" />
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/quest-logs/${l.id}/review`,
+                                "POST",
+                                { action: "REJECT" },
+                                `Rejected "${l.quest_title}"`
+                              )
+                            }
+                            className="min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 transition"
+                            title="Reject"
+                            aria-label="Reject quest"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Kid Quest Suggestions */}
+            <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Lightbulb className="w-5 h-5 text-emerald-400" />
+                  Kid Habit & Chore Suggestions ({pendingQuestRequests.length})
+                </h2>
+                <span className="text-xs text-slate-400">
+                  Set the credit reward price and approve to add it to the quest board
+                </span>
+              </div>
+
+              {pendingQuestRequests.length === 0 ? (
+                <p className="text-sm text-slate-400 py-2">
+                  No new habit or chore suggestions from kids.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {pendingQuestRequests.map((qr) => {
+                    const priceVal = suggestPriceMap[qr.id] ?? 20;
+                    const verifyVal =
+                      suggestVerifyMap[qr.id] ?? "PARENT_APPROVAL";
+
+                    return (
+                      <div
+                        key={qr.id}
+                        className="rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-4 space-y-3"
+                      >
+                        <div className="flex items-start gap-3">
+                          <span className="text-2xl shrink-0">{qr.icon}</span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-white">
+                              {qr.title}
+                            </div>
+                            <div className="text-xs text-slate-300">
+                              Suggested by {qr.kid_avatar}{" "}
+                              <strong>{qr.kid_name}</strong> • {qr.category} •{" "}
+                              {qr.suggested_cadence} •{" "}
+                              {qr.suggested_scope === "HOUSEHOLD_SHARED"
+                                ? "Shared"
+                                : "Personal"}
+                            </div>
+                            {qr.description && (
+                              <p className="text-xs text-slate-400 mt-1">
+                                {qr.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-xs font-semibold text-slate-300">
+                            Price (Credits):
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={priceVal}
+                            onChange={(e) =>
+                              setSuggestPriceMap({
+                                ...suggestPriceMap,
+                                [qr.id]: Number(e.target.value),
+                              })
+                            }
+                            className="w-20 rounded-xl border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          />
+                          <select
+                            value={verifyVal}
+                            onChange={(e) =>
+                              setSuggestVerifyMap({
+                                ...suggestVerifyMap,
+                                [qr.id]: e.target.value as
+                                  | "AUTO_TRUST"
+                                  | "PARENT_APPROVAL",
+                              })
+                            }
+                            className="rounded-xl border border-white/15 bg-slate-950 px-2 py-1.5 text-xs text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          >
+                            <option value="PARENT_APPROVAL">
+                              Parent Check-In (Photo)
+                            </option>
+                            <option value="AUTO_TRUST">Instant</option>
+                          </select>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/quest-requests/${qr.id}/review`,
+                                "POST",
+                                {
+                                  action: "APPROVE",
+                                  credit_reward: priceVal,
+                                  verification_mode: verifyVal,
+                                },
+                                `Added "${qr.title}" at +${priceVal} credits!`
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                          >
+                            Approve & Add
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/quest-requests/${qr.id}/review`,
+                                "POST",
+                                { action: "REJECT" },
+                                `Declined "${qr.title}"`
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl border border-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-bold"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Kid Reward Requests */}
+            <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Gift className="w-5 h-5 text-indigo-400" />
+                  Kid Reward Requests ({pendingRewardRequests.length})
+                </h2>
+                <span className="text-xs text-slate-400">
+                  Set the credit cost and approve to add the prize to the Reward Shop
+                </span>
+              </div>
+
+              {pendingRewardRequests.length === 0 ? (
+                <p className="text-sm text-slate-400 py-2">
+                  No new reward requests from kids.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {pendingRewardRequests.map((rr) => {
+                    const priceVal =
+                      rewardReqPriceMap[rr.id] ?? rr.suggested_credits ?? 100;
+                    const stockVal = rewardReqStockMap[rr.id] ?? "";
+
+                    return (
+                      <div
+                        key={rr.id}
+                        className="rounded-2xl border border-indigo-400/25 bg-indigo-500/10 p-4 space-y-3"
+                      >
+                        <div className="flex items-start gap-3">
+                          <span className="text-2xl shrink-0">{rr.icon}</span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-white">
+                              {rr.title}
+                            </div>
+                            <div className="text-xs text-slate-300">
+                              Requested by {rr.kid_avatar}{" "}
+                              <strong>{rr.kid_name}</strong>
+                              {rr.suggested_credits
+                                ? ` • Suggested ${rr.suggested_credits} credits`
+                                : ""}
+                            </div>
+                            {rr.description && (
+                              <p className="text-xs text-slate-400 mt-1">
+                                {rr.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-xs font-semibold text-slate-300">
+                            Price:
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={priceVal}
+                            onChange={(e) =>
+                              setRewardReqPriceMap({
+                                ...rewardReqPriceMap,
+                                [rr.id]: Number(e.target.value),
+                              })
+                            }
+                            className="w-20 rounded-xl border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          />
+                          <label className="text-xs font-semibold text-slate-300">
+                            Stock (opt):
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            placeholder="∞"
+                            value={stockVal}
+                            onChange={(e) =>
+                              setRewardReqStockMap({
+                                ...rewardReqStockMap,
+                                [rr.id]: e.target.value,
+                              })
+                            }
+                            className="w-16 rounded-xl border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          />
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/reward-requests/${rr.id}/review`,
+                                "POST",
+                                {
+                                  action: "APPROVE",
+                                  credit_cost: priceVal,
+                                  stock: stockVal.trim()
+                                    ? Number(stockVal)
+                                    : null,
+                                },
+                                `Added reward "${rr.title}" for ${priceVal} credits!`
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold"
+                          >
+                            Approve & Add
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/reward-requests/${rr.id}/review`,
+                                "POST",
+                                { action: "REJECT" },
+                                `Declined reward "${rr.title}"`
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl border border-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-bold"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Bonus Credit Requests */}
+            <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <HandHeart className="w-5 h-5 text-amber-400" />
+                  Bonus Credit Requests ({pendingBonusRequests.length})
+                </h2>
+                <span className="text-xs text-slate-400">
+                  Adjust amount before approving, or mute a kid for 24h if they ask too often
+                </span>
+              </div>
+
+              {pendingBonusRequests.length === 0 ? (
+                <p className="text-sm text-slate-400 py-2">
+                  No bonus credit requests waiting.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {pendingBonusRequests.map((br) => {
+                    const awardVal =
+                      bonusAwardMap[br.id] ?? br.requested_credits;
+                    const kidObj = kids.find((k) => k.id === br.kid_id);
+                    const muted = kidObj?.is_bonus_muted ?? false;
+
+                    return (
+                      <div
+                        key={br.id}
+                        className="rounded-2xl border border-amber-400/25 bg-amber-500/10 p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-white">
+                              {br.title}
+                            </div>
+                            <div className="text-xs text-slate-300 mt-0.5">
+                              {br.kid_avatar} <strong>{br.kid_name}</strong>{" "}
+                              asked for{" "}
+                              <strong className="text-amber-300">
+                                +{br.requested_credits} credits
+                              </strong>
+                            </div>
+                            {br.reason && (
+                              <p className="text-xs text-slate-400 mt-1 italic">
+                                &ldquo;{br.reason}&rdquo;
+                              </p>
+                            )}
+                          </div>
+
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/profiles/${br.kid_id}/mute`,
+                                "POST",
+                                { mute: !muted },
+                                muted
+                                  ? `Unmuted ${br.kid_name}'s bonus requests`
+                                  : `Muted ${br.kid_name} from asking for bonuses for 24 hours`
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold border shrink-0 transition ${
+                              muted
+                                ? "bg-amber-400 border-amber-300 text-slate-950"
+                                : "bg-slate-900 border-white/15 hover:bg-rose-500/20 hover:text-rose-200 text-slate-300"
+                            }`}
+                          >
+                            {muted ? (
+                              <>
+                                <Volume2 className="w-3 h-3" /> Unmute
+                              </>
+                            ) : (
+                              <>
+                                <VolumeX className="w-3 h-3" /> Mute 24h
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-xs font-semibold text-slate-300">
+                            Award:
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={awardVal}
+                            onChange={(e) =>
+                              setBonusAwardMap({
+                                ...bonusAwardMap,
+                                [br.id]: Number(e.target.value),
+                              })
+                            }
+                            className="w-20 rounded-xl border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                          />
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/bonus-requests/${br.id}/review`,
+                                "POST",
+                                { action: "APPROVE", approvedCredits: awardVal },
+                                `Approved +${awardVal} bonus credits for ${br.kid_name}`
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/bonus-requests/${br.id}/review`,
+                                "POST",
+                                { action: "REJECT" },
+                                `Declined ${br.kid_name}'s bonus request`
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-xl border border-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-bold"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* Tab 2: Quests */}
+        {tab === "quests" && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 animate-fade-slide-up">
+            <form
+              onSubmit={handleCreateQuest}
+              className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-4 shadow-lg h-fit"
+            >
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Plus className="w-5 h-5 text-indigo-400" />
+                New Quest or Habit
+              </h2>
+
+              <CustomIconPicker
+                label="Icon"
+                value={qIcon}
+                onChange={setQIcon}
+                presets={QUEST_ICONS}
+              />
+
+              <input
+                type="text"
+                required
+                placeholder="Quest title (e.g. Tidy desk)"
+                value={qTitle}
+                onChange={(e) => setQTitle(e.target.value)}
+                className={INPUT_CLS}
+              />
+
+              <input
+                type="text"
+                placeholder="Short instructions (optional)"
+                value={qDesc}
+                onChange={(e) => setQDesc(e.target.value)}
+                className={INPUT_CLS}
+              />
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Category
+                  </label>
+                  <select
+                    value={qCategory}
+                    onChange={(e) =>
+                      setQCategory(e.target.value as "HABIT" | "CHORE")
+                    }
+                    className={INPUT_CLS}
+                  >
+                    <option value="HABIT">Personal Habit</option>
+                    <option value="CHORE">Household Chore</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Credits Reward
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={qCredits}
+                    onChange={(e) => setQCredits(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Verification
+                  </label>
+                  <select
+                    value={qVerify}
+                    onChange={(e) =>
+                      setQVerify(
+                        e.target.value as "AUTO_TRUST" | "PARENT_APPROVAL"
+                      )
+                    }
+                    className={INPUT_CLS}
+                  >
+                    <option value="AUTO_TRUST">Instant (Auto-Award)</option>
+                    <option value="PARENT_APPROVAL">Parent Check-In (Photo Required)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Scope
+                  </label>
+                  <select
+                    value={qScope}
+                    onChange={(e) =>
+                      setQScope(
+                        e.target.value as "PERSONAL" | "HOUSEHOLD_SHARED"
+                      )
+                    }
+                    className={INPUT_CLS}
+                  >
+                    <option value="PERSONAL">Each Kid (Personal)</option>
+                    <option value="HOUSEHOLD_SHARED">Shared (1st Claims)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Reset Cadence
+                  </label>
+                  <select
+                    value={qCadence}
+                    onChange={(e) =>
+                      setQCadence(
+                        e.target.value as "DAILY" | "WEEKLY" | "ONE_TIME"
+                      )
+                    }
+                    className={INPUT_CLS}
+                  >
+                    <option value="DAILY">Daily</option>
+                    <option value="WEEKLY">Weekly</option>
+                    <option value="ONE_TIME">One-Time</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Max / Period
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    required
+                    value={qMax}
+                    onChange={(e) => setQMax(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Assign To
+                </label>
+                <select
+                  value={qAssignedKid}
+                  onChange={(e) => setQAssignedKid(e.target.value)}
+                  className={INPUT_CLS}
+                >
+                  <option value="">All Kids</option>
+                  {kids.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      {k.avatar_emoji} {k.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-bold transition"
+              >
+                Create Quest
+              </button>
+            </form>
+
+            <div className="lg:col-span-2 bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-4 shadow-lg">
+              <h2 className="text-lg font-bold text-white">
+                Active Quests & Habits ({quests.length})
+              </h2>
+              <div className="space-y-2.5">
+                {quests.map((q) => (
+                  <div
+                    key={q.id}
+                    className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-white/10 bg-slate-950/60 hover:border-white/20 transition"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-2xl shrink-0">{q.icon}</span>
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">
+                          {q.title}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {q.category} • +{q.credit_reward} credits •{" "}
+                          {q.max_per_period}/{q.cadence.toLowerCase()} •{" "}
+                          {q.verification_mode === "AUTO_TRUST"
+                            ? "Instant"
+                            : "Parent Approval"}{" "}
+                          • {q.scope === "HOUSEHOLD_SHARED" ? "Shared" : "Personal"}
+                          {q.assigned_kid_name ? ` • Only ${q.assigned_kid_name}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setEditingQuest(q)}
+                        className="p-2 rounded-xl text-slate-400 hover:text-indigo-300 hover:bg-indigo-500/15 transition"
+                        title="Edit quest"
+                        aria-label={`Edit ${q.title}`}
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          runAction(
+                            `/api/quests/${q.id}`,
+                            "DELETE",
+                            undefined,
+                            `Archived "${q.title}"`
+                          )
+                        }
+                        className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition"
+                        title="Archive quest"
+                        aria-label={`Archive ${q.title}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Rewards & Family Settings */}
+        {tab === "rewards" && (
+          <div className="space-y-6 animate-fade-slide-up">
+            <form
+              onSubmit={handleSaveSettings}
+              className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-5 shadow-lg"
+            >
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Settings className="w-5 h-5 text-amber-400" />
+                Family Settings (Editable by Any Parent)
+              </h2>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Family Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={familyName}
+                    onChange={(e) => setFamilyName(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <CustomIconPicker
+                  label="Family Icon (pick or type custom emoji)"
+                  value={familyIcon}
+                  onChange={setFamilyIcon}
+                  presets={FAMILY_ICONS}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Credits
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={rateCredits}
+                    onChange={(e) => setRateCredits(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Equals ({currencySymbol})
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step="0.5"
+                    value={rateMajor}
+                    onChange={(e) => setRateMajor(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Min Cash Out
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={10}
+                    value={minCashoutCredits}
+                    onChange={(e) => setMinCashoutCredits(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Currency Symbol
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    value={currencySymbol}
+                    onChange={(e) => setCurrencySymbol(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    Timezone
+                  </label>
+                  <input
+                    type="text"
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">
+                    New Family PIN (opt)
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="••••"
+                    value={newFamilyPin}
+                    onChange={(e) =>
+                      setNewFamilyPin(
+                        e.target.value.replace(/\D/g, "").slice(0, 4)
+                      )
+                    }
+                    className={`${INPUT_CLS} font-mono`}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-slate-400">
+                  Both parents can update the Family Name, Family Icon, money rate, and unified Family PIN.
+                </p>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-bold transition"
+                >
+                  Save Family Settings
+                </button>
+              </div>
+            </form>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <form
+                onSubmit={handleCreateReward}
+                className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-4 shadow-lg h-fit"
+              >
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Plus className="w-5 h-5 text-indigo-400" />
+                  Add Reward
+                </h2>
+                <CustomIconPicker
+                  label="Icon"
+                  value={rIcon}
+                  onChange={setRIcon}
+                  presets={REWARD_ICONS}
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Reward title"
+                  value={rTitle}
+                  onChange={(e) => setRTitle(e.target.value)}
+                  className={INPUT_CLS}
+                />
+                <input
+                  type="text"
+                  placeholder="Description (optional)"
+                  value={rDesc}
+                  onChange={(e) => setRDesc(e.target.value)}
+                  className={INPUT_CLS}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Type
+                    </label>
+                    <select
+                      value={rType}
+                      onChange={(e) =>
+                        setRType(
+                          e.target.value as "ITEM_OR_PRIVILEGE" | "CASH_OUT"
+                        )
+                      }
+                      className={INPUT_CLS}
+                    >
+                      <option value="ITEM_OR_PRIVILEGE">Item/Privilege</option>
+                      <option value="CASH_OUT">Cash Out</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Price (Credits)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={rCost}
+                      onChange={(e) => setRCost(e.target.value)}
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-400 mb-1">
+                      Stock (opt)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="∞"
+                      value={rStock}
+                      onChange={(e) => setRStock(e.target.value)}
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-bold"
+                >
+                  Add to Reward Shop
+                </button>
+              </form>
+
+              <div className="lg:col-span-2 bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-4 shadow-lg">
+                <h2 className="text-lg font-bold text-white">
+                  Reward Catalog ({rewards.length})
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {rewards.map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex items-center justify-between gap-3 p-4 rounded-2xl border border-white/10 bg-slate-950/60 hover:border-white/20 transition"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-3xl shrink-0">{r.icon}</span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate">
+                            {r.title}
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            {r.credit_cost} credits{" "}
+                            {r.type === "CASH_OUT" ? "(Cash Out)" : ""}
+                            {r.stock !== null ? ` • Stock: ${r.stock}` : ""}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingReward(r);
+                            setEditRewardStock(
+                              r.stock === null ? "" : String(r.stock)
+                            );
+                          }}
+                          className="p-2 rounded-xl text-slate-400 hover:text-indigo-300 hover:bg-indigo-500/15 transition"
+                          title="Edit reward"
+                          aria-label={`Edit ${r.title}`}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            runAction(
+                              `/api/rewards/${r.id}`,
+                              "DELETE",
+                              undefined,
+                              `Removed reward "${r.title}"`
+                            )
+                          }
+                          className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition"
+                          title="Remove reward"
+                          aria-label={`Remove ${r.title}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 4: Messages */}
+        {tab === "messages" && (
+          <div className="animate-fade-slide-up">
+            <FamilyMessages currentProfile={profile} peers={messagePeers} />
+          </div>
+        )}
+
+        {/* Tab 5: Family & Audit */}
+        {tab === "kids" && (
+          <div className="space-y-6 animate-fade-slide-up">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-4 shadow-lg">
+                <h3 className="font-bold text-white flex items-center gap-2">
+                  <Shield className="w-5 h-5 text-indigo-400" />
+                  Parents ({parents.length})
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {parents.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-3 p-4 rounded-2xl border border-white/10 bg-slate-950/60"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="text-3xl">{p.avatar_emoji}</span>
+                        <div>
+                          <div className="font-bold text-white flex items-center gap-1.5">
+                            {p.name}
+                            {p.id === profile.id && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300">
+                                You
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            Uses unified Family PIN
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditingProfile(p)}
+                          className="p-2 rounded-xl text-slate-400 hover:text-indigo-300 hover:bg-indigo-500/15"
+                          title="Edit parent"
+                          aria-label={`Edit ${p.name}`}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        {parents.length > 1 && p.id !== profile.id && (
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/profiles/${p.id}`,
+                                "DELETE",
+                                undefined,
+                                `Removed parent "${p.name}"`
+                              )
+                            }
+                            className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/15"
+                            title="Remove parent"
+                            aria-label={`Remove ${p.name}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleAddParent}
+                className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-3 shadow-lg"
+              >
+                <h3 className="font-bold text-white flex items-center gap-2">
+                  <Plus className="w-5 h-5 text-indigo-400" />
+                  Add Another Parent
+                </h3>
+                <CustomIconPicker
+                  label="Custom Icon"
+                  value={newParentAvatar}
+                  onChange={setNewParentAvatar}
+                  presets={PARENT_AVATARS}
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Parent name (e.g. Dad)"
+                  value={newParentName}
+                  onChange={(e) => setNewParentName(e.target.value)}
+                  className={INPUT_CLS}
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold"
+                >
+                  Add Parent Account
+                </button>
+              </form>
+            </div>
+
+            {/* Kids Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {kids.map((k) => (
+                <div
+                  key={k.id}
+                  className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-3 shadow-lg"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-3xl shrink-0">{k.avatar_emoji}</span>
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">
+                          {k.name}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          🔥 {k.wallet.streak_days} day streak
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-xl font-extrabold text-amber-300">
+                        {k.wallet.available_credits}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        Escrow: {k.wallet.escrow_credits}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-xs text-slate-300 bg-slate-950/60 rounded-xl px-3 py-2 flex justify-between border border-white/5">
+                    <span>Cash value:</span>
+                    <strong className="text-white">
+                      {formatMoney(
+                        k.wallet.available_money_minor,
+                        household.currency_symbol
+                      )}
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(
+                          `/api/profiles/${k.id}/mute`,
+                          "POST",
+                          { mute: !k.is_bonus_muted },
+                          k.is_bonus_muted
+                            ? `Unmuted ${k.name}`
+                            : `Muted ${k.name}'s bonus requests for 24h`
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                        k.is_bonus_muted
+                          ? "bg-amber-400 border-amber-300 text-slate-950"
+                          : "bg-slate-950 border-white/15 hover:bg-rose-500/20 hover:text-rose-200 text-slate-300"
+                      }`}
+                    >
+                      {k.is_bonus_muted ? (
+                        <>
+                          <Volume2 className="w-3.5 h-3.5" /> Unmute Bonus
+                        </>
+                      ) : (
+                        <>
+                          <VolumeX className="w-3.5 h-3.5" /> Mute Bonus 24h
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingProfile(k)}
+                      className="p-2 rounded-xl text-slate-400 hover:text-indigo-300 hover:bg-indigo-500/15"
+                      title="Edit kid"
+                      aria-label={`Edit ${k.name}`}
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <form
+                onSubmit={handleManualAdjust}
+                className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-3 shadow-lg"
+              >
+                <h3 className="font-bold text-white flex items-center gap-2">
+                  <Coins className="w-5 h-5 text-amber-400" />
+                  Manual Bonus or Deduction
+                </h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <select
+                    value={adjKidId}
+                    onChange={(e) => setAdjKidId(Number(e.target.value))}
+                    className={INPUT_CLS}
+                  >
+                    {kids.map((k) => (
+                      <option key={k.id} value={k.id}>
+                        {k.avatar_emoji} {k.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    required
+                    value={adjDelta}
+                    onChange={(e) => setAdjDelta(e.target.value)}
+                    placeholder="+10 or -10"
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <input
+                  type="text"
+                  required
+                  placeholder="Reason (e.g. Helped carry groceries)"
+                  value={adjReason}
+                  onChange={(e) => setAdjReason(e.target.value)}
+                  className={INPUT_CLS}
+                />
+                <button
+                  type="submit"
+                  disabled={busy || kids.length === 0}
+                  className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold"
+                >
+                  Apply Adjustment
+                </button>
+              </form>
+
+              <form
+                onSubmit={handleAddKid}
+                className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-3 shadow-lg"
+              >
+                <h3 className="font-bold text-white flex items-center gap-2">
+                  <Plus className="w-5 h-5 text-emerald-400" />
+                  Add Kid Profile
+                </h3>
+                <CustomIconPicker
+                  label="Custom Icon"
+                  value={newKidAvatar}
+                  onChange={setNewKidAvatar}
+                  presets={KID_AVATARS}
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Kid name"
+                  value={newKidName}
+                  onChange={(e) => setNewKidName(e.target.value)}
+                  className={INPUT_CLS}
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                >
+                  Add Kid
+                </button>
+              </form>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-3 shadow-lg">
+                <h3 className="font-bold text-white">
+                  Recent Quest Claims (Audit & Revoke)
+                </h3>
+                <div className="space-y-2 max-h-96 overflow-y-auto">
+                  {recentLogs.map((l) => {
+                    const logPhotos = parseQuestPhotos(l.photos_json);
+                    return (
+                      <div
+                        key={l.id}
+                        className="flex items-start justify-between gap-2 p-3 rounded-2xl bg-slate-950/60 border border-white/10"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="text-xl shrink-0">{l.quest_icon}</span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-white truncate">
+                              {l.quest_title}
+                            </div>
+                            <div className="text-xs text-slate-400">
+                              {l.kid_avatar} {l.kid_name} • {l.period_key} •{" "}
+                              {l.status}
+                            </div>
+                            <div className="text-[11px] text-slate-300/90 mt-0.5 flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                              Completed{" "}
+                              {formatCompletedDateTime(
+                                l.completed_at || l.logged_at,
+                                household.timezone
+                              )}
+                            </div>
+                            {l.note && (
+                              <p className="mt-1 text-xs text-slate-200 italic break-words">
+                                &ldquo;{l.note}&rdquo;
+                              </p>
+                            )}
+                            <PhotoAttachments
+                              photos={logPhotos}
+                              label={`${l.kid_name} — ${l.quest_title}`}
+                              compact
+                            />
+                          </div>
+                        </div>
+                        {l.status === "CREDITED" && (
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              runAction(
+                                `/api/quest-logs/${l.id}/review`,
+                                "POST",
+                                { action: "REVOKE" },
+                                `Revoked "${l.quest_title}" (-${l.credits_awarded} credits)`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-rose-400/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-xs font-bold shrink-0"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-3 shadow-lg">
+                <h3 className="font-bold text-white">Credit Ledger</h3>
+                <div className="space-y-2 max-h-96 overflow-y-auto">
+                  {ledger.map((e) => (
+                    <div
+                      key={e.id}
+                      className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-950/60 border border-white/10 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white truncate">
+                          {e.kid_avatar} {e.kid_name} — {e.description}
+                        </div>
+                        <div className="text-slate-400">{e.entry_type}</div>
+                      </div>
+                      <div className="text-right font-mono font-bold shrink-0">
+                        {e.available_delta !== 0 && (
+                          <div
+                            className={
+                              e.available_delta > 0
+                                ? "text-emerald-300"
+                                : "text-rose-300"
+                            }
+                          >
+                            Avail: {e.available_delta > 0 ? "+" : ""}
+                            {e.available_delta}
+                          </div>
+                        )}
+                        {e.escrow_delta !== 0 && (
+                          <div className="text-amber-300">
+                            Escrow: {e.escrow_delta > 0 ? "+" : ""}
+                            {e.escrow_delta}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Self Custom Icon Modal */}
+      <Modal
+        open={selfIconOpen}
+        onClose={() => setSelfIconOpen(false)}
+        maxWidthClass="max-w-sm"
+        title="Customize Your Icon"
+      >
+        <form onSubmit={handleSaveSelfIcon} className="space-y-4">
+          <CustomIconPicker
+            value={selfIcon}
+            onChange={setSelfIcon}
+            presets={PARENT_AVATARS}
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setSelfIconOpen(false)}
+              className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy || !selfIcon.trim()}
+              className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-sm font-bold text-slate-950"
+            >
+              Save Icon
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Quest Modal */}
+      <Modal
+        open={Boolean(editingQuest)}
+        onClose={() => setEditingQuest(null)}
+        title="Edit Quest"
+      >
+        {editingQuest && (
+          <form onSubmit={handleUpdateQuest} className="space-y-3">
+            <CustomIconPicker
+              label="Icon"
+              value={editingQuest.icon}
+              onChange={(ic) =>
+                setEditingQuest({ ...editingQuest, icon: ic })
+              }
+              presets={QUEST_ICONS}
+            />
+
+            <input
+              type="text"
+              required
+              value={editingQuest.title}
+              onChange={(e) =>
+                setEditingQuest({ ...editingQuest, title: e.target.value })
+              }
+              className={`${INPUT_CLS} font-medium`}
+            />
+
+            <input
+              type="text"
+              placeholder="Description"
+              value={editingQuest.description}
+              onChange={(e) =>
+                setEditingQuest({
+                  ...editingQuest,
+                  description: e.target.value,
+                })
+              }
+              className={INPUT_CLS}
+            />
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Category
+                </label>
+                <select
+                  value={editingQuest.category}
+                  onChange={(e) =>
+                    setEditingQuest({
+                      ...editingQuest,
+                      category: e.target.value as "HABIT" | "CHORE",
+                    })
+                  }
+                  className={INPUT_CLS}
+                >
+                  <option value="HABIT">Personal Habit</option>
+                  <option value="CHORE">Household Chore</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Credits Reward
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editingQuest.credit_reward}
+                  onChange={(e) =>
+                    setEditingQuest({
+                      ...editingQuest,
+                      credit_reward: Number(e.target.value),
+                    })
+                  }
+                  className={INPUT_CLS}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Verification
+                </label>
+                <select
+                  value={editingQuest.verification_mode}
+                  onChange={(e) =>
+                    setEditingQuest({
+                      ...editingQuest,
+                      verification_mode: e.target.value as
+                        | "AUTO_TRUST"
+                        | "PARENT_APPROVAL",
+                    })
+                  }
+                  className={INPUT_CLS}
+                >
+                  <option value="AUTO_TRUST">Instant (Auto-Award)</option>
+                  <option value="PARENT_APPROVAL">Parent Check-In (Photo Required)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Scope
+                </label>
+                <select
+                  value={editingQuest.scope}
+                  onChange={(e) =>
+                    setEditingQuest({
+                      ...editingQuest,
+                      scope: e.target.value as
+                        | "PERSONAL"
+                        | "HOUSEHOLD_SHARED",
+                    })
+                  }
+                  className={INPUT_CLS}
+                >
+                  <option value="PERSONAL">Each Kid (Personal)</option>
+                  <option value="HOUSEHOLD_SHARED">Shared (1st Claims)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Cadence
+                </label>
+                <select
+                  value={editingQuest.cadence}
+                  onChange={(e) =>
+                    setEditingQuest({
+                      ...editingQuest,
+                      cadence: e.target.value as
+                        | "DAILY"
+                        | "WEEKLY"
+                        | "ONE_TIME",
+                    })
+                  }
+                  className={INPUT_CLS}
+                >
+                  <option value="DAILY">Daily</option>
+                  <option value="WEEKLY">Weekly</option>
+                  <option value="ONE_TIME">One-Time</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Max / Period
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  required
+                  value={editingQuest.max_per_period}
+                  onChange={(e) =>
+                    setEditingQuest({
+                      ...editingQuest,
+                      max_per_period: Number(e.target.value),
+                    })
+                  }
+                  className={INPUT_CLS}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1">
+                Assign To
+              </label>
+              <select
+                value={editingQuest.assigned_kid_id ?? ""}
+                onChange={(e) =>
+                  setEditingQuest({
+                    ...editingQuest,
+                    assigned_kid_id: e.target.value
+                      ? Number(e.target.value)
+                      : null,
+                  })
+                }
+                className={INPUT_CLS}
+              >
+                <option value="">All Kids</option>
+                {kids.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.avatar_emoji} {k.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingQuest(null)}
+                className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-sm font-bold text-white"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Edit Reward Modal */}
+      <Modal
+        open={Boolean(editingReward)}
+        onClose={() => setEditingReward(null)}
+        title="Edit Reward"
+      >
+        {editingReward && (
+          <form onSubmit={handleUpdateReward} className="space-y-3">
+            <CustomIconPicker
+              label="Icon"
+              value={editingReward.icon}
+              onChange={(ic) =>
+                setEditingReward({ ...editingReward, icon: ic })
+              }
+              presets={REWARD_ICONS}
+            />
+
+            <input
+              type="text"
+              required
+              value={editingReward.title}
+              onChange={(e) =>
+                setEditingReward({
+                  ...editingReward,
+                  title: e.target.value,
+                })
+              }
+              className={`${INPUT_CLS} font-medium`}
+            />
+
+            <input
+              type="text"
+              placeholder="Description"
+              value={editingReward.description}
+              onChange={(e) =>
+                setEditingReward({
+                  ...editingReward,
+                  description: e.target.value,
+                })
+              }
+              className={INPUT_CLS}
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Type
+                </label>
+                <select
+                  value={editingReward.type}
+                  onChange={(e) =>
+                    setEditingReward({
+                      ...editingReward,
+                      type: e.target.value as
+                        | "ITEM_OR_PRIVILEGE"
+                        | "CASH_OUT",
+                    })
+                  }
+                  className={INPUT_CLS}
+                >
+                  <option value="ITEM_OR_PRIVILEGE">Item/Privilege</option>
+                  <option value="CASH_OUT">Cash Out</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Price (Credits)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editingReward.credit_cost}
+                  onChange={(e) =>
+                    setEditingReward({
+                      ...editingReward,
+                      credit_cost: Number(e.target.value),
+                    })
+                  }
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-400 mb-1">
+                  Stock (opt)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="∞"
+                  value={editRewardStock}
+                  onChange={(e) => setEditRewardStock(e.target.value)}
+                  className={INPUT_CLS}
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingReward(null)}
+                className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-sm font-bold text-white"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Edit Profile Modal */}
+      <Modal
+        open={Boolean(editingProfile)}
+        onClose={() => setEditingProfile(null)}
+        maxWidthClass="max-w-sm"
+        title={
+          editingProfile
+            ? `Edit ${editingProfile.role === "PARENT" ? "Parent" : "Kid"}`
+            : "Edit Profile"
+        }
+      >
+        {editingProfile && (
+          <form onSubmit={handleUpdateProfile} className="space-y-3">
+            <CustomIconPicker
+              label="Custom Icon"
+              value={editingProfile.avatar_emoji}
+              onChange={(ic) =>
+                setEditingProfile({ ...editingProfile, avatar_emoji: ic })
+              }
+              presets={
+                editingProfile.role === "PARENT"
+                  ? PARENT_AVATARS
+                  : KID_AVATARS
+              }
+            />
+            <input
+              type="text"
+              required
+              value={editingProfile.name}
+              onChange={(e) =>
+                setEditingProfile({
+                  ...editingProfile,
+                  name: e.target.value,
+                })
+              }
+              className={`${INPUT_CLS} font-medium`}
+            />
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingProfile(null)}
+                className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-sm font-bold text-white"
+              >
+                Save Profile
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Phone Bottom Thumb Navigation Dock */}
+      {isPhone && (
+        <nav
+          aria-label="Parent navigation"
+          className="fixed bottom-0 inset-x-0 z-40 bg-slate-950/92 backdrop-blur-xl border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+        >
+          {(
+            [
+              {
+                id: "queue",
+                label: "Queue",
+                Icon: ShieldCheck,
+                badge: totalQueueCount,
+              },
+              { id: "quests", label: "Quests", Icon: ListChecks, badge: 0 },
+              { id: "rewards", label: "Shop", Icon: Gift, badge: 0 },
+              { id: "messages", label: "Chat", Icon: MessageCircle, badge: 0 },
+              { id: "kids", label: "Family", Icon: Users, badge: 0 },
+            ] as const
+          ).map(({ id, label, Icon, badge }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[10px] font-bold transition ${
+                  active
+                    ? "bg-indigo-500/25 text-indigo-200 border border-indigo-400/35"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? "text-amber-300" : ""}`} />
+                <span>{label}</span>
+                {badge > 0 && (
+                  <span className="absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold flex items-center justify-center">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+    </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  sub,
+  accent,
+}: {
+  label: string;
+  value: number;
+  sub?: string;
+  accent: string;
+}) {
+  return (
+    <div className={`rounded-2xl border p-3 sm:p-4 shadow-lg backdrop-blur-md ${accent}`}>
+      <div className="text-[11px] sm:text-xs font-semibold opacity-85 leading-snug">
+        {label}
+      </div>
+      <div className="text-xl sm:text-2xl font-extrabold mt-0.5 tabular-nums">
+        {value}
+      </div>
+      {sub && <div className="text-[10px] sm:text-[11px] opacity-75 mt-0.5">{sub}</div>}
+    </div>
+  );
+}
+
+function TabBtn({
+  active,
+  onClick,
+  icon,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+        active
+          ? "bg-indigo-500 text-white shadow-sm"
+          : "text-slate-300 hover:bg-white/5"
+      }`}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}

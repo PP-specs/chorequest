@@ -1,0 +1,224 @@
+export type Role = "PARENT" | "KID";
+export type QuestCategory = "HABIT" | "CHORE";
+export type VerificationMode = "AUTO_TRUST" | "PARENT_APPROVAL";
+export type QuestScope = "PERSONAL" | "HOUSEHOLD_SHARED";
+export type QuestCadence = "DAILY" | "WEEKLY" | "ONE_TIME";
+export type QuestLogStatus =
+  | "CREDITED"
+  | "PENDING_APPROVAL"
+  | "REJECTED"
+  | "REVOKED";
+
+export type RewardType = "ITEM_OR_PRIVILEGE" | "CASH_OUT";
+export type RedemptionStatus =
+  | "REQUESTED"
+  | "PARENT_DELIVERED"
+  | "RECEIVED_SETTLED"
+  | "CANCELLED";
+
+export type BonusRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type QuestRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type RewardRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type MessageChannelType = "GROUP" | "DIRECT";
+
+export type LedgerEntryType =
+  | "EARN"
+  | "REVOKE"
+  | "ESCROW_HOLD"
+  | "ESCROW_RELEASE_REFUND"
+  | "ESCROW_SETTLE"
+  | "MANUAL_ADJUST";
+
+export interface Household {
+  id: number;
+  name: string;
+  icon: string;
+  family_code: string;
+  currency_code: string;
+  currency_symbol: string;
+  rate_credits: number;
+  rate_money_minor: number;
+  min_cashout_credits: number;
+  timezone: string;
+  parent_pin_hash: string;
+  created_at: string;
+}
+
+export interface Profile {
+  id: number;
+  household_id: number;
+  name: string;
+  role: Role;
+  avatar_emoji: string;
+  color_theme: string;
+  pin_hash: string | null;
+  bonus_muted_until: string | null;
+  created_at: string;
+}
+
+export interface PublicProfile {
+  id: number;
+  household_id: number;
+  name: string;
+  role: Role;
+  avatar_emoji: string;
+  color_theme: string;
+  has_pin: boolean;
+  bonus_muted_until: string | null;
+}
+
+export interface Quest {
+  id: number;
+  household_id: number;
+  title: string;
+  description: string;
+  icon: string;
+  category: QuestCategory;
+  credit_reward: number;
+  verification_mode: VerificationMode;
+  scope: QuestScope;
+  cadence: QuestCadence;
+  max_per_period: number;
+  assigned_kid_id: number | null;
+  is_active: number;
+  created_at: string;
+}
+
+export interface QuestLog {
+  id: number;
+  household_id: number;
+  quest_id: number;
+  kid_id: number;
+  period_key: string;
+  status: QuestLogStatus;
+  credits_awarded: number;
+  note: string | null;
+  photos_json: string;
+  logged_at: string;
+  completed_at: string | null;
+  reviewed_at: string | null;
+  reviewed_by: number | null;
+}
+
+export interface BonusRequest {
+  id: number;
+  household_id: number;
+  kid_id: number;
+  title: string;
+  reason: string | null;
+  requested_credits: number;
+  approved_credits: number | null;
+  status: BonusRequestStatus;
+  parent_note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+  reviewed_by: number | null;
+}
+
+export interface QuestRequest {
+  id: number;
+  household_id: number;
+  kid_id: number;
+  title: string;
+  description: string;
+  icon: string;
+  category: QuestCategory;
+  suggested_cadence: QuestCadence;
+  suggested_scope: QuestScope;
+  status: QuestRequestStatus;
+  created_quest_id: number | null;
+  parent_note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+  reviewed_by: number | null;
+}
+
+export interface RewardRequest {
+  id: number;
+  household_id: number;
+  kid_id: number;
+  title: string;
+  description: string;
+  icon: string;
+  suggested_credits: number | null;
+  status: RewardRequestStatus;
+  created_reward_id: number | null;
+  parent_note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+  reviewed_by: number | null;
+}
+
+export interface FamilyMessage {
+  id: number;
+  household_id: number;
+  sender_id: number;
+  channel_type: MessageChannelType;
+  recipient_id: number | null;
+  body: string;
+  created_at: string;
+}
+
+export interface Reward {
+  id: number;
+  household_id: number;
+  title: string;
+  description: string;
+  icon: string;
+  type: RewardType;
+  credit_cost: number;
+  stock: number | null;
+  is_active: number;
+  created_at: string;
+}
+
+export interface Redemption {
+  id: number;
+  household_id: number;
+  reward_id: number;
+  kid_id: number;
+  title_snapshot: string;
+  icon_snapshot: string;
+  type_snapshot: RewardType;
+  credit_cost_snapshot: number;
+  cash_value_snapshot: number | null;
+  status: RedemptionStatus;
+  note: string | null;
+  created_at: string;
+  delivered_at: string | null;
+  settled_at: string | null;
+  settled_by: number | null;
+}
+
+export interface LedgerEntry {
+  id: number;
+  household_id: number;
+  kid_id: number;
+  entry_type: LedgerEntryType;
+  available_delta: number;
+  escrow_delta: number;
+  reference_type: string | null;
+  reference_id: number | null;
+  description: string;
+  created_at: string;
+}
+
+export interface KidWallet {
+  kid_id: number;
+  available_credits: number;
+  escrow_credits: number;
+  lifetime_earned: number;
+  available_money_minor: number;
+  escrow_money_minor: number;
+  streak_days: number;
+}
+
+export interface QuestWithProgress extends Quest {
+  period_key: string;
+  completed_count: number;
+  pending_count: number;
+  shared_claimed_by_kid_id: number | null;
+  shared_claimed_by_name: string | null;
+  can_complete: boolean;
+  blocked_reason: string | null;
+}

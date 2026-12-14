@@ -1,0 +1,154 @@
+import type {
+  BonusRequest,
+  FamilyMessage,
+  KidWallet,
+  LedgerEntry,
+  PublicProfile,
+  Quest,
+  QuestLog,
+  QuestRequest,
+  QuestWithProgress,
+  Redemption,
+  Reward,
+  RewardRequest,
+} from "@/db/types";
+
+export interface SafeHousehold {
+  id: number;
+  name: string;
+  icon: string;
+  family_code: string;
+  currency_code: string;
+  currency_symbol: string;
+  rate_credits: number;
+  rate_money_minor: number;
+  min_cashout_credits: number;
+  timezone: string;
+  created_at: string;
+}
+
+export interface SessionResponse {
+  initialized: boolean;
+  household: SafeHousehold | null;
+  profiles: PublicProfile[];
+  currentProfile: PublicProfile | null;
+}
+
+export interface KidDashboardData {
+  role: "KID";
+  household: SafeHousehold;
+  profile: PublicProfile;
+  isBonusMuted: boolean;
+  wallet: KidWallet;
+  quests: QuestWithProgress[];
+  rewards: Reward[];
+  redemptions: Redemption[];
+  bonusRequests: BonusRequest[];
+  questRequests: QuestRequest[];
+  rewardRequests: RewardRequest[];
+  messagePeers: PublicProfile[];
+  recentLogs: (QuestLog & { quest_title: string; quest_icon: string })[];
+  ledger: LedgerEntry[];
+}
+
+export interface ParentDashboardData {
+  role: "PARENT";
+  household: SafeHousehold;
+  profile: PublicProfile;
+  parents: PublicProfile[];
+  kids: (PublicProfile & { is_bonus_muted: boolean; wallet: KidWallet })[];
+  quests: (Quest & { assigned_kid_name: string | null })[];
+  pendingLogs: (QuestLog & {
+    quest_title: string;
+    quest_icon: string;
+    quest_credit_reward: number;
+    kid_name: string;
+    kid_avatar: string;
+  })[];
+  bonusRequests: (BonusRequest & {
+    kid_name: string;
+    kid_avatar: string;
+    kid_muted_until: string | null;
+  })[];
+  questRequests: (QuestRequest & {
+    kid_name: string;
+    kid_avatar: string;
+  })[];
+  rewardRequests: (RewardRequest & {
+    kid_name: string;
+    kid_avatar: string;
+  })[];
+  messagePeers: PublicProfile[];
+  recentLogs: (QuestLog & {
+    quest_title: string;
+    quest_icon: string;
+    kid_name: string;
+    kid_avatar: string;
+  })[];
+  rewards: Reward[];
+  redemptions: (Redemption & { kid_name: string; kid_avatar: string })[];
+  ledger: (LedgerEntry & { kid_name: string; kid_avatar: string })[];
+}
+
+export type ThreadMessage = FamilyMessage & {
+  sender_name: string;
+  sender_avatar: string;
+  sender_role: string;
+};
+
+export function formatMoney(minorAmount: number, symbol: string): string {
+  const sign = minorAmount < 0 ? "-" : "";
+  const abs = Math.abs(minorAmount);
+  const major = abs / 100;
+  const formatted = Number.isInteger(major) ? String(major) : major.toFixed(2);
+  return `${sign}${symbol}${formatted}`;
+}
+
+export function parseQuestPhotos(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is string =>
+        typeof item === "string" && item.startsWith("data:image/")
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function formatCompletedDateTime(
+  rawTimestamp: string | null | undefined,
+  timeZone?: string
+): string {
+  if (!rawTimestamp) return "";
+  const normalized =
+    rawTimestamp.includes("T") || rawTimestamp.endsWith("Z")
+      ? rawTimestamp
+      : `${rawTimestamp.replace(" ", "T")}Z`;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return rawTimestamp;
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: timeZone || undefined,
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true,
+    }).format(d);
+  } catch {
+    return d.toLocaleString();
+  }
+}
+
+export function previewCashMinor(
+  credits: number,
+  rateCredits: number,
+  rateMoneyMinor: number
+): number {
+  if (rateCredits <= 0 || rateMoneyMinor <= 0) return 0;
+  return Math.round((credits * rateMoneyMinor) / rateCredits);
+}
