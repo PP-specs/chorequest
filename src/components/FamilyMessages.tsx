@@ -3,17 +3,21 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Home, MessageCircle, Send } from "lucide-react";
 import { useDeviceProfile } from "@/lib/device";
-import type { PublicProfile } from "@/db/types";
+import type { PublicProfile, UnreadMessageSummary } from "@/db/types";
 import type { ThreadMessage } from "@/lib/client-types";
 
 interface FamilyMessagesProps {
   currentProfile: PublicProfile;
   peers: PublicProfile[];
+  unreadSummary?: UnreadMessageSummary;
+  onUnreadChange?: (next: UnreadMessageSummary) => void;
 }
 
 export default function FamilyMessages({
   currentProfile,
   peers,
+  unreadSummary,
+  onUnreadChange,
 }: FamilyMessagesProps) {
   const { isPhone } = useDeviceProfile();
   const [channelType, setChannelType] = useState<"GROUP" | "DIRECT">("GROUP");
@@ -24,6 +28,11 @@ export default function FamilyMessages({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const onUnreadChangeRef = useRef(onUnreadChange);
+
+  useEffect(() => {
+    onUnreadChangeRef.current = onUnreadChange;
+  }, [onUnreadChange]);
 
   const fetchThread = useCallback(async () => {
     try {
@@ -38,6 +47,9 @@ export default function FamilyMessages({
         return;
       }
       setMessages((json.messages || []) as ThreadMessage[]);
+      if (json.unread && onUnreadChangeRef.current) {
+        onUnreadChangeRef.current(json.unread as UnreadMessageSummary);
+      }
       setError(null);
     } catch {
       setError("Network error loading messages");
@@ -64,6 +76,9 @@ export default function FamilyMessages({
             return;
           }
           setMessages((json.messages || []) as ThreadMessage[]);
+          if (json.unread && onUnreadChangeRef.current) {
+            onUnreadChangeRef.current(json.unread as UnreadMessageSummary);
+          }
           setError(null);
         })
         .catch(() => {
@@ -166,26 +181,39 @@ export default function FamilyMessages({
           >
             <Home className="w-4 h-4 shrink-0" />
             <span>Family Group</span>
+            {(unreadSummary?.group ?? 0) > 0 && (
+              <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center">
+                {unreadSummary!.group}
+              </span>
+            )}
           </button>
 
           {/* Compact horizontal peers on phone */}
           <div className={`${isPhone ? "flex" : "flex md:hidden"} gap-2`}>
-            {peers.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => {
-                  setLoading(true);
-                  setChannelType("DIRECT");
-                  setSelectedPeerId(p.id);
-                }}
-                className="shrink-0 min-h-[42px] flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-semibold transition bg-slate-900/60 text-slate-300 hover:bg-white/5 data-[active=true]:bg-indigo-500 data-[active=true]:text-white data-[active=true]:shadow-md data-[active=true]:shadow-indigo-500/20"
-                data-active={channelType === "DIRECT" && selectedPeerId === p.id}
-              >
-                <span>{p.avatar_emoji}</span>
-                <span>{p.name}</span>
-              </button>
-            ))}
+            {peers.map((p) => {
+              const peerUnread = unreadSummary?.directByPeerId?.[p.id] ?? 0;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setLoading(true);
+                    setChannelType("DIRECT");
+                    setSelectedPeerId(p.id);
+                  }}
+                  className="shrink-0 min-h-[42px] flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-semibold transition bg-slate-900/60 text-slate-300 hover:bg-white/5 data-[active=true]:bg-indigo-500 data-[active=true]:text-white data-[active=true]:shadow-md data-[active=true]:shadow-indigo-500/20"
+                  data-active={channelType === "DIRECT" && selectedPeerId === p.id}
+                >
+                  <span>{p.avatar_emoji}</span>
+                  <span>{p.name}</span>
+                  {peerUnread > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center">
+                      {peerUnread}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -223,6 +251,7 @@ export default function FamilyMessages({
                       <PeerButton
                         key={p.id}
                         peer={p}
+                        unreadCount={unreadSummary?.directByPeerId?.[p.id] ?? 0}
                         active={
                           channelType === "DIRECT" && selectedPeerId === p.id
                         }
@@ -247,6 +276,7 @@ export default function FamilyMessages({
                       <PeerButton
                         key={p.id}
                         peer={p}
+                        unreadCount={unreadSummary?.directByPeerId?.[p.id] ?? 0}
                         active={
                           channelType === "DIRECT" && selectedPeerId === p.id
                         }
@@ -389,10 +419,12 @@ export default function FamilyMessages({
 function PeerButton({
   peer,
   active,
+  unreadCount = 0,
   onClick,
 }: {
   peer: PublicProfile;
   active: boolean;
+  unreadCount?: number;
   onClick: () => void;
 }) {
   return (
@@ -406,7 +438,12 @@ function PeerButton({
       }`}
     >
       <span className="text-lg shrink-0">{peer.avatar_emoji}</span>
-      <span className="truncate">{peer.name}</span>
+      <span className="truncate flex-1 text-left">{peer.name}</span>
+      {unreadCount > 0 && (
+        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+          {unreadCount}
+        </span>
+      )}
     </button>
   );
 }

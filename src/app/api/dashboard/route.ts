@@ -9,6 +9,7 @@ import {
   getKidWallet,
   getProfiles,
   getQuestsForKid,
+  getUnreadMessageSummary,
   isKidBonusMuted,
   toPublicProfile,
 } from "@/lib/economy";
@@ -28,7 +29,7 @@ export async function GET() {
     const db = await getDb();
     const { household, profile } = ctx;
 
-    const [rewards, allProfiles] = await Promise.all([
+    const [rewards, allProfiles, unreadMessages] = await Promise.all([
       db.all<Reward>(
         `SELECT * FROM rewards
          WHERE household_id = ? AND is_active = 1
@@ -36,6 +37,7 @@ export async function GET() {
         household.id
       ),
       getProfiles(db, household.id),
+      getUnreadMessageSummary(db, household.id, profile),
     ]);
 
     const messagePeers = allProfiles
@@ -124,6 +126,7 @@ export async function GET() {
         questRequests,
         rewardRequests,
         messagePeers,
+        unreadMessages,
         recentLogs,
         ledger,
       });
@@ -242,6 +245,7 @@ export async function GET() {
       questRequests,
       rewardRequests,
       messagePeers,
+      unreadMessages,
       recentLogs,
       rewards,
       redemptions,

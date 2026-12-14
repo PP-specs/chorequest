@@ -4,9 +4,12 @@ import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import {
   getProfiles,
   getThreadMessages,
+  getUnreadMessageSummary,
+  markThreadAsRead,
   sendFamilyMessage,
   toPublicProfile,
 } from "@/lib/economy";
+import { sendPushToProfiles } from "@/lib/push";
 
 export async function GET(req: Request) {
   try {
@@ -15,6 +18,7 @@ export async function GET(req: Request) {
     const channel = url.searchParams.get("channel") === "DIRECT" ? "DIRECT" : "GROUP";
     const peerParam = url.searchParams.get("peerId");
     const peerId = peerParam ? Number(peerParam) : null;
+    const shouldMarkRead = url.searchParams.get("markRead") !== "0";
 
     const db = await getDb();
     const allProfiles = (await getProfiles(db, ctx.household.id)).map(
@@ -34,11 +38,30 @@ export async function GET(req: Request) {
       peerId
     );
 
+    if (shouldMarkRead) {
+      const maxId = messages.reduce((m, row) => Math.max(m, row.id), 0);
+      await markThreadAsRead(
+        db,
+        ctx.household.id,
+        ctx.profile,
+        channel,
+        peerId,
+        maxId
+      );
+    }
+
+    const unread = await getUnreadMessageSummary(
+      db,
+      ctx.household.id,
+      ctx.profile
+    );
+
     return NextResponse.json({
       channel,
       peerId,
       peers,
       messages,
+      unread,
     });
   } catch (err) {
     return handleApiError(err);
@@ -65,6 +88,41 @@ export async function POST(req: Request) {
       text,
       recipientId
     );
+
+    const allProfiles = await getProfiles(db, ctx.household.id);
+    if (channelType === "GROUP") {
+      const otherParents = allProfiles
+        .filter((p) => p.id !== ctx.profile.id && p.role === "PARENT")
+        .map((p) => p.id);
+      const otherKids = allProfiles
+        .filter((p) => p.id !== ctx.profile.id && p.role === "KID")
+        .map((p) => p.id);
+      const preview = message.body.slice(0, 120);
+      await Promise.all([
+        sendPushToProfiles(db, ctx.household.id, otherParents, {
+          title: `💬 Family Group • ${ctx.profile.name}`,
+          body: preview,
+          url: "/parent?tab=messages",
+          tag: `msg-group-${message.id}`,
+        }),
+        sendPushToProfiles(db, ctx.household.id, otherKids, {
+          title: `💬 Family Group • ${ctx.profile.name}`,
+          body: preview,
+          url: "/kid?tab=messages",
+          tag: `msg-group-${message.id}`,
+        }),
+      ]);
+    } else if (recipientId) {
+      const target = allProfiles.find((p) => p.id === recipientId);
+      if (target) {
+        await sendPushToProfiles(db, ctx.household.id, [target.id], {
+          title: `💬 Message from ${ctx.profile.name}`,
+          body: message.body.slice(0, 120),
+          url: target.role === "PARENT" ? "/parent?tab=messages" : "/kid?tab=messages",
+          tag: `msg-dm-${ctx.profile.id}-${target.id}`,
+        });
+      }
+    }
 
     return NextResponse.json({ message }, { status: 201 });
   } catch (err) {

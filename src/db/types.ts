@@ -222,3 +222,21 @@ export interface QuestWithProgress extends Quest {
   can_complete: boolean;
   blocked_reason: string | null;
 }
+
+export interface UnreadMessageSummary {
+  total: number;
+  group: number;
+  directByPeerId: Record<number, number>;
+}
+
+export interface PushSubscriptionRecord {
+  id: number;
+  household_id: number;
+  profile_id: number;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  user_agent: string | null;
+  created_at: string;
+  updated_at: string;
+}

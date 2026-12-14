@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import { createQuestRequest, EconomyError } from "@/lib/economy";
+import { sendPushToParents } from "@/lib/push";
 
 export async function POST(req: Request) {
   try {
@@ -36,6 +37,13 @@ export async function POST(req: Request) {
       category,
       suggested_cadence: suggestedCadence,
       suggested_scope: suggestedScope,
+    });
+
+    await sendPushToParents(db, ctx.household.id, {
+      title: `💡 Quest Idea from ${ctx.profile.name}`,
+      body: `${questRequest.icon} ${questRequest.title}`,
+      url: "/parent?tab=queue",
+      tag: `quest-req-${questRequest.id}`,
     });
 
     return NextResponse.json({ questRequest }, { status: 201 });

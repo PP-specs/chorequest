@@ -13,8 +13,10 @@ import {
   getProfileById,
   getQuestsForKid,
   getThreadMessages,
+  getUnreadMessageSummary,
   isKidBonusMuted,
   logQuestCompletion,
+  markThreadAsRead,
   purchaseReward,
   reviewBonusRequest,
   reviewQuestLog,
@@ -24,6 +26,11 @@ import {
   setKidBonusMute,
   transitionRedemption,
 } from "@/lib/economy";
+import {
+  getOrCreateVapidKeys,
+  removePushSubscription,
+  upsertPushSubscription,
+} from "@/lib/push";
 import { seedStarterData } from "@/lib/seed";
 import type { Household, Quest, Reward } from "@/db/types";
 
@@ -688,5 +695,77 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(checkInRes.log.completed_at).toBe("2026-12-13T14:27:09.123Z");
     expect(checkInRes.log.logged_at).toBe("2026-12-13T14:27:09.123Z");
     expect(checkInRes.log.reviewed_at).toBeNull();
+  });
+
+  it("tracks unread message counts per profile and thread and marks read accurately", async () => {
+    const mom = (await getProfileById(db, household.id, parentId))!;
+    const aarav = (await getProfileById(db, household.id, kid1Id))!;
+    const meera = (await getProfileById(db, household.id, kid2Id))!;
+
+    await sendFamilyMessage(db, household, aarav, "GROUP", "Hi family!");
+    await sendFamilyMessage(db, household, meera, "GROUP", "Ready for chores!");
+    await sendFamilyMessage(db, household, aarav, "DIRECT", "Mom check my quest", mom.id);
+
+    // Aarav shouldn't see his own GROUP or DM as unread, only Meera's GROUP message
+    const aaravUnread = await getUnreadMessageSummary(db, household.id, aarav);
+    expect(aaravUnread.group).toBe(1);
+    expect(aaravUnread.total).toBe(1);
+
+    // Mom sees both GROUP messages + Aarav's DM = 3 total
+    const momUnread1 = await getUnreadMessageSummary(db, household.id, mom);
+    expect(momUnread1.group).toBe(2);
+    expect(momUnread1.directByPeerId[aarav.id]).toBe(1);
+    expect(momUnread1.total).toBe(3);
+
+    // Mom opens Group chat -> Group unread clears, DM unread remains 1
+    await markThreadAsRead(db, household.id, mom, "GROUP");
+    const momUnread2 = await getUnreadMessageSummary(db, household.id, mom);
+    expect(momUnread2.group).toBe(0);
+    expect(momUnread2.directByPeerId[aarav.id]).toBe(1);
+    expect(momUnread2.total).toBe(1);
+
+    // Mom opens Aarav's DM -> all unread clears to 0
+    await markThreadAsRead(db, household.id, mom, "DIRECT", aarav.id);
+    const momUnread3 = await getUnreadMessageSummary(db, household.id, mom);
+    expect(momUnread3.total).toBe(0);
+  });
+
+  it("persists VAPID keys and upserts/reassigns mobile push subscriptions", async () => {
+    const keys1 = await getOrCreateVapidKeys(db);
+    const keys2 = await getOrCreateVapidKeys(db);
+    expect(keys1.publicKey).toBeTruthy();
+    expect(keys1.privateKey).toBeTruthy();
+    expect(keys2.publicKey).toBe(keys1.publicKey);
+
+    const endpoint = "https://fcm.googleapis.com/fcm/send/device-abc";
+    await upsertPushSubscription(
+      db,
+      household.id,
+      kid1Id,
+      { endpoint, keys: { p256dh: "pk-1", auth: "auth-1" } },
+      "Mobile Safari"
+    );
+    // Switching profile on the same phone updates endpoint ownership cleanly
+    await upsertPushSubscription(
+      db,
+      household.id,
+      parentId,
+      { endpoint, keys: { p256dh: "pk-1", auth: "auth-1" } },
+      "Mobile Safari"
+    );
+
+    const rows = await db.all<{ profile_id: number }>(
+      "SELECT profile_id FROM push_subscriptions WHERE endpoint = ?",
+      endpoint
+    );
+    expect(rows.length).toBe(1);
+    expect(rows[0].profile_id).toBe(parentId);
+
+    await removePushSubscription(db, parentId, endpoint);
+    const afterRemove = await db.all(
+      "SELECT * FROM push_subscriptions WHERE endpoint = ?",
+      endpoint
+    );
+    expect(afterRemove.length).toBe(0);
   });
 });

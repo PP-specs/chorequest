@@ -18,6 +18,15 @@ export const metadata: Metadata = {
   title: "ChoreQuest — Family Habits, Chores & Rewards",
   description:
     "Gamify daily habits and household chores with gleaming credits, a 3D piggy bank & vault, and real-money cashouts.",
+  appleWebApp: {
+    capable: true,
+    title: "ChoreQuest",
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    icon: "/icon-192.png",
+    apple: "/icon-192.png",
+  },
 };
 
 export const viewport: Viewport = {

@@ -230,6 +230,35 @@ CREATE INDEX IF NOT EXISTS idx_reward_requests_kid ON reward_requests(kid_id, st
 CREATE INDEX IF NOT EXISTS idx_messages_lookup ON messages(household_id, channel_type, sender_id, recipient_id, id);
 CREATE INDEX IF NOT EXISTS idx_redemptions_kid_status ON redemptions(kid_id, status);
 CREATE INDEX IF NOT EXISTS idx_ledger_kid ON credit_ledger(kid_id, created_at);
+
+CREATE TABLE IF NOT EXISTS message_reads (
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  channel_type TEXT NOT NULL CHECK (channel_type IN ('GROUP', 'DIRECT')),
+  peer_id INTEGER NOT NULL DEFAULT 0,
+  last_read_message_id INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (profile_id, channel_type, peer_id)
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_subs_profile ON push_subscriptions(household_id, profile_id);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `;
 
 async function ensureMigrations(db: DbExecutor): Promise<void> {
@@ -299,6 +328,34 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
        ELSE replace(logged_at, ' ', 'T') || 'Z'
      END
      WHERE completed_at IS NULL AND logged_at IS NOT NULL;`
+  );
+
+  await db.exec(
+    `CREATE TABLE IF NOT EXISTS message_reads (
+      profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      channel_type TEXT NOT NULL CHECK (channel_type IN ('GROUP', 'DIRECT')),
+      peer_id INTEGER NOT NULL DEFAULT 0,
+      last_read_message_id INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (profile_id, channel_type, peer_id)
+    );
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_push_subs_profile ON push_subscriptions(household_id, profile_id);
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );`
   );
 }
 

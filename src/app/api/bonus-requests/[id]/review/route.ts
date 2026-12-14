@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireParent } from "@/lib/api-helpers";
 import { EconomyError, reviewBonusRequest } from "@/lib/economy";
+import { sendPushToKid } from "@/lib/push";
 
 export async function POST(
   req: Request,
@@ -36,6 +37,16 @@ export async function POST(
       approvedCredits,
       parentNote
     );
+
+    await sendPushToKid(db, ctx.household.id, bonusRequest.kid_id, {
+      title:
+        action === "APPROVE"
+          ? `🌟 Bonus Approved! +${bonusRequest.approved_credits} Credits`
+          : `Bonus Request Declined`,
+      body: bonusRequest.title,
+      url: "/kid",
+      tag: `bonus-review-${bonusRequest.id}`,
+    });
 
     return NextResponse.json({ bonusRequest });
   } catch (err) {

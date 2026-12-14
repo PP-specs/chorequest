@@ -18,6 +18,7 @@ import type {
   Redemption,
   Reward,
   RewardRequest,
+  UnreadMessageSummary,
   VerificationMode,
 } from "@/db/types";
 import { creditsToMoneyMinor } from "@/lib/currency";
@@ -1504,4 +1505,122 @@ export async function getThreadMessages(
     peer.id,
     viewer.id
   );
+}
+
+/**
+ * Marks a Family Group or Direct Message thread as read up to the highest visible message ID.
+ */
+export async function markThreadAsRead(
+  db: DbExecutor,
+  householdId: number,
+  viewer: Profile,
+  channelType: MessageChannelType,
+  peerId?: number | null,
+  upToMessageId?: number
+): Promise<void> {
+  const effectivePeer = channelType === "GROUP" ? 0 : Number(peerId || 0);
+  if (channelType === "DIRECT" && effectivePeer <= 0) {
+    return;
+  }
+
+  let latestId = upToMessageId ?? 0;
+  if (!latestId) {
+    if (channelType === "GROUP") {
+      const row = await db.get<{ max_id: number | null }>(
+        `SELECT MAX(id) AS max_id
+         FROM messages
+         WHERE household_id = ? AND channel_type = 'GROUP'`,
+        householdId
+      );
+      latestId = Number(row?.max_id ?? 0);
+    } else {
+      const row = await db.get<{ max_id: number | null }>(
+        `SELECT MAX(id) AS max_id
+         FROM messages
+         WHERE household_id = ?
+           AND channel_type = 'DIRECT'
+           AND ((sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?))`,
+        householdId,
+        viewer.id,
+        effectivePeer,
+        effectivePeer,
+        viewer.id
+      );
+      latestId = Number(row?.max_id ?? 0);
+    }
+  }
+
+  if (latestId <= 0) return;
+
+  await db.run(
+    `INSERT INTO message_reads (profile_id, channel_type, peer_id, last_read_message_id)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(profile_id, channel_type, peer_id) DO UPDATE SET
+       last_read_message_id = CASE
+         WHEN excluded.last_read_message_id > message_reads.last_read_message_id
+           THEN excluded.last_read_message_id
+         ELSE message_reads.last_read_message_id
+       END,
+       updated_at = datetime('now')`,
+    viewer.id,
+    channelType,
+    effectivePeer,
+    latestId
+  );
+}
+
+/**
+ * Counts unread Family Group and Direct messages for the given profile.
+ */
+export async function getUnreadMessageSummary(
+  db: DbExecutor,
+  householdId: number,
+  viewer: Profile
+): Promise<UnreadMessageSummary> {
+  const [groupRow, directRows] = await Promise.all([
+    db.get<{ cnt: number }>(
+      `SELECT COUNT(*) AS cnt
+       FROM messages m
+       LEFT JOIN message_reads mr
+         ON mr.profile_id = ? AND mr.channel_type = 'GROUP' AND mr.peer_id = 0
+       WHERE m.household_id = ?
+         AND m.channel_type = 'GROUP'
+         AND m.sender_id != ?
+         AND m.id > COALESCE(mr.last_read_message_id, 0)`,
+      viewer.id,
+      householdId,
+      viewer.id
+    ),
+    db.all<{ sender_id: number; cnt: number }>(
+      `SELECT m.sender_id, COUNT(*) AS cnt
+       FROM messages m
+       LEFT JOIN message_reads mr
+         ON mr.profile_id = ? AND mr.channel_type = 'DIRECT' AND mr.peer_id = m.sender_id
+       WHERE m.household_id = ?
+         AND m.channel_type = 'DIRECT'
+         AND m.recipient_id = ?
+         AND m.id > COALESCE(mr.last_read_message_id, 0)
+       GROUP BY m.sender_id`,
+      viewer.id,
+      householdId,
+      viewer.id
+    ),
+  ]);
+
+  const group = Number(groupRow?.cnt ?? 0);
+  const directByPeerId: Record<number, number> = {};
+  let directTotal = 0;
+  for (const r of directRows) {
+    const count = Number(r.cnt ?? 0);
+    if (count > 0) {
+      directByPeerId[r.sender_id] = count;
+      directTotal += count;
+    }
+  }
+
+  return {
+    total: group + directTotal,
+    group,
+    directByPeerId,
+  };
 }

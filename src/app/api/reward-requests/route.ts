@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import { createRewardRequest, EconomyError } from "@/lib/economy";
+import { sendPushToParents } from "@/lib/push";
 
 export async function POST(req: Request) {
   try {
@@ -36,6 +37,13 @@ export async function POST(req: Request) {
         suggested_credits: suggestedCredits,
       }
     );
+
+    await sendPushToParents(db, ctx.household.id, {
+      title: `🎁 Reward Idea from ${ctx.profile.name}`,
+      body: `${rewardRequest.icon} ${rewardRequest.title}`,
+      url: "/parent?tab=queue",
+      tag: `reward-req-${rewardRequest.id}`,
+    });
 
     return NextResponse.json({ rewardRequest }, { status: 201 });
   } catch (err) {

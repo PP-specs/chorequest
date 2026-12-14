@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import { EconomyError, transitionRedemption } from "@/lib/economy";
+import { sendPushToKid } from "@/lib/push";
 
 export async function POST(
   req: Request,
@@ -31,6 +32,15 @@ export async function POST(
       { id: ctx.profile.id, role: ctx.profile.role },
       action
     );
+
+    if (action === "MARK_DELIVERED") {
+      await sendPushToKid(db, ctx.household.id, redemption.kid_id, {
+        title: `🎁 Reward Ready — Tick "I Got It!"`,
+        body: `${redemption.icon_snapshot} ${redemption.title_snapshot} was marked given by ${ctx.profile.name}`,
+        url: "/kid",
+        tag: `redemption-delivered-${redemption.id}`,
+      });
+    }
 
     return NextResponse.json({ redemption });
   } catch (err) {

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireParent } from "@/lib/api-helpers";
 import { EconomyError, reviewRewardRequest } from "@/lib/economy";
+import { sendPushToKid } from "@/lib/push";
 
 export async function POST(
   req: Request,
@@ -41,6 +42,18 @@ export async function POST(
         parent_note: body.parent_note ? String(body.parent_note) : undefined,
       }
     );
+
+    await sendPushToKid(db, ctx.household.id, result.request.kid_id, {
+      title:
+        action === "APPROVE"
+          ? `🎁 Your Reward Request Is in the Shop!`
+          : `Reward Idea Reviewed`,
+      body: result.createdReward
+        ? `${result.createdReward.icon} ${result.createdReward.title} (${result.createdReward.credit_cost} cr)`
+        : result.request.title,
+      url: "/kid?tab=shop",
+      tag: `reward-req-review-${result.request.id}`,
+    });
 
     return NextResponse.json(result);
   } catch (err) {

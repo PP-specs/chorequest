@@ -11,6 +11,7 @@ import type {
   Redemption,
   Reward,
   RewardRequest,
+  UnreadMessageSummary,
 } from "@/db/types";
 
 export interface SafeHousehold {
@@ -47,6 +48,7 @@ export interface KidDashboardData {
   questRequests: QuestRequest[];
   rewardRequests: RewardRequest[];
   messagePeers: PublicProfile[];
+  unreadMessages: UnreadMessageSummary;
   recentLogs: (QuestLog & { quest_title: string; quest_icon: string })[];
   ledger: LedgerEntry[];
 }
@@ -79,6 +81,7 @@ export interface ParentDashboardData {
     kid_avatar: string;
   })[];
   messagePeers: PublicProfile[];
+  unreadMessages: UnreadMessageSummary;
   recentLogs: (QuestLog & {
     quest_title: string;
     quest_icon: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeftRight,
@@ -29,6 +29,9 @@ import {
 import CustomIconPicker from "@/components/CustomIconPicker";
 import FamilyMessages from "@/components/FamilyMessages";
 import Modal from "@/components/Modal";
+import NotificationManager, {
+  type InAppPopupAlert,
+} from "@/components/NotificationManager";
 import PhotoAttachments from "@/components/PhotoAttachments";
 import {
   formatCompletedDateTime,
@@ -37,7 +40,12 @@ import {
   type ParentDashboardData,
 } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
-import type { PublicProfile, Quest, Reward } from "@/db/types";
+import type {
+  PublicProfile,
+  Quest,
+  Reward,
+  UnreadMessageSummary,
+} from "@/db/types";
 
 type ParentTab = "queue" | "quests" | "rewards" | "messages" | "kids";
 
@@ -61,6 +69,58 @@ export default function ParentDashboard() {
     text: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unreadSummary, setUnreadSummary] = useState<UnreadMessageSummary>({
+    total: 0,
+    group: 0,
+    directByPeerId: {},
+  });
+  const [popups, setPopups] = useState<InAppPopupAlert[]>([]);
+  const tabRef = useRef<ParentTab>(tab);
+  const settingsInitializedRef = useRef(false);
+  const prevSnapshotRef = useRef<{
+    unreadTotal: number;
+    pendingLogIds: Set<number>;
+    bonusIds: Set<number>;
+    questReqIds: Set<number>;
+    rewardReqIds: Set<number>;
+    redemptionIds: Set<number>;
+  } | null>(null);
+
+  useEffect(() => {
+    tabRef.current = tab;
+  }, [tab]);
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get("tab");
+    if (
+      t === "queue" ||
+      t === "quests" ||
+      t === "rewards" ||
+      t === "messages" ||
+      t === "kids"
+    ) {
+      queueMicrotask(() => {
+        if (active) setTab(t);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const dismissPopup = useCallback((id: string) => {
+    setPopups((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const pushPopup = useCallback((alert: Omit<InAppPopupAlert, "id">) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setPopups((prev) => [{ ...alert, id }, ...prev].slice(0, 3));
+    window.setTimeout(() => {
+      setPopups((prev) => prev.filter((p) => p.id !== id));
+    }, 6500);
+  }, []);
 
   const [selfIconOpen, setSelfIconOpen] = useState(false);
   const [selfIcon, setSelfIcon] = useState("👑");
@@ -133,7 +193,9 @@ export default function ParentDashboard() {
   const [adjReason, setAdjReason] = useState("");
 
   const applyHouseholdSettingsState = useCallback(
-    (typed: ParentDashboardData) => {
+    (typed: ParentDashboardData, force = false) => {
+      if (!force && settingsInitializedRef.current) return;
+      settingsInitializedRef.current = true;
       setFamilyName(typed.household.name);
       setFamilyIcon(typed.household.icon || "🏆");
       setRateCredits(String(typed.household.rate_credits));
@@ -144,6 +206,102 @@ export default function ParentDashboard() {
       setMinCashoutCredits(String(typed.household.min_cashout_credits || 100));
     },
     []
+  );
+
+  const applyParentSnapshot = useCallback(
+    (typed: ParentDashboardData) => {
+      const nextUnread = typed.unreadMessages ?? {
+        total: 0,
+        group: 0,
+        directByPeerId: {},
+      };
+      setUnreadSummary(nextUnread);
+
+      const nextPendingLogIds = new Set(typed.pendingLogs.map((l) => l.id));
+      const nextBonusIds = new Set(
+        typed.bonusRequests.filter((b) => b.status === "PENDING").map((b) => b.id)
+      );
+      const nextQuestReqIds = new Set(
+        typed.questRequests.filter((q) => q.status === "PENDING").map((q) => q.id)
+      );
+      const nextRewardReqIds = new Set(
+        typed.rewardRequests.filter((r) => r.status === "PENDING").map((r) => r.id)
+      );
+      const nextRedemptionIds = new Set(
+        typed.redemptions.filter((r) => r.status === "REQUESTED").map((r) => r.id)
+      );
+
+      const prev = prevSnapshotRef.current;
+      if (prev) {
+        const newLog = typed.pendingLogs.find(
+          (l) => !prev.pendingLogIds.has(l.id)
+        );
+        if (newLog) {
+          pushPopup({
+            title: `📸 Check-In from ${newLog.kid_name}`,
+            body: `${newLog.quest_icon} ${newLog.quest_title}${
+              newLog.note ? ` — "${newLog.note.slice(0, 60)}"` : ""
+            }`,
+            actionLabel: "Review",
+            onAction: () => setTab("queue"),
+          });
+        }
+
+        if (nextUnread.total > prev.unreadTotal && tabRef.current !== "messages") {
+          pushPopup({
+            title: "💬 New Family Message",
+            body: `You have ${nextUnread.total} unread message${nextUnread.total === 1 ? "" : "s"}.`,
+            actionLabel: "Open Chat",
+            onAction: () => setTab("messages"),
+          });
+        }
+
+        const newBonus = typed.bonusRequests.find(
+          (b) => b.status === "PENDING" && !prev.bonusIds.has(b.id)
+        );
+        const newQuestReq = typed.questRequests.find(
+          (q) => q.status === "PENDING" && !prev.questReqIds.has(q.id)
+        );
+        const newRewardReq = typed.rewardRequests.find(
+          (r) => r.status === "PENDING" && !prev.rewardReqIds.has(r.id)
+        );
+        const newPurchase = typed.redemptions.find(
+          (r) => r.status === "REQUESTED" && !prev.redemptionIds.has(r.id)
+        );
+        if (newBonus || newQuestReq || newRewardReq || newPurchase) {
+          const title = newPurchase
+            ? `🛍️ ${newPurchase.kid_name} Bought a Reward`
+            : newBonus
+              ? `🌟 Bonus Request from ${newBonus.kid_name}`
+              : newQuestReq
+                ? `💡 Quest Idea from ${newQuestReq.kid_name}`
+                : `🎁 Reward Idea from ${newRewardReq!.kid_name}`;
+          const body = newPurchase
+            ? `${newPurchase.icon_snapshot} ${newPurchase.title_snapshot}`
+            : newBonus
+              ? newBonus.title
+              : newQuestReq
+                ? newQuestReq.title
+                : newRewardReq!.title;
+          pushPopup({
+            title,
+            body,
+            actionLabel: "Open Queue",
+            onAction: () => setTab("queue"),
+          });
+        }
+      }
+
+      prevSnapshotRef.current = {
+        unreadTotal: nextUnread.total,
+        pendingLogIds: nextPendingLogIds,
+        bonusIds: nextBonusIds,
+        questReqIds: nextQuestReqIds,
+        rewardReqIds: nextRewardReqIds,
+        redemptionIds: nextRedemptionIds,
+      };
+    },
+    [pushPopup]
   );
 
   const loadDashboard = useCallback(
@@ -171,6 +329,7 @@ export default function ParentDashboard() {
         const typed = json as ParentDashboardData;
         setData(typed);
         applyHouseholdSettingsState(typed);
+        applyParentSnapshot(typed);
         if (typed.kids.length > 0) {
           setAdjKidId((prev) => (prev === 0 ? typed.kids[0].id : prev));
         }
@@ -181,7 +340,7 @@ export default function ParentDashboard() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [router, applyHouseholdSettingsState]
+    [router, applyHouseholdSettingsState, applyParentSnapshot]
   );
 
   useEffect(() => {
@@ -205,7 +364,8 @@ export default function ParentDashboard() {
         }
         const typed = json as ParentDashboardData;
         setData(typed);
-        applyHouseholdSettingsState(typed);
+        applyHouseholdSettingsState(typed, true);
+        applyParentSnapshot(typed);
         if (typed.kids.length > 0) {
           setAdjKidId((prev) => (prev === 0 ? typed.kids[0].id : prev));
         }
@@ -218,7 +378,24 @@ export default function ParentDashboard() {
         if (!ctrl.signal.aborted) setLoading(false);
       });
     return () => ctrl.abort();
-  }, [router, applyHouseholdSettingsState]);
+  }, [router, applyHouseholdSettingsState, applyParentSnapshot]);
+
+  // Background poll every 6s (plus immediate refresh when tab/app regains focus)
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        void loadDashboard();
+      }
+    };
+    const timer = window.setInterval(refreshIfVisible, 6000);
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+    };
+  }, [loadDashboard]);
 
   async function handleSwitchProfile() {
     await fetch("/api/session", { method: "DELETE" });
@@ -591,6 +768,12 @@ export default function ParentDashboard() {
           />
         </section>
 
+        <NotificationManager
+          profileId={profile.id}
+          popups={popups}
+          onDismissPopup={dismissPopup}
+        />
+
         {banner && (
           <div
             className={`rounded-2xl px-4 py-3 text-sm font-medium flex items-center justify-between gap-2 border animate-fade-slide-up ${
@@ -635,6 +818,7 @@ export default function ParentDashboard() {
               onClick={() => setTab("messages")}
               icon={<MessageCircle className="w-4 h-4" />}
               label="Messages"
+              badge={unreadSummary.total}
             />
             <TabBtn
               active={tab === "kids"}
@@ -1744,7 +1928,12 @@ export default function ParentDashboard() {
         {/* Tab 4: Messages */}
         {tab === "messages" && (
           <div className="animate-fade-slide-up">
-            <FamilyMessages currentProfile={profile} peers={messagePeers} />
+            <FamilyMessages
+              currentProfile={profile}
+              peers={messagePeers}
+              unreadSummary={unreadSummary}
+              onUnreadChange={setUnreadSummary}
+            />
           </div>
         )}
 
@@ -2543,13 +2732,38 @@ export default function ParentDashboard() {
                 label: "Queue",
                 Icon: ShieldCheck,
                 badge: totalQueueCount,
+                badgeColor: "bg-amber-400 text-slate-950",
               },
-              { id: "quests", label: "Quests", Icon: ListChecks, badge: 0 },
-              { id: "rewards", label: "Shop", Icon: Gift, badge: 0 },
-              { id: "messages", label: "Chat", Icon: MessageCircle, badge: 0 },
-              { id: "kids", label: "Family", Icon: Users, badge: 0 },
+              {
+                id: "quests",
+                label: "Quests",
+                Icon: ListChecks,
+                badge: 0,
+                badgeColor: "",
+              },
+              {
+                id: "rewards",
+                label: "Shop",
+                Icon: Gift,
+                badge: 0,
+                badgeColor: "",
+              },
+              {
+                id: "messages",
+                label: "Chat",
+                Icon: MessageCircle,
+                badge: unreadSummary.total,
+                badgeColor: "bg-rose-500 text-white shadow-sm shadow-rose-500/40",
+              },
+              {
+                id: "kids",
+                label: "Family",
+                Icon: Users,
+                badge: 0,
+                badgeColor: "",
+              },
             ] as const
-          ).map(({ id, label, Icon, badge }) => {
+          ).map(({ id, label, Icon, badge, badgeColor }) => {
             const active = tab === id;
             return (
               <button
@@ -2565,8 +2779,15 @@ export default function ParentDashboard() {
                 <Icon className={`w-4 h-4 ${active ? "text-amber-300" : ""}`} />
                 <span>{label}</span>
                 {badge > 0 && (
-                  <span className="absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold flex items-center justify-center">
-                    {badge}
+                  <span
+                    aria-label={
+                      id === "messages"
+                        ? `${badge} unread messages`
+                        : `${badge} pending queue items`
+                    }
+                    className={`absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center ${badgeColor}`}
+                  >
+                    {badge > 99 ? "99+" : badge}
                   </span>
                 )}
               </button>
@@ -2607,11 +2828,13 @@ function TabBtn({
   onClick,
   icon,
   label,
+  badge = 0,
 }: {
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
+  badge?: number;
 }) {
   return (
     <button
@@ -2623,7 +2846,15 @@ function TabBtn({
       }`}
     >
       {icon}
-      {label}
+      <span>{label}</span>
+      {badge > 0 && (
+        <span
+          aria-label={`${badge} unread messages`}
+          className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold inline-flex items-center justify-center shadow-sm shadow-rose-500/40"
+        >
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
     </button>
   );
 }

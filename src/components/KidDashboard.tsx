@@ -30,6 +30,9 @@ import {
 import CustomIconPicker from "@/components/CustomIconPicker";
 import FamilyMessages from "@/components/FamilyMessages";
 import Modal from "@/components/Modal";
+import NotificationManager, {
+  type InAppPopupAlert,
+} from "@/components/NotificationManager";
 import PhotoAttachments from "@/components/PhotoAttachments";
 import PiggyBank from "@/components/PiggyBank";
 import {
@@ -41,7 +44,11 @@ import {
 } from "@/lib/client-types";
 import { compressImageFileToDataUrl } from "@/lib/photo-utils";
 import { useDeviceProfile } from "@/lib/device";
-import type { QuestWithProgress, Reward } from "@/db/types";
+import type {
+  QuestWithProgress,
+  Reward,
+  UnreadMessageSummary,
+} from "@/db/types";
 
 type Tab = "quests" | "shop" | "messages" | "purchases";
 
@@ -60,6 +67,48 @@ export default function KidDashboard() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const [unreadSummary, setUnreadSummary] = useState<UnreadMessageSummary>({
+    total: 0,
+    group: 0,
+    directByPeerId: {},
+  });
+  const [popups, setPopups] = useState<InAppPopupAlert[]>([]);
+  const tabRef = useRef<Tab>(tab);
+  const prevSnapshotRef = useRef<{
+    unreadTotal: number;
+    pendingLogIds: Set<number>;
+    deliveredIds: Set<number>;
+  } | null>(null);
+
+  useEffect(() => {
+    tabRef.current = tab;
+  }, [tab]);
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get("tab");
+    if (t === "quests" || t === "shop" || t === "messages" || t === "purchases") {
+      queueMicrotask(() => {
+        if (active) setTab(t);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const dismissPopup = useCallback((id: string) => {
+    setPopups((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const pushPopup = useCallback((alert: Omit<InAppPopupAlert, "id">) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setPopups((prev) => [{ ...alert, id }, ...prev].slice(0, 3));
+    window.setTimeout(() => {
+      setPopups((prev) => prev.filter((p) => p.id !== id));
+    }, 6500);
+  }, []);
   const [cashCreditsMap, setCashCreditsMap] = useState<Record<number, string>>(
     {}
   );
@@ -180,6 +229,67 @@ export default function KidDashboard() {
     [updateDisplayed]
   );
 
+  const applyDashboardSnapshot = useCallback(
+    (typed: KidDashboardData) => {
+      const nextUnread = typed.unreadMessages ?? {
+        total: 0,
+        group: 0,
+        directByPeerId: {},
+      };
+      setUnreadSummary(nextUnread);
+
+      const nextPendingLogIds = new Set(
+        typed.recentLogs
+          .filter((l) => l.status === "PENDING_APPROVAL")
+          .map((l) => l.id)
+      );
+      const nextDeliveredIds = new Set(
+        typed.redemptions
+          .filter((r) => r.status === "PARENT_DELIVERED")
+          .map((r) => r.id)
+      );
+
+      const prev = prevSnapshotRef.current;
+      if (prev) {
+        if (nextUnread.total > prev.unreadTotal && tabRef.current !== "messages") {
+          pushPopup({
+            title: "💬 New Message",
+            body: `You have ${nextUnread.total} unread message${nextUnread.total === 1 ? "" : "s"}.`,
+            actionLabel: "View Chat",
+            onAction: () => setTab("messages"),
+          });
+        }
+        const newlyDelivered = typed.redemptions.find(
+          (r) => r.status === "PARENT_DELIVERED" && !prev.deliveredIds.has(r.id)
+        );
+        if (newlyDelivered) {
+          pushPopup({
+            title: "🎁 Reward Given — Tick I Got It!",
+            body: `${newlyDelivered.icon_snapshot} ${newlyDelivered.title_snapshot}`,
+            actionLabel: "View",
+            onAction: () => window.scrollTo({ top: 0, behavior: "smooth" }),
+          });
+        }
+        const newlyCredited = typed.recentLogs.find(
+          (l) => l.status === "CREDITED" && prev.pendingLogIds.has(l.id)
+        );
+        if (newlyCredited) {
+          pushPopup({
+            title: `✅ Quest Approved! +${newlyCredited.credits_awarded} Credits`,
+            body: `${newlyCredited.quest_icon} ${newlyCredited.quest_title}`,
+          });
+        }
+      }
+
+      prevSnapshotRef.current = {
+        unreadTotal: nextUnread.total,
+        pendingLogIds: nextPendingLogIds,
+        deliveredIds: nextDeliveredIds,
+      };
+    },
+    [pushPopup]
+  );
+
   const loadDashboard = useCallback(
     async (signal?: AbortSignal) => {
       try {
@@ -206,6 +316,7 @@ export default function KidDashboard() {
         setData(typed);
         setCustomIcon(typed.profile.avatar_emoji);
         syncCreditsState(typed.profile.id, typed.wallet.available_credits);
+        applyDashboardSnapshot(typed);
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") return;
         setBanner({ type: "error", text: "Network error loading dashboard" });
@@ -213,7 +324,7 @@ export default function KidDashboard() {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [router, syncCreditsState]
+    [router, syncCreditsState, applyDashboardSnapshot]
   );
 
   useEffect(() => {
@@ -239,6 +350,7 @@ export default function KidDashboard() {
         setData(typed);
         setCustomIcon(typed.profile.avatar_emoji);
         syncCreditsState(typed.profile.id, typed.wallet.available_credits);
+        applyDashboardSnapshot(typed);
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === "AbortError") return;
@@ -248,7 +360,24 @@ export default function KidDashboard() {
         if (!ctrl.signal.aborted) setLoading(false);
       });
     return () => ctrl.abort();
-  }, [router, syncCreditsState]);
+  }, [router, syncCreditsState, applyDashboardSnapshot]);
+
+  // Background poll every 6s (plus immediate refresh when tab/app regains focus)
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible" && !isAnimatingRef.current) {
+        void loadDashboard();
+      }
+    };
+    const timer = window.setInterval(refreshIfVisible, 6000);
+    window.addEventListener("focus", refreshIfVisible);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshIfVisible);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+    };
+  }, [loadDashboard]);
 
   // Observe whether Credits Hero is visible in viewport
   useEffect(() => {
@@ -1070,6 +1199,12 @@ export default function KidDashboard() {
           </div>
         </section>
 
+        <NotificationManager
+          profileId={profile.id}
+          popups={popups}
+          onDismissPopup={dismissPopup}
+        />
+
         {isBonusMuted && (
           <div className="rounded-2xl bg-amber-500/15 border border-amber-400/30 px-4 py-3 text-xs sm:text-sm text-amber-100 flex items-center gap-2.5">
             <VolumeX className="w-4 h-4 text-amber-300 shrink-0" />
@@ -1213,7 +1348,15 @@ export default function KidDashboard() {
                 }`}
               >
                 <MessageCircle className="w-4 h-4" />
-                Messages
+                <span>Messages</span>
+                {unreadSummary.total > 0 && (
+                  <span
+                    aria-label={`${unreadSummary.total} unread messages`}
+                    className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold inline-flex items-center justify-center shadow-sm shadow-rose-500/40"
+                  >
+                    {unreadSummary.total > 99 ? "99+" : unreadSummary.total}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => setTab("purchases")}
@@ -1415,7 +1558,12 @@ export default function KidDashboard() {
         {/* Tab 3: Messages */}
         {tab === "messages" && (
           <div className="animate-fade-slide-up">
-            <FamilyMessages currentProfile={profile} peers={messagePeers} />
+            <FamilyMessages
+              currentProfile={profile}
+              peers={messagePeers}
+              unreadSummary={unreadSummary}
+              onUnreadChange={setUnreadSummary}
+            />
           </div>
         )}
 
@@ -2184,19 +2332,24 @@ export default function KidDashboard() {
         >
           {(
             [
-              { id: "quests", label: "Quests", Icon: Sparkles },
-              { id: "shop", label: "Shop", Icon: ShoppingBag },
-              { id: "messages", label: "Chat", Icon: MessageCircle },
-              { id: "purchases", label: "History", Icon: History },
+              { id: "quests", label: "Quests", Icon: Sparkles, badge: 0 },
+              { id: "shop", label: "Shop", Icon: ShoppingBag, badge: 0 },
+              {
+                id: "messages",
+                label: "Chat",
+                Icon: MessageCircle,
+                badge: unreadSummary.total,
+              },
+              { id: "purchases", label: "History", Icon: History, badge: 0 },
             ] as const
-          ).map(({ id, label, Icon }) => {
+          ).map(({ id, label, Icon, badge }) => {
             const active = tab === id;
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] font-bold transition ${
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] font-bold transition ${
                   active
                     ? "bg-indigo-500/25 text-indigo-200 border border-indigo-400/35"
                     : "text-slate-400 hover:text-slate-200"
@@ -2204,6 +2357,14 @@ export default function KidDashboard() {
               >
                 <Icon className={`w-4 h-4 ${active ? "text-amber-300" : ""}`} />
                 <span>{label}</span>
+                {badge > 0 && (
+                  <span
+                    aria-label={`${badge} unread messages`}
+                    className="absolute top-1 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm shadow-rose-500/40"
+                  >
+                    {badge > 99 ? "99+" : badge}
+                  </span>
+                )}
               </button>
             );
           })}

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireParent } from "@/lib/api-helpers";
 import { EconomyError, reviewQuestRequest } from "@/lib/economy";
+import { sendPushToKid } from "@/lib/push";
 
 export async function POST(
   req: Request,
@@ -46,6 +47,18 @@ export async function POST(
         parent_note: body.parent_note ? String(body.parent_note) : undefined,
       }
     );
+
+    await sendPushToKid(db, ctx.household.id, result.request.kid_id, {
+      title:
+        action === "APPROVE"
+          ? `💡 Your Quest Idea Was Approved!`
+          : `Quest Idea Reviewed`,
+      body: result.createdQuest
+        ? `${result.createdQuest.icon} ${result.createdQuest.title} (+${result.createdQuest.credit_reward} cr)`
+        : result.request.title,
+      url: "/kid",
+      tag: `quest-req-review-${result.request.id}`,
+    });
 
     return NextResponse.json(result);
   } catch (err) {

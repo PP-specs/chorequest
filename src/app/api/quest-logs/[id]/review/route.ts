@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireParent } from "@/lib/api-helpers";
 import { EconomyError, reviewQuestLog } from "@/lib/economy";
+import { sendPushToKid } from "@/lib/push";
+import type { Quest } from "@/db/types";
 
 export async function POST(
   req: Request,
@@ -26,6 +28,22 @@ export async function POST(
       ctx.profile.id,
       action
     );
+
+    if (action === "APPROVE" || action === "REJECT") {
+      const quest = await db.get<Quest>(
+        "SELECT title FROM quests WHERE id = ?",
+        log.quest_id
+      );
+      await sendPushToKid(db, ctx.household.id, log.kid_id, {
+        title:
+          action === "APPROVE"
+            ? `✅ Quest Approved! +${log.credits_awarded} Credits`
+            : `❌ Check-In Not Approved`,
+        body: quest?.title || "Quest check-in reviewed by parent",
+        url: "/kid",
+        tag: `quest-review-${log.id}`,
+      });
+    }
 
     return NextResponse.json({ log });
   } catch (err) {
