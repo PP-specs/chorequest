@@ -399,7 +399,22 @@ export default function ParentDashboard() {
 
   async function handleSwitchProfile() {
     await fetch("/api/session", { method: "DELETE" });
-    router.push("/");
+    router.push("/?switch=1");
+  }
+
+  async function handleSetMainDevice() {
+    const res = await fetch("/api/device-primary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profileId: profile.id }),
+    });
+    if (res.ok) {
+      setBanner({
+        type: "success",
+        text: `This device is now set mainly for ${profile.name}. Next open will ask for Family PIN before signing in.`,
+      });
+      await loadDashboard();
+    }
   }
 
   async function runAction(
@@ -770,6 +785,10 @@ export default function ParentDashboard() {
 
         <NotificationManager
           profileId={profile.id}
+          profileName={profile.name}
+          primaryProfile={data.primaryProfile}
+          canSetMain
+          onSetMainDevice={handleSetMainDevice}
           popups={popups}
           onDismissPopup={dismissPopup}
         />

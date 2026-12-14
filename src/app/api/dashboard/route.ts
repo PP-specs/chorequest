@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import {
+  getPrimaryDeviceProfileId,
+} from "@/lib/auth";
+import {
   handleApiError,
   requireAuth,
   sanitizeHousehold,
@@ -39,6 +42,13 @@ export async function GET() {
       getProfiles(db, household.id),
       getUnreadMessageSummary(db, household.id, profile),
     ]);
+
+    const primaryProfileId = await getPrimaryDeviceProfileId(household.id);
+    const primaryRaw =
+      primaryProfileId !== null
+        ? allProfiles.find((p) => p.id === primaryProfileId) ?? null
+        : null;
+    const primaryProfile = primaryRaw ? toPublicProfile(primaryRaw) : null;
 
     const messagePeers = allProfiles
       .filter((p) => {
@@ -117,6 +127,7 @@ export async function GET() {
         role: "KID",
         household: sanitizeHousehold(household),
         profile: toPublicProfile(profile),
+        primaryProfile,
         isBonusMuted: isKidBonusMuted(profile),
         wallet,
         quests,
@@ -237,6 +248,7 @@ export async function GET() {
       role: "PARENT",
       household: sanitizeHousehold(household),
       profile: toPublicProfile(profile),
+      primaryProfile,
       parents,
       kids,
       quests,

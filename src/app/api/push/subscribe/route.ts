@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
+import { getPrimaryDeviceProfileId } from "@/lib/auth";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
-import { EconomyError } from "@/lib/economy";
+import { EconomyError, getProfileById } from "@/lib/economy";
 import { removePushSubscription, upsertPushSubscription } from "@/lib/push";
 
 export async function POST(req: Request) {
@@ -21,15 +22,27 @@ export async function POST(req: Request) {
     }
 
     const db = await getDb();
+    // If this device has a Main Account configured, keep the device's push endpoint
+    // permanently bound to that Main Account even when another family member signs in briefly.
+    const primaryProfileId = await getPrimaryDeviceProfileId(ctx.household.id);
+    const primaryProfile =
+      primaryProfileId !== null
+        ? await getProfileById(db, ctx.household.id, primaryProfileId)
+        : null;
+    const ownerProfile = primaryProfile ?? ctx.profile;
+
     await upsertPushSubscription(
       db,
       ctx.household.id,
-      ctx.profile.id,
+      ownerProfile.id,
       { endpoint, keys: { p256dh, auth } },
       req.headers.get("user-agent")
     );
 
-    return NextResponse.json({ ok: true }, { status: 201 });
+    return NextResponse.json(
+      { ok: true, ownerProfileId: ownerProfile.id, ownerProfileName: ownerProfile.name },
+      { status: 201 }
+    );
   } catch (err) {
     return handleApiError(err);
   }

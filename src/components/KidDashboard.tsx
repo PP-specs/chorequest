@@ -563,7 +563,22 @@ export default function KidDashboard() {
 
   async function handleSwitchProfile() {
     await fetch("/api/session", { method: "DELETE" });
-    router.push("/");
+    router.push("/?switch=1");
+  }
+
+  async function handleSetMainDevice() {
+    const res = await fetch("/api/device-primary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profileId: profile.id }),
+    });
+    if (res.ok) {
+      setBanner({
+        type: "success",
+        text: `This device is now set mainly for ${profile.name}! Opening ChoreQuest here will sign you right in.`,
+      });
+      await loadDashboard();
+    }
   }
 
   async function handleSaveCustomIcon(e: React.FormEvent) {
@@ -1201,6 +1216,10 @@ export default function KidDashboard() {
 
         <NotificationManager
           profileId={profile.id}
+          profileName={profile.name}
+          primaryProfile={data.primaryProfile}
+          canSetMain={data.primaryProfile?.role !== "PARENT"}
+          onSetMainDevice={handleSetMainDevice}
           popups={popups}
           onDismissPopup={dismissPopup}
         />

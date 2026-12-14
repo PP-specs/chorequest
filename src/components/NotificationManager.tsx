@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Bell, BellRing, CheckCircle2, Smartphone, X } from "lucide-react";
+import { Bell, BellRing, CheckCircle2, Smartphone, Star, X } from "lucide-react";
+import type { PublicProfile } from "@/db/types";
 import { useDeviceProfile } from "@/lib/device";
 
 export interface InAppPopupAlert {
@@ -34,19 +35,32 @@ type PushUiStatus =
 
 interface NotificationManagerProps {
   profileId: number;
+  profileName?: string;
+  primaryProfile?: PublicProfile | null;
+  canSetMain?: boolean;
+  onSetMainDevice?: () => Promise<void>;
   popups: InAppPopupAlert[];
   onDismissPopup: (id: string) => void;
 }
 
 export default function NotificationManager({
   profileId,
+  profileName,
+  primaryProfile,
+  canSetMain = false,
+  onSetMainDevice,
   popups,
   onDismissPopup,
 }: NotificationManagerProps) {
   const { isPhone } = useDeviceProfile();
   const [status, setStatus] = useState<PushUiStatus>("checking");
   const [busy, setBusy] = useState(false);
+  const [settingMain, setSettingMain] = useState(false);
   const [iosHelpOpen, setIosHelpOpen] = useState(false);
+  const isThisMain = primaryProfile?.id === profileId;
+  const pushOwnerLabel = primaryProfile
+    ? `${primaryProfile.avatar_emoji} ${primaryProfile.name}`
+    : profileName || "this profile";
 
   const syncSubscriptionToServer = useCallback(
     async (sub: PushSubscription) => {
@@ -109,7 +123,7 @@ export default function NotificationManager({
     return () => {
       active = false;
     };
-  }, [profileId, syncSubscriptionToServer]);
+  }, [profileId, primaryProfile?.id, syncSubscriptionToServer]);
 
   async function handleEnablePush() {
     if (status === "ios-install") {
@@ -243,9 +257,60 @@ export default function NotificationManager({
       )}
 
       {status === "subscribed" && (
-        <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/20 px-2.5 py-1 rounded-full">
-          <CheckCircle2 className="w-3.5 h-3.5" />
-          Mobile Push Alerts Active
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/20 px-2.5 py-1 rounded-full">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>
+              Mobile Push Alerts Active • Linked to{" "}
+              <strong className="text-emerald-200">{pushOwnerLabel}</strong>
+            </span>
+          </div>
+          {!isThisMain && canSetMain && onSetMainDevice && (
+            <button
+              type="button"
+              disabled={settingMain}
+              onClick={async () => {
+                setSettingMain(true);
+                try {
+                  await onSetMainDevice();
+                } finally {
+                  setSettingMain(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-2.5 py-1 rounded-full transition"
+            >
+              <Star className="w-3 h-3" />
+              {settingMain ? "Saving..." : "Make This My Main Device"}
+            </button>
+          )}
+        </div>
+      )}
+      {status !== "subscribed" && !isThisMain && canSetMain && onSetMainDevice && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={settingMain}
+            onClick={async () => {
+              setSettingMain(true);
+              try {
+                await onSetMainDevice();
+              } finally {
+                setSettingMain(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-3 py-1.5 rounded-full transition"
+          >
+            <Star className="w-3.5 h-3.5 text-amber-300" />
+            {settingMain
+              ? "Saving..."
+              : `Make ${profileName || "this"} Main Account on This Device`}
+          </button>
+        </div>
+      )}
+      {isThisMain && status !== "subscribed" && (
+        <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-200 bg-amber-400/10 border border-amber-400/25 px-2.5 py-1 rounded-full">
+          <Star className="w-3 h-3 text-amber-300 fill-amber-300" />
+          Main Account on This Device
         </div>
       )}
     </>

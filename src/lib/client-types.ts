@@ -33,12 +33,14 @@ export interface SessionResponse {
   household: SafeHousehold | null;
   profiles: PublicProfile[];
   currentProfile: PublicProfile | null;
+  primaryProfile: PublicProfile | null;
 }
 
 export interface KidDashboardData {
   role: "KID";
   household: SafeHousehold;
   profile: PublicProfile;
+  primaryProfile: PublicProfile | null;
   isBonusMuted: boolean;
   wallet: KidWallet;
   quests: QuestWithProgress[];
@@ -57,6 +59,7 @@ export interface ParentDashboardData {
   role: "PARENT";
   household: SafeHousehold;
   profile: PublicProfile;
+  primaryProfile: PublicProfile | null;
   parents: PublicProfile[];
   kids: (PublicProfile & { is_bonus_muted: boolean; wallet: KidWallet })[];
   quests: (Quest & { assigned_kid_name: string | null })[];

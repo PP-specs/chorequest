@@ -6,6 +6,7 @@ import type { Role } from "@/db/types";
 
 export const SESSION_COOKIE_NAME = "chorequest_session";
 export const HOUSEHOLD_COOKIE_NAME = "chorequest_household";
+export const PRIMARY_PROFILE_COOKIE_NAME = "chorequest_primary";
 
 export interface SessionPayload {
   householdId: number;
@@ -130,25 +131,26 @@ export async function getSession(): Promise<SessionPayload | null> {
   return verifySessionToken(token);
 }
 
-export function signHouseholdToken(householdId: number): string {
-  const encoded = Buffer.from(JSON.stringify({ householdId }), "utf8").toString(
-    "base64url"
-  );
+function signSignedJsonToken(purpose: string, data: object): string {
+  const encoded = Buffer.from(JSON.stringify(data), "utf8").toString("base64url");
   const sig = crypto
     .createHmac("sha256", getSessionSecret())
-    .update(`hh:${encoded}`)
+    .update(`${purpose}:${encoded}`)
     .digest("base64url");
   return `${encoded}.${sig}`;
 }
 
-export function verifyHouseholdToken(token: string | undefined): number | null {
+function verifySignedJsonToken<T>(
+  purpose: string,
+  token: string | undefined
+): T | null {
   if (!token || !token.includes(".")) return null;
   const [encoded, sig] = token.split(".");
   if (!encoded || !sig) return null;
 
   const expectedSig = crypto
     .createHmac("sha256", getSessionSecret())
-    .update(`hh:${encoded}`)
+    .update(`${purpose}:${encoded}`)
     .digest("base64url");
 
   const sigBuf = Buffer.from(sig);
@@ -157,13 +159,45 @@ export function verifyHouseholdToken(token: string | undefined): number | null {
   if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
 
   try {
-    const parsed = JSON.parse(
-      Buffer.from(encoded, "base64url").toString("utf8")
-    ) as { householdId?: number };
-    return typeof parsed.householdId === "number" ? parsed.householdId : null;
+    return JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as T;
   } catch {
     return null;
   }
+}
+
+export function signHouseholdToken(householdId: number): string {
+  return signSignedJsonToken("hh", { householdId });
+}
+
+export function verifyHouseholdToken(token: string | undefined): number | null {
+  const parsed = verifySignedJsonToken<{ householdId?: number }>("hh", token);
+  return parsed && typeof parsed.householdId === "number"
+    ? parsed.householdId
+    : null;
+}
+
+export function signPrimaryProfileToken(
+  householdId: number,
+  profileId: number
+): string {
+  return signSignedJsonToken("primary", { householdId, profileId });
+}
+
+export function verifyPrimaryProfileToken(
+  token: string | undefined
+): { householdId: number; profileId: number } | null {
+  const parsed = verifySignedJsonToken<{
+    householdId?: number;
+    profileId?: number;
+  }>("primary", token);
+  if (
+    !parsed ||
+    typeof parsed.householdId !== "number" ||
+    typeof parsed.profileId !== "number"
+  ) {
+    return null;
+  }
+  return { householdId: parsed.householdId, profileId: parsed.profileId };
 }
 
 export async function getBoundHouseholdId(): Promise<number | null> {
@@ -175,4 +209,14 @@ export async function getBoundHouseholdId(): Promise<number | null> {
   const sessToken = store.get(SESSION_COOKIE_NAME)?.value;
   const sess = verifySessionToken(sessToken);
   return sess ? sess.householdId : null;
+}
+
+export async function getPrimaryDeviceProfileId(
+  householdId: number
+): Promise<number | null> {
+  const store = await cookies();
+  const token = store.get(PRIMARY_PROFILE_COOKIE_NAME)?.value;
+  const parsed = verifyPrimaryProfileToken(token);
+  if (!parsed || parsed.householdId !== householdId) return null;
+  return parsed.profileId;
 }

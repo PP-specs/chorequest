@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   hashPin,
+  signPrimaryProfileToken,
   signSessionToken,
   verifyPin,
+  verifyPrimaryProfileToken,
   verifySessionToken,
 } from "@/lib/auth";
 
@@ -31,5 +33,14 @@ describe("PIN & Session Security", () => {
 
     const tampered = `${token.slice(0, -3)}xxx`;
     expect(verifySessionToken(tampered)).toBeNull();
+  });
+
+  it("signs and verifies primary device profile tokens and rejects tampered tokens", () => {
+    const token = signPrimaryProfileToken(12, 34);
+    expect(verifyPrimaryProfileToken(token)).toEqual({
+      householdId: 12,
+      profileId: 34,
+    });
+    expect(verifyPrimaryProfileToken(`${token}x`)).toBeNull();
   });
 });

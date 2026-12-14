@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Star,
   Trash2,
   UserPlus,
   Users,
@@ -70,6 +71,12 @@ export default function ProfileLauncher() {
     null
   );
   const [pinInput, setPinInput] = useState("");
+  const [makePrimaryOnLogin, setMakePrimaryOnLogin] = useState(false);
+  const [showAllProfiles, setShowAllProfiles] = useState(false);
+  const [primaryPinTarget, setPrimaryPinTarget] = useState<{
+    profile: PublicProfile | null;
+  } | null>(null);
+  const [primaryPinInput, setPrimaryPinInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -104,10 +111,16 @@ export default function ProfileLauncher() {
 
   useEffect(() => {
     let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const wantsSwitch = params.get("switch") === "1";
+
     fetch("/api/session", { cache: "no-store" })
       .then(async (res) => {
         const json = (await res.json()) as SessionResponse;
         if (!active) return;
+        if (wantsSwitch) {
+          setShowAllProfiles(true);
+        }
         setData(json);
         try {
           const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -115,36 +128,67 @@ export default function ProfileLauncher() {
         } catch {
           // keep default
         }
+
+        // If this device's Main Account is a Kid and the user opened the app normally,
+        // sign straight into that Kid dashboard with zero extra prompts.
+        if (
+          json.initialized &&
+          !wantsSwitch &&
+          json.primaryProfile?.role === "KID"
+        ) {
+          if (json.currentProfile?.id === json.primaryProfile.id) {
+            router.replace("/kid");
+            return;
+          }
+          const loginRes = await fetch("/api/session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              profileId: json.primaryProfile.id,
+              pin: "",
+            }),
+          });
+          if (loginRes.ok) {
+            router.replace("/kid");
+            return;
+          }
+        }
+        if (active) setLoading(false);
       })
       .catch(() => {
-        if (active) setError("Could not connect to ChoreQuest server.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) {
+          setError("Could not connect to ChoreQuest server.");
+          setLoading(false);
+        }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [router]);
 
   async function handleSelectProfile(profile: PublicProfile) {
     setError(null);
     if (profile.role === "PARENT") {
       setSelectedParent(profile);
       setPinInput("");
+      setMakePrimaryOnLogin(false);
       return;
     }
-    await loginProfile(profile.id, "");
+    await loginProfile(profile.id, "", false);
   }
 
-  async function loginProfile(profileId: number, pin: string) {
+  async function loginProfile(
+    profileId: number,
+    pin: string,
+    makePrimary = false
+  ) {
     setSubmitting(true);
     setError(null);
     try {
       const res = await fetch("/api/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profileId, pin }),
+        body: JSON.stringify({ profileId, pin, makePrimary }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -157,6 +201,48 @@ export default function ProfileLauncher() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function saveMainDeviceProfile(
+    profileId: number | null,
+    pin = ""
+  ): Promise<boolean> {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/device-primary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profileId, pin }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || "Could not update main device account");
+        return false;
+      }
+      setPrimaryPinTarget(null);
+      setPrimaryPinInput("");
+      await refreshSession();
+      return true;
+    } catch {
+      setError("Network error updating main device account");
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleRequestSetMain(target: PublicProfile | null) {
+    setError(null);
+    const currentMain = data?.primaryProfile ?? null;
+    const needsPin =
+      target?.role === "PARENT" || currentMain?.role === "PARENT";
+    if (needsPin) {
+      setPrimaryPinTarget({ profile: target });
+      setPrimaryPinInput("");
+      return;
+    }
+    await saveMainDeviceProfile(target ? target.id : null, "");
   }
 
   async function handleJoinFamily(e: React.FormEvent) {
@@ -869,8 +955,93 @@ export default function ProfileLauncher() {
   }
 
   const household = data.household!;
+  const primaryProfile = data.primaryProfile;
   const kidProfiles = data.profiles.filter((p) => p.role === "KID");
   const parentProfiles = data.profiles.filter((p) => p.role === "PARENT");
+
+  // If this device's Main Account is a Parent and user opened normally,
+  // go straight to that Parent's Family PIN unlock screen before signing in.
+  if (primaryProfile?.role === "PARENT" && !showAllProfiles) {
+    return (
+      <div
+        className={`min-h-screen flex flex-col items-center justify-center ${
+          isPhone ? "px-4 py-6" : "px-4 py-10"
+        }`}
+      >
+        <div className="w-full max-w-sm rounded-3xl bg-slate-900/85 backdrop-blur-xl border border-amber-400/25 shadow-2xl shadow-black/60 p-6 space-y-5 animate-fade-slide-up text-center">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/30 text-[11px] font-bold text-amber-200">
+            <Star className="w-3 h-3 text-amber-300 fill-amber-300" />
+            Main Account on This Device
+          </div>
+
+          <div className="space-y-2">
+            <div className="w-20 h-20 mx-auto rounded-3xl bg-slate-950 border border-white/10 flex items-center justify-center text-5xl shadow-inner">
+              {primaryProfile.avatar_emoji}
+            </div>
+            <h1 className="text-xl font-extrabold text-white">
+              Unlock {primaryProfile.name}
+            </h1>
+            <p className="text-xs text-slate-400">
+              {household.icon} {household.name} • Enter your 4-digit Family PIN
+            </p>
+          </div>
+
+          {error && (
+            <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 font-medium">
+              {error}
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loginProfile(primaryProfile.id, pinInput, false);
+            }}
+            className="space-y-4"
+          >
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              maxLength={4}
+              pattern="\d{4}"
+              required
+              aria-label="Family PIN to unlock main account"
+              value={pinInput}
+              onChange={(e) => {
+                const next = e.target.value.replace(/\D/g, "").slice(0, 4);
+                setPinInput(next);
+                if (next.length === 4 && !submitting) {
+                  void loginProfile(primaryProfile.id, next, false);
+                }
+              }}
+              placeholder="••••"
+              className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={submitting || pinInput.length !== 4}
+              className="w-full py-3 rounded-2xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition"
+            >
+              {submitting ? "Unlocking..." : "Sign In"}
+            </button>
+          </form>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowAllProfiles(true);
+              setError(null);
+              setPinInput("");
+            }}
+            className="text-xs font-semibold text-slate-400 hover:text-amber-300 transition underline underline-offset-4"
+          >
+            Not {primaryProfile.name}? Switch Profile
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -947,6 +1118,38 @@ export default function ProfileLauncher() {
           <p className="text-slate-400 text-xs sm:text-sm px-2">
             Use the Family Code above to log into this family on a new device.
           </p>
+
+          {/* Main Device Account Status Banner */}
+          <div className="max-w-xl mx-auto rounded-2xl bg-slate-900/75 border border-white/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            {primaryProfile ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 text-amber-200 font-semibold">
+                  <Star className="w-3.5 h-3.5 text-amber-300 fill-amber-300 shrink-0" />
+                  <span>
+                    Main on this device:{" "}
+                    <strong className="text-white">
+                      {primaryProfile.avatar_emoji} {primaryProfile.name}
+                    </strong>{" "}
+                    ({primaryProfile.role === "PARENT" ? "asks PIN on open" : "auto sign-in"})
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleRequestSetMain(null)}
+                  className="px-2.5 py-1 rounded-lg border border-white/15 hover:bg-white/10 text-[11px] font-semibold text-slate-300 transition"
+                >
+                  Clear Main
+                </button>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-slate-300 mx-auto">
+                <Star className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>
+                  Tap <strong className="text-amber-200">Make Main</strong> on a profile below so this device opens straight into that account.
+                </span>
+              </span>
+            )}
+          </div>
         </div>
 
         {error && !selectedParent && (
@@ -982,31 +1185,60 @@ export default function ProfileLauncher() {
                 : "grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-4"
             }
           >
-            {kidProfiles.map((kid) => (
-              <button
-                key={kid.id}
-                onClick={() => handleSelectProfile(kid)}
-                className={`group bg-slate-900/75 hover:bg-slate-800/90 backdrop-blur-md rounded-3xl border border-white/10 hover:border-indigo-400/60 shadow-lg hover:shadow-indigo-500/10 hover:-translate-y-0.5 transition-all duration-200 text-center flex flex-col items-center ${
-                  isPhone ? "p-4 gap-2.5" : "p-6 gap-3"
-                }`}
-              >
+            {kidProfiles.map((kid) => {
+              const isMain = primaryProfile?.id === kid.id;
+              return (
                 <div
-                  className={`${
-                    isPhone ? "w-14 h-14 text-3xl" : "w-20 h-20 text-5xl"
-                  } rounded-2xl bg-gradient-to-br from-indigo-500/20 via-slate-800 to-amber-500/20 border border-white/10 flex items-center justify-center group-hover:scale-105 transition-transform`}
+                  key={kid.id}
+                  className={`group bg-slate-900/75 hover:bg-slate-800/90 backdrop-blur-md rounded-3xl border shadow-lg hover:shadow-indigo-500/10 hover:-translate-y-0.5 transition-all duration-200 flex flex-col ${
+                    isMain
+                      ? "border-amber-400/60 ring-1 ring-amber-400/30"
+                      : "border-white/10 hover:border-indigo-400/60"
+                  }`}
                 >
-                  {kid.avatar_emoji}
-                </div>
-                <div className="min-w-0 max-w-full">
-                  <div className="text-base sm:text-lg font-bold text-white truncate">
-                    {kid.name}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectProfile(kid)}
+                    className={`w-full flex-1 text-center flex flex-col items-center ${
+                      isPhone ? "p-4 pb-2.5 gap-2.5" : "p-6 pb-3 gap-3"
+                    }`}
+                  >
+                    <div
+                      className={`${
+                        isPhone ? "w-14 h-14 text-3xl" : "w-20 h-20 text-5xl"
+                      } rounded-2xl bg-gradient-to-br from-indigo-500/20 via-slate-800 to-amber-500/20 border border-white/10 flex items-center justify-center group-hover:scale-105 transition-transform`}
+                    >
+                      {kid.avatar_emoji}
+                    </div>
+                    <div className="min-w-0 max-w-full">
+                      <div className="text-base sm:text-lg font-bold text-white truncate">
+                        {kid.name}
+                      </div>
+                      <span className="inline-block mt-1 text-[11px] sm:text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/25">
+                        Kid Mode
+                      </span>
+                    </div>
+                  </button>
+                  <div className="px-3 pb-3 pt-1 flex justify-center">
+                    {isMain ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/35 text-[11px] font-bold text-amber-200">
+                        <Star className="w-3 h-3 text-amber-300 fill-amber-300" />
+                        Main on Device
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleRequestSetMain(kid)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-amber-400/15 border border-white/10 hover:border-amber-400/35 text-[11px] font-semibold text-slate-300 hover:text-amber-200 transition"
+                      >
+                        <Star className="w-3 h-3" />
+                        Make Main
+                      </button>
+                    )}
                   </div>
-                  <span className="inline-block mt-1 text-[11px] sm:text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/25">
-                    Kid Mode
-                  </span>
                 </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
 
           <div>
@@ -1020,32 +1252,61 @@ export default function ProfileLauncher() {
                   : "grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-4"
               }
             >
-              {parentProfiles.map((parent) => (
-                <button
-                  key={parent.id}
-                  onClick={() => handleSelectProfile(parent)}
-                  className={`group bg-slate-950/90 hover:bg-slate-900 backdrop-blur-md rounded-3xl border border-amber-400/20 hover:border-amber-400/60 shadow-xl hover:-translate-y-0.5 transition-all duration-200 text-center flex flex-col items-center text-white ${
-                    isPhone ? "p-4 gap-2.5" : "p-6 gap-3"
-                  }`}
-                >
+              {parentProfiles.map((parent) => {
+                const isMain = primaryProfile?.id === parent.id;
+                return (
                   <div
-                    className={`${
-                      isPhone ? "w-14 h-14 text-3xl" : "w-20 h-20 text-4xl"
-                    } rounded-2xl bg-slate-900 border border-white/10 flex items-center justify-center group-hover:scale-105 transition-transform`}
+                    key={parent.id}
+                    className={`group bg-slate-950/90 hover:bg-slate-900 backdrop-blur-md rounded-3xl border shadow-xl hover:-translate-y-0.5 transition-all duration-200 flex flex-col text-white ${
+                      isMain
+                        ? "border-amber-400/65 ring-1 ring-amber-400/35"
+                        : "border-amber-400/20 hover:border-amber-400/60"
+                    }`}
                   >
-                    {parent.avatar_emoji}
-                  </div>
-                  <div className="min-w-0 max-w-full">
-                    <div className="text-base sm:text-lg font-bold flex items-center justify-center gap-1.5">
-                      <span className="truncate">{parent.name}</span>
-                      <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
+                    <button
+                      type="button"
+                      onClick={() => handleSelectProfile(parent)}
+                      className={`w-full flex-1 text-center flex flex-col items-center ${
+                        isPhone ? "p-4 pb-2.5 gap-2.5" : "p-6 pb-3 gap-3"
+                      }`}
+                    >
+                      <div
+                        className={`${
+                          isPhone ? "w-14 h-14 text-3xl" : "w-20 h-20 text-4xl"
+                        } rounded-2xl bg-slate-900 border border-white/10 flex items-center justify-center group-hover:scale-105 transition-transform`}
+                      >
+                        {parent.avatar_emoji}
+                      </div>
+                      <div className="min-w-0 max-w-full">
+                        <div className="text-base sm:text-lg font-bold flex items-center justify-center gap-1.5">
+                          <span className="truncate">{parent.name}</span>
+                          <Lock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
+                        </div>
+                        <span className="inline-block mt-1 text-[11px] sm:text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/25">
+                          Parent Command
+                        </span>
+                      </div>
+                    </button>
+                    <div className="px-3 pb-3 pt-1 flex justify-center">
+                      {isMain ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/35 text-[11px] font-bold text-amber-200">
+                          <Star className="w-3 h-3 text-amber-300 fill-amber-300" />
+                          Main on Device
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleRequestSetMain(parent)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-amber-400/15 border border-white/10 hover:border-amber-400/35 text-[11px] font-semibold text-slate-300 hover:text-amber-200 transition"
+                        >
+                          <Star className="w-3 h-3" />
+                          Make Main
+                        </button>
+                      )}
                     </div>
-                    <span className="inline-block mt-1 text-[11px] sm:text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/25">
-                      Parent Command
-                    </span>
                   </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -1097,7 +1358,7 @@ export default function ProfileLauncher() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                loginProfile(selectedParent.id, pinInput);
+                loginProfile(selectedParent.id, pinInput, makePrimaryOnLogin);
               }}
               className="space-y-4"
             >
@@ -1115,6 +1376,19 @@ export default function ProfileLauncher() {
                 placeholder="••••"
                 className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
               />
+              {primaryProfile?.id !== selectedParent.id && (
+                <label className="flex items-center gap-2.5 text-xs text-slate-300 bg-slate-950/70 border border-white/10 rounded-xl px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={makePrimaryOnLogin}
+                    onChange={(e) => setMakePrimaryOnLogin(e.target.checked)}
+                    className="rounded border-white/20 bg-slate-900 text-amber-400 focus:ring-amber-400"
+                  />
+                  <span>
+                    Make <strong className="text-amber-200">{selectedParent.name}</strong> the main account on this device
+                  </span>
+                </label>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -1136,6 +1410,92 @@ export default function ProfileLauncher() {
               </div>
             </form>
           </div>
+        )}
+      </Modal>
+
+      {/* Main Device Account PIN Authorization Modal */}
+      <Modal
+        open={Boolean(primaryPinTarget)}
+        onClose={() => {
+          setPrimaryPinTarget(null);
+          setPrimaryPinInput("");
+          setError(null);
+        }}
+        maxWidthClass="max-w-sm"
+        title={
+          <span>
+            <Star className="w-4 h-4 text-amber-300 inline mr-1.5" />
+            Authorize Main Device Account
+          </span>
+        }
+      >
+        {primaryPinTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await saveMainDeviceProfile(
+                primaryPinTarget.profile ? primaryPinTarget.profile.id : null,
+                primaryPinInput
+              );
+            }}
+            className="space-y-4"
+          >
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {primaryPinTarget.profile ? (
+                <>
+                  Enter the 4-digit <strong className="text-white">Family PIN</strong> to set{" "}
+                  <strong className="text-amber-200">
+                    {primaryPinTarget.profile.avatar_emoji}{" "}
+                    {primaryPinTarget.profile.name}
+                  </strong>{" "}
+                  as this device&apos;s main account.
+                </>
+              ) : (
+                <>
+                  Enter the 4-digit <strong className="text-white">Family PIN</strong> to clear the Parent main account lock on this device.
+                </>
+              )}
+            </p>
+            {error && (
+              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium">
+                {error}
+              </div>
+            )}
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              maxLength={4}
+              pattern="\d{4}"
+              required
+              value={primaryPinInput}
+              onChange={(e) =>
+                setPrimaryPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))
+              }
+              placeholder="••••"
+              className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPrimaryPinTarget(null);
+                  setPrimaryPinInput("");
+                  setError(null);
+                }}
+                className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300 hover:bg-white/5"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || primaryPinInput.length !== 4}
+                className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-sm font-extrabold text-slate-950"
+              >
+                {submitting ? "Saving..." : "Confirm"}
+              </button>
+            </div>
+          </form>
         )}
       </Modal>
 
@@ -1261,6 +1621,92 @@ export default function ProfileLauncher() {
                 className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-sm font-bold text-white"
               >
                 {submitting ? "Adding..." : "Create Profile"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Main Device Account PIN Authorization Modal */}
+      <Modal
+        open={Boolean(primaryPinTarget)}
+        onClose={() => {
+          setPrimaryPinTarget(null);
+          setPrimaryPinInput("");
+          setError(null);
+        }}
+        maxWidthClass="max-w-sm"
+        title={
+          <span>
+            <Star className="w-4 h-4 text-amber-300 inline mr-1.5" />
+            Authorize Main Device Account
+          </span>
+        }
+      >
+        {primaryPinTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await saveMainDeviceProfile(
+                primaryPinTarget.profile ? primaryPinTarget.profile.id : null,
+                primaryPinInput
+              );
+            }}
+            className="space-y-4"
+          >
+            <p className="text-xs text-slate-300 leading-relaxed">
+              {primaryPinTarget.profile ? (
+                <>
+                  Enter the 4-digit <strong className="text-white">Family PIN</strong> to set{" "}
+                  <strong className="text-amber-200">
+                    {primaryPinTarget.profile.avatar_emoji}{" "}
+                    {primaryPinTarget.profile.name}
+                  </strong>{" "}
+                  as this device&apos;s main account.
+                </>
+              ) : (
+                <>
+                  Enter the 4-digit <strong className="text-white">Family PIN</strong> to clear the Parent main account lock on this device.
+                </>
+              )}
+            </p>
+            {error && (
+              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium">
+                {error}
+              </div>
+            )}
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              maxLength={4}
+              pattern="\d{4}"
+              required
+              value={primaryPinInput}
+              onChange={(e) =>
+                setPrimaryPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))
+              }
+              placeholder="••••"
+              className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPrimaryPinTarget(null);
+                  setPrimaryPinInput("");
+                  setError(null);
+                }}
+                className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300 hover:bg-white/5"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || primaryPinInput.length !== 4}
+                className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-sm font-extrabold text-slate-950"
+              >
+                {submitting ? "Saving..." : "Confirm"}
               </button>
             </div>
           </form>

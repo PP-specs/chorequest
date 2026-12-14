@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { getBoundHouseholdId, verifyPin } from "@/lib/auth";
+import {
+  getBoundHouseholdId,
+  getPrimaryDeviceProfileId,
+  verifyPin,
+} from "@/lib/auth";
 import {
   attachHouseholdCookie,
+  attachPrimaryProfileCookie,
   attachSessionCookie,
   clearSessionCookie,
   getAuthContext,
@@ -29,6 +34,7 @@ export async function GET() {
         household: null,
         profiles: [],
         currentProfile: null,
+        primaryProfile: null,
       });
     }
 
@@ -38,12 +44,18 @@ export async function GET() {
       ctx && ctx.household.id === household.id
         ? toPublicProfile(ctx.profile)
         : null;
+    const primaryId = await getPrimaryDeviceProfileId(household.id);
+    const primaryProfile =
+      primaryId !== null
+        ? profiles.find((p) => p.id === primaryId) ?? null
+        : null;
 
     return NextResponse.json({
       initialized: true,
       household: sanitizeHousehold(household),
       profiles,
       currentProfile,
+      primaryProfile,
     });
   } catch (err) {
     return handleApiError(err);
@@ -62,6 +74,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const profileId = Number(body.profileId);
     const pin = body.pin !== undefined ? String(body.pin).trim() : "";
+    const makePrimary = body.makePrimary === true;
 
     const profile = await getProfileById(db, household.id, profileId);
     if (!profile) {
@@ -74,12 +87,40 @@ export async function POST(req: Request) {
       }
     }
 
-    const res = NextResponse.json({
+    const existingPrimaryId = await getPrimaryDeviceProfileId(household.id);
+    const existingPrimary =
+      existingPrimaryId !== null
+        ? await getProfileById(db, household.id, existingPrimaryId)
+        : null;
+    if (
+      makePrimary &&
+      existingPrimary?.role === "PARENT" &&
+      profile.role !== "PARENT" &&
+      !verifyPin(pin, household.parent_pin_hash)
+    ) {
+      throw new EconomyError(
+        "Enter the 4-digit Family PIN to replace a Parent main account on this device.",
+        401
+      );
+    }
+
+    let primaryProfile = existingPrimary ? toPublicProfile(existingPrimary) : null;
+    const resPayload = {
       profile: toPublicProfile(profile),
       household: sanitizeHousehold(household),
-    });
+      primaryProfile,
+    };
 
+    if (makePrimary) {
+      primaryProfile = toPublicProfile(profile);
+      resPayload.primaryProfile = primaryProfile;
+    }
+
+    const res = NextResponse.json(resPayload);
     attachHouseholdCookie(res, household.id);
+    if (makePrimary) {
+      attachPrimaryProfileCookie(res, household.id, profile.id);
+    }
     return attachSessionCookie(res, {
       householdId: household.id,
       profileId: profile.id,

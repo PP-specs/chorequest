@@ -4,8 +4,10 @@ import type { Household, Profile } from "@/db/types";
 import {
   getSession,
   HOUSEHOLD_COOKIE_NAME,
+  PRIMARY_PROFILE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   signHouseholdToken,
+  signPrimaryProfileToken,
   signSessionToken,
   type SessionPayload,
 } from "@/lib/auth";
@@ -102,6 +104,31 @@ export function attachHouseholdCookie(
 
 export function clearHouseholdCookie(response: NextResponse): NextResponse {
   response.cookies.set(HOUSEHOLD_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  return response;
+}
+
+export function attachPrimaryProfileCookie(
+  response: NextResponse,
+  householdId: number,
+  profileId: number
+): NextResponse {
+  const token = signPrimaryProfileToken(householdId, profileId);
+  response.cookies.set(PRIMARY_PROFILE_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 365,
+  });
+  return response;
+}
+
+export function clearPrimaryProfileCookie(response: NextResponse): NextResponse {
+  response.cookies.set(PRIMARY_PROFILE_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
