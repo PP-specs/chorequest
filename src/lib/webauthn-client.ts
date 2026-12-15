@@ -34,48 +34,119 @@ function bufferToBase64Url(buf: ArrayBuffer | null | undefined): string {
     .replace(/=+$/g, "");
 }
 
-export function detectDeviceLabel(): string {
-  if (typeof navigator === "undefined") return "Passkey Device";
+export type BiometricMode = "face" | "touch";
+
+export function detectDeviceLabel(mode: BiometricMode = "face"): string {
+  if (typeof navigator === "undefined") {
+    return mode === "touch" ? "Touch ID Fallback" : "Passkey Device";
+  }
   const ua = navigator.userAgent || "";
+  if (mode === "touch") {
+    if (/Macintosh|Mac OS/i.test(ua)) return "Mac Touch ID";
+    if (/iPhone|iPad/i.test(ua)) return "Touch ID / Fallback";
+    return "Touch ID / Passkey Fallback";
+  }
   if (/iPhone/i.test(ua)) return "iPhone Face ID";
-  if (/iPad/i.test(ua)) return "iPad Biometrics";
+  if (/iPad/i.test(ua)) return "iPad Face ID / Touch ID";
   if (/Android/i.test(ua)) return "Android Biometrics";
   if (/Macintosh|Mac OS/i.test(ua)) return "Mac Touch ID";
   if (/Windows/i.test(ua)) return "Windows Hello";
   return "Browser Passkey";
 }
 
-export async function runPasskeyRegistration(options: {
-  challenge: string;
-  rp: { name: string; id: string };
-  user: { id: string; name: string; displayName: string };
-  pubKeyCredParams: PublicKeyCredentialParameters[];
-  timeout?: number;
-  attestation?: AttestationConveyancePreference;
-  authenticatorSelection?: AuthenticatorSelectionCriteria;
-  excludeCredentials?: { id: string; type: "public-key" }[];
-}) {
-  const credential = (await navigator.credentials.create({
-    publicKey: {
-      challenge: base64UrlToUint8Array(options.challenge),
-      rp: options.rp,
-      user: {
-        ...options.user,
-        id: base64UrlToUint8Array(options.user.id),
+export function getBiometricUiLabels() {
+  if (typeof navigator === "undefined") {
+    return {
+      primary: "Face ID / Touch ID",
+      unlockBtn: "Unlock with Face ID / Touch ID",
+      touchFallbackBtn: "Use Touch ID / Passkey Fallback",
+    };
+  }
+  const ua = navigator.userAgent || "";
+  if (/iPhone/i.test(ua)) {
+    return {
+      primary: "Face ID / Touch ID",
+      unlockBtn: "Unlock with Face ID",
+      touchFallbackBtn: "Face ID unavailable? Use Touch ID / Passkey",
+    };
+  }
+  if (/iPad|Macintosh|Mac OS/i.test(ua)) {
+    return {
+      primary: "Touch ID / Face ID",
+      unlockBtn: "Unlock with Touch ID / Face ID",
+      touchFallbackBtn: "Use Fallback Passkey",
+    };
+  }
+  return {
+    primary: "Face ID / Touch ID / Passkey",
+    unlockBtn: "Unlock with Face ID / Passkey",
+    touchFallbackBtn: "Use Touch ID / Fallback Passkey",
+  };
+}
+
+export async function checkPlatformBiometricAvailable(): Promise<boolean> {
+  if (!isWebAuthnSupported()) return false;
+  try {
+    if (
+      typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable ===
+      "function"
+    ) {
+      return await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    }
+    return true;
+  } catch {
+    return isWebAuthnSupported();
+  }
+}
+
+export async function runPasskeyRegistration(
+  options: {
+    challenge: string;
+    rp: { name: string; id: string };
+    user: { id: string; name: string; displayName: string };
+    pubKeyCredParams: PublicKeyCredentialParameters[];
+    timeout?: number;
+    attestation?: AttestationConveyancePreference;
+    authenticatorSelection?: AuthenticatorSelectionCriteria;
+    excludeCredentials?: { id: string; type: "public-key" }[];
+  },
+  mode: BiometricMode = "face"
+) {
+  let credential: PublicKeyCredential | null = null;
+  try {
+    credential = (await navigator.credentials.create({
+      publicKey: {
+        challenge: base64UrlToUint8Array(options.challenge),
+        rp: options.rp,
+        user: {
+          ...options.user,
+          id: base64UrlToUint8Array(options.user.id),
+        },
+        pubKeyCredParams: options.pubKeyCredParams,
+        timeout: options.timeout ?? 60000,
+        attestation: options.attestation ?? "none",
+        authenticatorSelection: options.authenticatorSelection,
+        excludeCredentials: (options.excludeCredentials || []).map((c) => ({
+          id: base64UrlToUint8Array(c.id),
+          type: c.type,
+        })),
       },
-      pubKeyCredParams: options.pubKeyCredParams,
-      timeout: options.timeout ?? 60000,
-      attestation: options.attestation ?? "none",
-      authenticatorSelection: options.authenticatorSelection,
-      excludeCredentials: (options.excludeCredentials || []).map((c) => ({
-        id: base64UrlToUint8Array(c.id),
-        type: c.type,
-      })),
-    },
-  })) as PublicKeyCredential | null;
+    })) as PublicKeyCredential | null;
+  } catch (err) {
+    const domErr = err as { name?: string; message?: string };
+    if (domErr?.name === "InvalidStateError") {
+      throw new Error("Biometric passkey is already set up on this device!");
+    }
+    if (domErr?.name === "NotAllowedError") {
+      throw new Error(
+        "Face ID / Touch ID setup was cancelled or iCloud Keychain / Passcode is disabled on this device."
+      );
+    }
+    throw err;
+  }
 
   if (!credential) {
-    throw new Error("Passkey registration was cancelled.");
+    throw new Error("Biometric setup was cancelled.");
   }
 
   const resp = credential.response as AuthenticatorAttestationResponse & {
@@ -91,7 +162,7 @@ export async function runPasskeyRegistration(options: {
     publicKey: bufferToBase64Url(resp.getPublicKey?.()),
     publicKeyAlgorithm: resp.getPublicKeyAlgorithm?.(),
     transports: resp.getTransports?.() || [],
-    deviceLabel: detectDeviceLabel(),
+    deviceLabel: detectDeviceLabel(mode),
     response: {
       clientDataJSON: bufferToBase64Url(resp.clientDataJSON),
       authenticatorData: bufferToBase64Url(resp.getAuthenticatorData?.()),
@@ -116,7 +187,7 @@ export async function runPasskeyAuthentication(options: {
       challenge: base64UrlToUint8Array(options.challenge),
       rpId: options.rpId,
       timeout: options.timeout ?? 60000,
-      userVerification: options.userVerification ?? "required",
+      userVerification: options.userVerification ?? "preferred",
       allowCredentials: options.allowCredentials.map((c) => ({
         id: base64UrlToUint8Array(c.id),
         type: c.type,

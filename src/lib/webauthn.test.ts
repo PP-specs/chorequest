@@ -235,4 +235,91 @@ describe("WebAuthn Passkey Verification", () => {
       )
     ).rejects.toThrow(/Origin mismatch/i);
   });
+
+  it("supports Touch ID / fallback mode passkey registration and unlock", async () => {
+    const { db, household, mom } = await setupDbAndParent();
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", {
+      namedCurve: "prime256v1",
+    });
+    const spkiB64 = (
+      publicKey.export({ format: "der", type: "spki" }) as Buffer
+    ).toString("base64url");
+
+    const touchOpts = await createRegistrationOptions(
+      db,
+      household.id,
+      mom,
+      RP,
+      "touch"
+    );
+    expect(touchOpts.authenticatorSelection.userVerification).toBe("preferred");
+    expect(touchOpts.authenticatorSelection).not.toHaveProperty(
+      "authenticatorAttachment"
+    );
+
+    const touchCredId = crypto.randomBytes(16).toString("base64url");
+    const saved = await verifyRegistrationAndSave(
+      db,
+      household.id,
+      mom,
+      {
+        id: touchCredId,
+        publicKey: spkiB64,
+        deviceLabel: "Touch ID / Fallback",
+        response: {
+          clientDataJSON: Buffer.from(
+            JSON.stringify({
+              type: "webauthn.create",
+              challenge: touchOpts.challenge,
+              origin: RP.origin,
+            })
+          ).toString("base64url"),
+          authenticatorData: makeAuthData(RP.rpID, 0x05, 0).toString(
+            "base64url"
+          ),
+        },
+      },
+      RP
+    );
+    expect(saved.device_label).toBe("Touch ID / Fallback");
+
+    const authOpts = await createAuthOptions(db, household.id, mom, RP);
+    expect(authOpts.userVerification).toBe("preferred");
+    const authClientBuf = Buffer.from(
+      JSON.stringify({
+        type: "webauthn.get",
+        challenge: authOpts.challenge,
+        origin: RP.origin,
+      })
+    );
+    // Test userPresent=true (0x01) even if biometric UV fallback bit is cleared
+    const authDataBuf = makeAuthData(RP.rpID, 0x01, 2);
+    const sig = crypto
+      .sign(
+        "sha256",
+        Buffer.concat([
+          authDataBuf,
+          crypto.createHash("sha256").update(authClientBuf).digest(),
+        ]),
+        privateKey
+      )
+      .toString("base64url");
+
+    await expect(
+      verifyAuthAssertion(
+        db,
+        household.id,
+        mom,
+        {
+          id: touchCredId,
+          response: {
+            clientDataJSON: authClientBuf.toString("base64url"),
+            authenticatorData: authDataBuf.toString("base64url"),
+            signature: sig,
+          },
+        },
+        RP
+      )
+    ).resolves.toBeUndefined();
+  });
 });

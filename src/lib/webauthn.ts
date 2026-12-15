@@ -159,6 +159,10 @@ function readCbor(buf: Buffer, offset = 0): { value: unknown; nextOffset: number
     }
     return { value: map, nextOffset: cursor };
   }
+  if (major === 6) {
+    readUint(addl);
+    return readCbor(buf, cursor);
+  }
   if (major === 7) {
     if (addl === 20) return { value: false, nextOffset: cursor };
     if (addl === 21) return { value: true, nextOffset: cursor };
@@ -235,7 +239,7 @@ function parseClientData(
 function verifyAuthDataHeader(
   authData: Buffer,
   expectedRpId: string,
-  requireUserVerification = true
+  requireUserVerification = false
 ): { flags: number; counter: number } {
   if (authData.length < 37) {
     throw new EconomyError("Invalid authenticator data length", 400);
@@ -328,11 +332,14 @@ export async function removePasskeyCredential(
   }
 }
 
+export type BiometricRegistrationMode = "face" | "touch";
+
 export async function createRegistrationOptions(
   db: DbExecutor,
   householdId: number,
   profile: Profile,
-  rp: WebAuthnRpConfig
+  rp: WebAuthnRpConfig,
+  mode: BiometricRegistrationMode = "face"
 ) {
   await db.run(
     "DELETE FROM webauthn_challenges WHERE expires_at < datetime('now')"
@@ -365,11 +372,17 @@ export async function createRegistrationOptions(
     ],
     timeout: 60000,
     attestation: "none" as const,
-    authenticatorSelection: {
-      authenticatorAttachment: "platform" as const,
-      residentKey: "preferred" as const,
-      userVerification: "required" as const,
-    },
+    authenticatorSelection:
+      mode === "touch"
+        ? {
+            residentKey: "preferred" as const,
+            userVerification: "preferred" as const,
+          }
+        : {
+            authenticatorAttachment: "platform" as const,
+            residentKey: "preferred" as const,
+            userVerification: "preferred" as const,
+          },
     excludeCredentials: existing.map((c) => ({
       id: c.id,
       type: "public-key" as const,
@@ -415,7 +428,7 @@ export async function verifyRegistrationAndSave(
     throw new EconomyError("Missing authenticatorData in registration", 400);
   }
 
-  const { counter } = verifyAuthDataHeader(authDataBuf, rp.rpID, true);
+  const { counter } = verifyAuthDataHeader(authDataBuf, rp.rpID, false);
 
   let spkiBase64Url = payload.publicKey?.trim() || "";
   if (!spkiBase64Url) {
@@ -500,7 +513,7 @@ export async function createAuthOptions(
     challenge,
     rpId: rp.rpID,
     timeout: 60000,
-    userVerification: "required" as const,
+    userVerification: "preferred" as const,
     allowCredentials: creds.map((c) => {
       let transports: string[] = [];
       try {
@@ -561,7 +574,7 @@ export async function verifyAuthAssertion(
   const { counter: nextCounter } = verifyAuthDataHeader(
     authDataBuf,
     rp.rpID,
-    true
+    false
   );
 
   if (cred.counter > 0 && nextCounter > 0 && nextCounter <= cred.counter) {

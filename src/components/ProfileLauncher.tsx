@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -31,9 +37,18 @@ import { formatMoney, type SessionResponse } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
 import { playPinKey, playSound } from "@/lib/sounds";
 import {
+  getBiometricUiLabels,
   isWebAuthnSupported,
   runPasskeyAuthentication,
+  runPasskeyRegistration,
+  type BiometricMode,
 } from "@/lib/webauthn-client";
+
+const SERVER_BIOMETRIC_LABELS = {
+  primary: "Face ID / Touch ID",
+  unlockBtn: "Unlock with Face ID / Touch ID",
+  touchFallbackBtn: "Use Touch ID / Passkey Fallback",
+};
 
 const emptySubscribe = () => () => {};
 
@@ -87,10 +102,23 @@ export default function ProfileLauncher() {
   } | null>(null);
   const [primaryPinInput, setPrimaryPinInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const passkeySupported = useSyncExternalStore(
+  const [biometricSetupHint, setBiometricSetupHint] = useState<string | null>(
+    null
+  );
+  const [enrollBiometricMode, setEnrollBiometricMode] = useState<
+    BiometricMode | "none"
+  >("face");
+  const mainPinRef = useRef<HTMLInputElement>(null);
+  const modalPinRef = useRef<HTMLInputElement>(null);
+  const isClient = useSyncExternalStore(
     emptySubscribe,
-    () => isWebAuthnSupported(),
+    () => true,
     () => false
+  );
+  const passkeySupported = isClient && isWebAuthnSupported();
+  const biometricLabels = useMemo(
+    () => (isClient ? getBiometricUiLabels() : SERVER_BIOMETRIC_LABELS),
+    [isClient]
   );
 
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -136,6 +164,11 @@ export default function ProfileLauncher() {
           setShowAllProfiles(true);
         }
         setData(json);
+        if (json.primaryProfile?.role === "PARENT") {
+          setEnrollBiometricMode(
+            json.primaryProfile.has_passkey ? "none" : "face"
+          );
+        }
         try {
           const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
           if (detected) setTimezone(detected);
@@ -197,11 +230,13 @@ export default function ProfileLauncher() {
 
   async function handleSelectProfile(profile: PublicProfile) {
     setError(null);
+    setBiometricSetupHint(null);
     if (profile.role === "PARENT") {
       playSound("tap");
       setSelectedParent(profile);
       setPinInput("");
       setMakePrimaryOnLogin(false);
+      setEnrollBiometricMode(profile.has_passkey ? "none" : "face");
       return;
     }
     await loginProfile(profile.id, "", false);
@@ -210,10 +245,12 @@ export default function ProfileLauncher() {
   async function loginProfile(
     profileId: number,
     pin: string,
-    makePrimary = false
+    makePrimary = false,
+    enrollAfterPin: BiometricMode | "none" = "none"
   ) {
     setSubmitting(true);
     setError(null);
+    setBiometricSetupHint(null);
     try {
       const res = await fetch("/api/session", {
         method: "POST",
@@ -226,6 +263,38 @@ export default function ProfileLauncher() {
         setError(json.error || "Could not switch profile");
         return;
       }
+
+      if (
+        json.profile.role === "PARENT" &&
+        passkeySupported &&
+        enrollAfterPin !== "none"
+      ) {
+        try {
+          const optRes = await fetch("/api/webauthn/register/options", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: enrollAfterPin }),
+          });
+          const optJson = await optRes.json();
+          if (optRes.ok && optJson?.options) {
+            const payload = await runPasskeyRegistration(
+              optJson.options,
+              enrollAfterPin
+            );
+            await fetch("/api/webauthn/register/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            playSound("celebrate");
+            router.push("/parent");
+            return;
+          }
+        } catch {
+          // Safari may require a direct tap inside /parent; user can finish there seamlessly
+        }
+      }
+
       playSound(pin ? "pinSuccess" : "loginSwoosh");
       router.push(json.profile.role === "PARENT" ? "/parent" : "/kid");
     } catch {
@@ -236,20 +305,25 @@ export default function ProfileLauncher() {
     }
   }
 
-  async function loginWithPasskey(profileId: number, makePrimary = false) {
+  async function loginWithPasskey(
+    profileId: number,
+    makePrimary = false,
+    mode: BiometricMode = "face"
+  ) {
     playSound("tap");
     setSubmitting(true);
     setError(null);
+    setBiometricSetupHint(null);
     try {
       const optRes = await fetch("/api/webauthn/auth/options", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profileId }),
+        body: JSON.stringify({ profileId, mode }),
       });
       const optJson = await optRes.json();
       if (!optRes.ok) {
         playSound("pinError");
-        setError(optJson.error || "Passkey check unavailable");
+        setError(optJson.error || "Biometric unlock unavailable");
         return;
       }
 
@@ -262,17 +336,24 @@ export default function ProfileLauncher() {
       const verJson = await verRes.json();
       if (!verRes.ok) {
         playSound("pinError");
-        setError(verJson.error || "Face ID / passkey verification failed");
+        setError(
+          verJson.error ||
+            "Face ID / Touch ID verification failed — try Touch ID fallback or Family PIN below."
+        );
         return;
       }
       playSound("pinSuccess");
       router.push("/parent");
     } catch (err) {
       playSound("pinError");
-      setError(
+      const msg =
         err instanceof Error
           ? err.message
-          : "Face ID cancelled — enter Family PIN below"
+          : "Face ID cancelled — try Touch ID fallback or enter Family PIN below";
+      setError(
+        mode === "face"
+          ? `${msg} (If Face ID isn't available, try "Touch ID / Fallback" or enter PIN below.)`
+          : msg
       );
     } finally {
       setSubmitting(false);
@@ -1098,26 +1179,45 @@ export default function ProfileLauncher() {
             </div>
           )}
 
-          {passkeySupported && primaryProfile.has_passkey && (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void loginWithPasskey(primaryProfile.id, false)}
-              className="ui-press w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 disabled:opacity-50 text-slate-950 text-sm font-extrabold shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2"
-            >
-              <Fingerprint className="w-4 h-4" />
-              {submitting ? "Checking..." : "Unlock with Face ID / Passkey"}
-            </button>
+          {biometricSetupHint && (
+            <div className="rounded-xl bg-amber-400/15 border border-amber-400/35 px-3 py-2 text-xs text-amber-200 font-medium text-left">
+              {biometricSetupHint}
+            </div>
+          )}
+
+          {passkeySupported && (
+            <BiometricUnlockButtons
+              profile={primaryProfile}
+              biometricLabels={biometricLabels}
+              submitting={submitting}
+              onUnlockBiometric={(mode) =>
+                void loginWithPasskey(primaryProfile.id, false, mode)
+              }
+              onTapSetupBeforePin={() => {
+                playSound("tap");
+                setEnrollBiometricMode("face");
+                setBiometricSetupHint(
+                  `First-time setup: enter your 4-digit Family PIN once below and ${biometricLabels.primary} will activate automatically!`
+                );
+                mainPinRef.current?.focus();
+              }}
+            />
           )}
 
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void loginProfile(primaryProfile.id, pinInput, false);
+              void loginProfile(
+                primaryProfile.id,
+                pinInput,
+                false,
+                enrollBiometricMode
+              );
             }}
             className="space-y-4"
           >
             <input
+              ref={mainPinRef}
               type="password"
               inputMode="numeric"
               autoFocus={!isPhone}
@@ -1129,12 +1229,24 @@ export default function ProfileLauncher() {
               onChange={(e) => {
                 const next = updatePinDigits(e.target.value, pinInput, setPinInput);
                 if (next.length === 4 && !submitting) {
-                  void loginProfile(primaryProfile.id, next, false);
+                  void loginProfile(
+                    primaryProfile.id,
+                    next,
+                    false,
+                    enrollBiometricMode
+                  );
                 }
               }}
               placeholder="••••"
               className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
             />
+            {passkeySupported && (
+              <BiometricEnrollToggle
+                mode={enrollBiometricMode}
+                hasPasskey={Boolean(primaryProfile.has_passkey)}
+                onChange={setEnrollBiometricMode}
+              />
+            )}
             <button
               type="submit"
               disabled={submitting || pinInput.length !== 4}
@@ -1476,27 +1588,47 @@ export default function ProfileLauncher() {
                 {error}
               </div>
             )}
-            {passkeySupported && selectedParent.has_passkey && (
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() =>
-                  void loginWithPasskey(selectedParent.id, makePrimaryOnLogin)
+            {biometricSetupHint && (
+              <div className="rounded-xl bg-amber-400/15 border border-amber-400/35 px-3 py-2 text-xs text-amber-200 font-medium">
+                {biometricSetupHint}
+              </div>
+            )}
+            {passkeySupported && (
+              <BiometricUnlockButtons
+                profile={selectedParent}
+                biometricLabels={biometricLabels}
+                submitting={submitting}
+                onUnlockBiometric={(mode) =>
+                  void loginWithPasskey(
+                    selectedParent.id,
+                    makePrimaryOnLogin,
+                    mode
+                  )
                 }
-                className="ui-press w-full py-2.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 disabled:opacity-50 text-slate-950 text-xs font-extrabold shadow-md flex items-center justify-center gap-2"
-              >
-                <Fingerprint className="w-4 h-4" />
-                {submitting ? "Verifying..." : "Unlock with Face ID / Passkey"}
-              </button>
+                onTapSetupBeforePin={() => {
+                  playSound("tap");
+                  setEnrollBiometricMode("face");
+                  setBiometricSetupHint(
+                    `First-time setup: enter your 4-digit Family PIN once below and ${biometricLabels.primary} will activate automatically!`
+                  );
+                  modalPinRef.current?.focus();
+                }}
+              />
             )}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                loginProfile(selectedParent.id, pinInput, makePrimaryOnLogin);
+                void loginProfile(
+                  selectedParent.id,
+                  pinInput,
+                  makePrimaryOnLogin,
+                  enrollBiometricMode
+                );
               }}
               className="space-y-4"
             >
               <input
+                ref={modalPinRef}
                 type="password"
                 inputMode="numeric"
                 autoFocus={!isPhone}
@@ -1510,6 +1642,13 @@ export default function ProfileLauncher() {
                 placeholder="••••"
                 className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
               />
+              {passkeySupported && (
+                <BiometricEnrollToggle
+                  mode={enrollBiometricMode}
+                  hasPasskey={Boolean(selectedParent.has_passkey)}
+                  onChange={setEnrollBiometricMode}
+                />
+              )}
               {primaryProfile?.id !== selectedParent.id && (
                 <label className="flex items-center gap-2.5 text-xs text-slate-300 bg-slate-950/70 border border-white/10 rounded-xl px-3 py-2 cursor-pointer">
                   <input
@@ -1854,6 +1993,104 @@ export default function ProfileLauncher() {
           </form>
         )}
       </Modal>
+    </div>
+  );
+}
+
+function BiometricUnlockButtons({
+  profile,
+  biometricLabels,
+  submitting,
+  onUnlockBiometric,
+  onTapSetupBeforePin,
+}: {
+  profile: PublicProfile;
+  biometricLabels: {
+    primary: string;
+    unlockBtn: string;
+    touchFallbackBtn: string;
+  };
+  submitting: boolean;
+  onUnlockBiometric: (mode: BiometricMode) => void;
+  onTapSetupBeforePin: () => void;
+}) {
+  if (!profile.has_passkey) {
+    return (
+      <button
+        type="button"
+        disabled={submitting}
+        onClick={onTapSetupBeforePin}
+        className="ui-press w-full py-2.5 rounded-2xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 disabled:opacity-50 text-amber-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition"
+      >
+        <Fingerprint className="w-4 h-4 text-amber-300" />
+        Unlock with {biometricLabels.primary}
+      </button>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        disabled={submitting}
+        onClick={() => onUnlockBiometric("face")}
+        className="ui-press w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 disabled:opacity-50 text-slate-950 text-sm font-extrabold shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2"
+      >
+        <Fingerprint className="w-4 h-4" />
+        {submitting ? "Verifying..." : biometricLabels.unlockBtn}
+      </button>
+      <button
+        type="button"
+        disabled={submitting}
+        onClick={() => onUnlockBiometric("touch")}
+        className="ui-press w-full py-2 rounded-xl bg-slate-950/75 hover:bg-slate-800 border border-white/15 disabled:opacity-50 text-slate-300 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+      >
+        <Fingerprint className="w-3.5 h-3.5 text-indigo-300" />
+        {biometricLabels.touchFallbackBtn}
+      </button>
+    </div>
+  );
+}
+
+function BiometricEnrollToggle({
+  mode,
+  hasPasskey,
+  onChange,
+}: {
+  mode: BiometricMode | "none";
+  hasPasskey: boolean;
+  onChange: (next: BiometricMode | "none") => void;
+}) {
+  return (
+    <div className="rounded-xl bg-slate-950/70 border border-white/10 p-2.5 text-left space-y-2">
+      <div className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+        <Fingerprint className="w-3.5 h-3.5 text-amber-300" />
+        {hasPasskey
+          ? "Add biometric on this device after PIN sign-in:"
+          : "Turn on quick unlock after PIN sign-in:"}
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {(
+          [
+            { id: "face", label: "Face ID" },
+            { id: "touch", label: "Touch ID" },
+            { id: "none", label: "PIN Only" },
+          ] as const
+        ).map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => onChange(opt.id)}
+            className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition ${
+              mode === opt.id
+                ? "bg-amber-400/20 border-amber-400/60 text-amber-200"
+                : "bg-slate-900/80 border-white/10 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

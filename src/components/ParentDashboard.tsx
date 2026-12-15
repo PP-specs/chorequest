@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeftRight,
@@ -46,8 +52,12 @@ import { useDeviceProfile } from "@/lib/device";
 import { playSound } from "@/lib/sounds";
 import {
   isWebAuthnSupported,
+  runPasskeyAuthentication,
   runPasskeyRegistration,
+  type BiometricMode,
 } from "@/lib/webauthn-client";
+
+const emptySubscribe = () => () => {};
 import type {
   PublicProfile,
   Quest,
@@ -199,6 +209,13 @@ export default function ParentDashboard() {
   const [adjKidId, setAdjKidId] = useState<number>(0);
   const [adjDelta, setAdjDelta] = useState<string>("10");
   const [adjReason, setAdjReason] = useState("");
+  const [faceIdVerified, setFaceIdVerified] = useState(false);
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  const passkeySupported = isClient && isWebAuthnSupported();
 
   const applyHouseholdSettingsState = useCallback(
     (typed: ParentDashboardData, force = false) => {
@@ -427,12 +444,12 @@ export default function ParentDashboard() {
     }
   }
 
-  async function handleRegisterPasskey() {
+  async function handleRegisterPasskey(mode: BiometricMode = "face") {
     if (!isWebAuthnSupported()) {
       playSound("pinError");
       setBanner({
         type: "error",
-        text: "Face ID / Passkey login is not supported in this browser.",
+        text: "Face ID / Touch ID is not supported in this browser.",
       });
       return;
     }
@@ -442,6 +459,8 @@ export default function ParentDashboard() {
     try {
       const optRes = await fetch("/api/webauthn/register/options", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
       });
       const optJson = await optRes.json();
       if (!optRes.ok) {
@@ -453,7 +472,7 @@ export default function ParentDashboard() {
         return;
       }
 
-      const payload = await runPasskeyRegistration(optJson.options);
+      const payload = await runPasskeyRegistration(optJson.options, mode);
       const verRes = await fetch("/api/webauthn/register/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -472,14 +491,86 @@ export default function ParentDashboard() {
       playSound("celebrate");
       setBanner({
         type: "success",
-        text: `Face ID / Passkey enabled on this device (${verJson.credential.device_label})!`,
+        text:
+          mode === "touch"
+            ? `Touch ID / fallback enabled (${verJson.credential.device_label})!`
+            : `Face ID / Passkey enabled (${verJson.credential.device_label})! Tap "Verify Face ID Works" to test it.`,
+      });
+      await loadDashboard();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Biometric setup cancelled";
+      if (mode === "touch" && /already set up/i.test(msg)) {
+        playSound("pinSuccess");
+        setBanner({
+          type: "success",
+          text: "Touch ID / Passcode fallback is already active via this device's passkey! Open ChoreQuest on another Touch ID device (iPad/Mac) to add a separate key.",
+        });
+      } else {
+        playSound("pinError");
+        setBanner({
+          type: "error",
+          text: msg,
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVerifyPasskeyTest() {
+    if (!data?.profile || !isWebAuthnSupported()) return;
+    playSound("tap");
+    setBusy(true);
+    setBanner(null);
+    try {
+      const optRes = await fetch("/api/webauthn/auth/options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profileId: data.profile.id }),
+      });
+      const optJson = await optRes.json();
+      if (!optRes.ok) {
+        playSound("pinError");
+        setBanner({
+          type: "error",
+          text: optJson.error || "Enable Face ID first before verifying",
+        });
+        return;
+      }
+      const assertion = await runPasskeyAuthentication(optJson.options);
+      const verRes = await fetch("/api/webauthn/auth/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          profileId: data.profile.id,
+          makePrimary: false,
+          assertion,
+        }),
+      });
+      const verJson = await verRes.json();
+      if (!verRes.ok) {
+        playSound("pinError");
+        setBanner({
+          type: "error",
+          text: verJson.error || "Face ID test failed",
+        });
+        return;
+      }
+      setFaceIdVerified(true);
+      playSound("celebrate");
+      setBanner({
+        type: "success",
+        text: "Face ID verified & working! You can also add Touch ID fallback below if needed.",
       });
       await loadDashboard();
     } catch (err) {
       playSound("pinError");
       setBanner({
         type: "error",
-        text: err instanceof Error ? err.message : "Passkey setup cancelled",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Biometric verification cancelled",
       });
     } finally {
       setBusy(false);
@@ -935,6 +1026,39 @@ export default function ParentDashboard() {
           popups={popups}
           onDismissPopup={dismissPopup}
         />
+
+        {passkeySupported && (data.passkeys || []).length === 0 && (
+          <div className="rounded-2xl bg-indigo-500/15 border border-indigo-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0 text-xs text-indigo-100">
+              <Fingerprint className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>
+                Unlock <strong className="text-white">{profile.name}</strong> faster with{" "}
+                <strong className="text-amber-200">Face ID</strong> or{" "}
+                <strong className="text-amber-200">Touch ID</strong> fallback.
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRegisterPasskey("face")}
+                className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 text-xs font-extrabold shadow-sm"
+              >
+                <Fingerprint className="w-3.5 h-3.5" />
+                Enable Face ID
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRegisterPasskey("touch")}
+                className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/15 disabled:opacity-50 text-slate-200 text-xs font-bold"
+              >
+                <Fingerprint className="w-3.5 h-3.5 text-indigo-300" />
+                Enable Touch ID
+              </button>
+            </div>
+          </div>
+        )}
 
         {banner && (
           <div
@@ -2168,27 +2292,51 @@ export default function ParentDashboard() {
                   ))}
                 </div>
 
-                {/* Face ID / Passkey Quick Unlock Section */}
+                {/* Face ID & Touch ID Quick Unlock Section */}
                 <div className="pt-3 border-t border-white/10 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
                         <Fingerprint className="w-4 h-4 text-amber-300" />
-                        Face ID / Passkey Quick Unlock
+                        Face ID & Touch ID Quick Unlock
                       </h4>
                       <p className="text-xs text-slate-400">
-                        Unlock {profile.name} with Face ID / Touch ID alongside the Family PIN fallback.
+                        Unlock {profile.name} with Face ID, or Touch ID if Face ID is unavailable (Family PIN always remains as backup).
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleRegisterPasskey}
-                      className="ui-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
-                    >
-                      <Fingerprint className="w-3.5 h-3.5" />
-                      Enable Face ID / Passkey
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRegisterPasskey("face")}
+                        className="ui-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
+                      >
+                        <Fingerprint className="w-3.5 h-3.5" />
+                        Enable Face ID / Passkey
+                      </button>
+                      {(data.passkeys || []).length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleVerifyPasskeyTest()}
+                            className="ui-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 disabled:opacity-50 text-emerald-200 text-xs font-bold"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            {faceIdVerified ? "Face ID Verified ✓" : "Verify Face ID Works"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRegisterPasskey("touch")}
+                            className="ui-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-white/15 disabled:opacity-50 text-amber-200 text-xs font-bold"
+                          >
+                            <Fingerprint className="w-3.5 h-3.5 text-amber-300" />
+                            Add Touch ID Fallback
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                   {(data.passkeys || []).length > 0 && (
                     <div className="space-y-2">
@@ -2527,60 +2675,6 @@ export default function ParentDashboard() {
                       </div>
                     </div>
                   ))}
-                </div>
-
-                {/* Face ID / Passkey Quick Unlock Section */}
-                <div className="pt-3 border-t border-white/10 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
-                        <Fingerprint className="w-4 h-4 text-amber-300" />
-                        Face ID / Passkey Quick Unlock
-                      </h4>
-                      <p className="text-xs text-slate-400">
-                        Unlock {profile.name} with Face ID / Touch ID alongside the Family PIN fallback.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleRegisterPasskey}
-                      className="ui-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
-                    >
-                      <Fingerprint className="w-3.5 h-3.5" />
-                      Enable Face ID / Passkey
-                    </button>
-                  </div>
-                  {(data.passkeys || []).length > 0 && (
-                    <div className="space-y-2">
-                      {data.passkeys.map((pk) => (
-                        <div
-                          key={pk.id}
-                          className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/70 border border-white/10 px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-semibold text-emerald-200">
-                              🔐 {pk.device_label}
-                            </span>
-                            <span className="text-slate-400 ml-2 text-[11px]">
-                              {pk.last_used_at
-                                ? `Used ${pk.last_used_at.slice(0, 10)}`
-                                : `Added ${pk.created_at.slice(0, 10)}`}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleDeletePasskey(pk.id)}
-                            aria-label={`Remove ${pk.device_label}`}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
