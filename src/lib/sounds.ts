@@ -373,24 +373,32 @@ function playCoinTink(
 function playRattleGrain(
   ctx: BaseAudioContext,
   delay: number,
-  noiseHz: number,
-  bodyHz: number,
+  coinHz: number,
   gainScale = 1
 ) {
+  const ratio = 1.43 + ((Math.round(coinHz) % 13) * 0.011);
   playNoiseClick(ctx, {
     delay,
-    duration: 0.018,
-    filterFreq: noiseHz,
-    q: 3.0,
-    gain: 0.062 * gainScale,
+    duration: 0.011,
+    filterFreq: Math.min(4400, coinHz * 1.45),
+    q: 5.5,
+    gain: 0.048 * gainScale,
     filterType: "bandpass",
   });
   playTone(ctx, {
-    freq: bodyHz,
-    endFreq: bodyHz * 0.94,
+    freq: coinHz,
+    endFreq: coinHz * 0.99,
     delay,
-    duration: 0.018,
-    gain: 0.036 * gainScale,
+    duration: 0.02,
+    gain: 0.028 * gainScale,
+    type: "sine",
+  });
+  playTone(ctx, {
+    freq: coinHz * ratio,
+    endFreq: coinHz * ratio * 0.99,
+    delay: delay + 0.001,
+    duration: 0.016,
+    gain: 0.02 * gainScale,
     type: "sine",
   });
 }
@@ -531,34 +539,49 @@ export function synthesizeSound(
     }
 
     case "piggyTap": {
-      // Hollow ceramic bank bump + two-stroke back-and-forth coin shaker rattle
-      playTone(ctx, { freq: 155, endFreq: 88, delay: 0, duration: 0.052, gain: 0.095, type: "sine" });
-      playNoiseClick(ctx, { delay: 0, duration: 0.026, filterFreq: 540, q: 1.4, gain: 0.07 });
-      // Forward wrist shake (dense overlapping coin grains)
-      const forward = [
-        [0.022, 1320, 710, 0.72],
-        [0.039, 1680, 840, 0.92],
-        [0.058, 1450, 760, 0.84],
-        [0.079, 1840, 910, 0.76],
-        [0.101, 1280, 690, 0.56],
+      // Subtle ceramic bank tap + chaotic 2-stroke metallic coin-on-coin rattle + settle
+      playTone(ctx, { freq: 210, endFreq: 120, delay: 0, duration: 0.038, gain: 0.045, type: "sine" });
+      playNoiseClick(ctx, { delay: 0, duration: 0.02, filterFreq: 760, q: 1.8, gain: 0.045 });
+
+      // Stroke 1 (coins fling against one ceramic wall: 15ms..148ms)
+      const stroke1: [number, number, number][] = [
+        [0.014, 1520, 0.55],
+        [0.022, 1890, 0.72],
+        [0.031, 1640, 0.85],
+        [0.042, 2140, 0.95],
+        [0.051, 1490, 0.78],
+        [0.063, 1980, 1.0],
+        [0.075, 1730, 0.88],
+        [0.091, 2260, 0.82],
+        [0.107, 1580, 0.65],
+        [0.125, 1840, 0.52],
+        [0.145, 1670, 0.38],
       ];
-      for (const [d, nf, bf, g] of forward) {
-        playRattleGrain(ctx, d, nf, bf, g);
+      for (const [d, hz, g] of stroke1) {
+        playRattleGrain(ctx, d, hz, g * 1.4);
       }
-      // Return wrist shake + ceramic thud
-      playTone(ctx, { freq: 138, endFreq: 86, delay: 0.14, duration: 0.042, gain: 0.065, type: "sine" });
-      const backward = [
-        [0.148, 1520, 780, 0.85],
-        [0.166, 1900, 940, 0.95],
-        [0.186, 1390, 730, 0.82],
-        [0.207, 1740, 880, 0.65],
-        [0.228, 1310, 700, 0.48],
-        // Final coin settle clacks
-        [0.272, 1460, 760, 0.48],
-        [0.305, 1180, 680, 0.32],
+
+      // Soft mid-shake ceramic wall bump + Stroke 2 (coins slosh back: 184ms..320ms)
+      playTone(ctx, { freq: 185, endFreq: 110, delay: 0.184, duration: 0.032, gain: 0.034, type: "sine" });
+      const stroke2: [number, number, number][] = [
+        [0.184, 1680, 0.78],
+        [0.193, 2110, 0.95],
+        [0.203, 1540, 0.86],
+        [0.215, 2320, 1.0],
+        [0.226, 1790, 0.84],
+        [0.239, 1950, 0.92],
+        [0.252, 1610, 0.72],
+        [0.268, 2060, 0.64],
+        [0.285, 1710, 0.52],
+        [0.303, 1510, 0.4],
+        [0.321, 1880, 0.34],
+        // Individual coins settling to rest (slowing cadence)
+        [0.354, 1640, 0.38],
+        [0.386, 1920, 0.28],
+        [0.422, 1560, 0.19],
       ];
-      for (const [d, nf, bf, g] of backward) {
-        playRattleGrain(ctx, d, nf, bf, g);
+      for (const [d, hz, g] of stroke2) {
+        playRattleGrain(ctx, d, hz, g * 1.4);
       }
       break;
     }
