@@ -142,10 +142,12 @@ export default function NotificationManager({
 
   async function handleEnablePush() {
     if (status === "ios-install") {
+      playSound("tap");
       setIosHelpOpen((prev) => !prev);
       return;
     }
     if (busy) return;
+    playSound("tap");
     setBusy(true);
     try {
       const permission = await Notification.requestPermission();
@@ -174,6 +176,7 @@ export default function NotificationManager({
 
       await syncSubscriptionToServer(sub);
       setStatus("subscribed");
+      playSound("celebrate");
     } catch {
       setStatus("prompt");
     } finally {
@@ -210,6 +213,7 @@ export default function NotificationManager({
                   <button
                     type="button"
                     onClick={() => {
+                      playSound("tap");
                       popup.onAction?.();
                       onDismissPopup(popup.id);
                     }}
@@ -221,7 +225,10 @@ export default function NotificationManager({
               </div>
               <button
                 type="button"
-                onClick={() => onDismissPopup(popup.id)}
+                onClick={() => {
+                  playSound("modalClose");
+                  onDismissPopup(popup.id);
+                }}
                 aria-label="Dismiss notification"
                 className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition shrink-0"
               >
@@ -294,7 +301,7 @@ export default function NotificationManager({
                   setSettingMain(false);
                 }
               }}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-2.5 py-1 rounded-full transition"
+              className="ui-press inline-flex items-center gap-1 text-[11px] font-bold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-2.5 py-1 rounded-full"
             >
               <Star className="w-3 h-3" />
               {settingMain ? "Saving..." : "Make This My Main Device"}

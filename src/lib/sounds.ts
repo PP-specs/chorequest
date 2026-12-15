@@ -4,7 +4,11 @@ import { useSyncExternalStore } from "react";
 
 export type SoundEffect =
   | "tap"
+  | "copy"
   | "modalOpen"
+  | "modalClose"
+  | "loginSwoosh"
+  | "logoutSwoosh"
   | "pinKey"
   | "pinSuccess"
   | "pinError"
@@ -123,11 +127,15 @@ function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
   if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
     return noiseBuffer;
   }
-  const length = Math.floor(ctx.sampleRate * 0.25);
+  const length = Math.floor(ctx.sampleRate * 0.45);
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
   const data = buffer.getChannelData(0);
+  // Slightly smoothed pink-ish noise sounds warmer and less harsh than raw white noise
+  let last = 0;
   for (let i = 0; i < length; i++) {
-    data[i] = Math.random() * 2 - 1;
+    const white = Math.random() * 2 - 1;
+    last = last * 0.45 + white * 0.55;
+    data[i] = last;
   }
   noiseBuffer = buffer;
   return buffer;
@@ -173,8 +181,8 @@ function playTone(
 }
 
 /**
- * Fires a crisp filtered noise burst for mechanical switch clicks, shutter snaps,
- * and sparkling percussive attack transients.
+ * Fires a crisp filtered noise burst for mechanical clicks, coin shaker grains,
+ * and shatter/latch transients.
  */
 function playNoiseClick(
   ctx: AudioContext,
@@ -182,6 +190,7 @@ function playNoiseClick(
     delay?: number;
     duration?: number;
     filterFreq?: number;
+    endFilterFreq?: number;
     q?: number;
     gain?: number;
     filterType?: BiquadFilterType;
@@ -196,22 +205,59 @@ function playNoiseClick(
 
   const filter = ctx.createBiquadFilter();
   filter.type = opts?.filterType ?? "bandpass";
-  filter.frequency.setValueAtTime(opts?.filterFreq ?? 2600, start);
-  filter.Q.setValueAtTime(opts?.q ?? 2.2, start);
+  filter.frequency.setValueAtTime(opts?.filterFreq ?? 2200, start);
+  if (opts?.endFilterFreq !== undefined) {
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(80, opts.endFilterFreq),
+      start + duration
+    );
+  }
+  filter.Q.setValueAtTime(opts?.q ?? 2.0, start);
 
   const amp = ctx.createGain();
-  amp.gain.setValueAtTime(peakGain, start);
+  amp.gain.setValueAtTime(0.0001, start);
+  amp.gain.linearRampToValueAtTime(peakGain, start + Math.min(0.015, duration * 0.25));
   amp.gain.exponentialRampToValueAtTime(0.0001, start + duration);
 
   src.connect(filter);
   filter.connect(amp);
   amp.connect(ctx.destination);
   src.start(start);
-  src.stop(start + duration + 0.01);
+  src.stop(start + duration + 0.02);
 }
 
 /**
- * Tactile "bloop-pop" bubble tone + crisp transient snap.
+ * Silky airy whoosh sweep (used on login, logout/switch, and scroll-up).
+ */
+function playAirSwoosh(
+  ctx: AudioContext,
+  direction: "up" | "down",
+  duration = 0.24,
+  gain = 0.095
+) {
+  const startFreq = direction === "up" ? 260 : 1450;
+  const endFreq = direction === "up" ? 1700 : 280;
+  playNoiseClick(ctx, {
+    delay: 0,
+    duration,
+    filterFreq: startFreq,
+    endFilterFreq: endFreq,
+    q: 1.35,
+    gain,
+    filterType: "bandpass",
+  });
+  playTone(ctx, {
+    freq: direction === "up" ? 240 : 420,
+    endFreq: direction === "up" ? 540 : 190,
+    delay: 0.01,
+    duration: duration * 0.85,
+    gain: 0.045,
+    type: "sine",
+  });
+}
+
+/**
+ * Tactile "bloop-pop" bubble tone + soft transient snap.
  */
 function playPop(
   ctx: AudioContext,
@@ -228,13 +274,13 @@ function playPop(
   playNoiseClick(ctx, {
     delay,
     duration: 0.012,
-    filterFreq: 3200,
-    q: 1.8,
-    gain: opts?.clickGain ?? 0.04,
+    filterFreq: 2600,
+    q: 1.6,
+    gain: opts?.clickGain ?? 0.035,
   });
   playTone(ctx, {
-    freq: opts?.startFreq ?? 360,
-    endFreq: opts?.endFreq ?? 820,
+    freq: opts?.startFreq ?? 340,
+    endFreq: opts?.endFreq ?? 760,
     delay,
     duration: opts?.duration ?? 0.055,
     gain: opts?.gain ?? 0.085,
@@ -254,14 +300,14 @@ function playMechanicalSwitch(
   playNoiseClick(ctx, {
     delay,
     duration: 0.014,
-    filterFreq: 3600,
-    q: 1.5,
-    gain: 0.065 * scale,
+    filterFreq: 3000,
+    q: 1.4,
+    gain: 0.058 * scale,
     filterType: "highpass",
   });
   playTone(ctx, {
-    freq: opts?.pitch ?? 310,
-    endFreq: 115,
+    freq: opts?.pitch ?? 300,
+    endFreq: 110,
     delay,
     duration: 0.032,
     gain: 0.075 * scale,
@@ -295,18 +341,18 @@ export function playPinKey(digitCount = 1): void {
   }
   recordPlayed("pinKey", ctx.state);
 
-  const stepFreqs = [622.25, 698.46, 783.99, 932.33];
+  const stepFreqs = [523.25, 587.33, 659.25, 783.99];
   const idx = Math.max(0, Math.min(3, digitCount - 1));
   const note = stepFreqs[idx];
 
-  playMechanicalSwitch(ctx, { pitch: 380 + idx * 45, gain: 0.95 });
+  playMechanicalSwitch(ctx, { pitch: 340 + idx * 40, gain: 0.95 });
   playPop(ctx, {
     startFreq: note * 0.72,
     endFreq: note,
     delay: 0.008,
     duration: 0.065,
     gain: 0.075,
-    clickGain: 0.025,
+    clickGain: 0.02,
   });
 }
 
@@ -323,10 +369,10 @@ export function playSound(sound: SoundEffect): void {
 
   switch (sound) {
     case "tap":
-      playMechanicalSwitch(ctx, { pitch: 340, gain: 0.75 });
+      playMechanicalSwitch(ctx, { pitch: 320, gain: 0.75 });
       playPop(ctx, {
-        startFreq: 420,
-        endFreq: 760,
+        startFreq: 390,
+        endFreq: 710,
         delay: 0.006,
         duration: 0.042,
         gain: 0.055,
@@ -334,171 +380,187 @@ export function playSound(sound: SoundEffect): void {
       });
       break;
 
+    case "copy":
+      playPop(ctx, { startFreq: 520, endFreq: 860, delay: 0, duration: 0.04, gain: 0.065 });
+      playPop(ctx, { startFreq: 700, endFreq: 1120, delay: 0.055, duration: 0.05, gain: 0.07 });
+      break;
+
     case "modalOpen":
-      playNoiseClick(ctx, {
-        delay: 0,
-        duration: 0.032,
-        filterFreq: 1800,
-        q: 1.2,
-        gain: 0.03,
-      });
+      playAirSwoosh(ctx, "up", 0.14, 0.045);
       playPop(ctx, {
-        startFreq: 310,
-        endFreq: 690,
-        delay: 0.01,
-        duration: 0.068,
+        startFreq: 320,
+        endFreq: 680,
+        delay: 0.012,
+        duration: 0.065,
         gain: 0.06,
+        clickGain: 0.018,
+      });
+      break;
+
+    case "modalClose":
+      playAirSwoosh(ctx, "down", 0.13, 0.04);
+      playPop(ctx, {
+        startFreq: 540,
+        endFreq: 260,
+        delay: 0.008,
+        duration: 0.055,
+        gain: 0.05,
+        clickGain: 0.012,
+      });
+      break;
+
+    case "loginSwoosh":
+      // Breezy upward swoosh + warm welcoming chime glow
+      playAirSwoosh(ctx, "up", 0.28, 0.1);
+      playPop(ctx, { startFreq: 420, endFreq: 880, delay: 0.06, duration: 0.075, gain: 0.07 });
+      playTone(ctx, { freq: 523.25, delay: 0.09, duration: 0.18, gain: 0.065, type: "triangle" });
+      playTone(ctx, { freq: 783.99, delay: 0.15, duration: 0.25, gain: 0.075, type: "sine" });
+      break;
+
+    case "logoutSwoosh":
+      // Soft descending whoosh when switching profiles
+      playAirSwoosh(ctx, "down", 0.22, 0.085);
+      playPop(ctx, { startFreq: 620, endFreq: 280, delay: 0.02, duration: 0.07, gain: 0.055 });
+      break;
+
+    case "pinKey":
+      playMechanicalSwitch(ctx, { pitch: 370, gain: 0.95 });
+      playPop(ctx, {
+        startFreq: 500,
+        endFreq: 760,
+        delay: 0.006,
+        duration: 0.06,
+        gain: 0.07,
         clickGain: 0.02,
       });
       break;
 
-    case "pinKey":
-      playMechanicalSwitch(ctx, { pitch: 400, gain: 0.95 });
-      playPop(ctx, {
-        startFreq: 560,
-        endFreq: 860,
-        delay: 0.006,
-        duration: 0.06,
-        gain: 0.07,
-        clickGain: 0.025,
-      });
-      break;
-
     case "pinSuccess":
-      // Crisp safe latch click-click + bright major chord arpeggio
-      playMechanicalSwitch(ctx, { delay: 0, pitch: 460, gain: 1.0 });
-      playMechanicalSwitch(ctx, { delay: 0.05, pitch: 580, gain: 0.9 });
-      playTone(ctx, { freq: 523.25, delay: 0.07, duration: 0.12, gain: 0.08, type: "triangle" });
-      playTone(ctx, { freq: 659.25, delay: 0.13, duration: 0.13, gain: 0.08, type: "triangle" });
-      playTone(ctx, { freq: 783.99, delay: 0.19, duration: 0.15, gain: 0.085, type: "triangle" });
-      playTone(ctx, { freq: 1046.5, delay: 0.25, duration: 0.28, gain: 0.095, type: "sine" });
-      playPop(ctx, { startFreq: 1046, endFreq: 1568, delay: 0.26, duration: 0.075, gain: 0.045, clickGain: 0.02 });
+      // Crisp safe latch click-click + bright chord + subtle swoosh entry
+      playMechanicalSwitch(ctx, { delay: 0, pitch: 440, gain: 0.95 });
+      playMechanicalSwitch(ctx, { delay: 0.05, pitch: 540, gain: 0.85 });
+      playAirSwoosh(ctx, "up", 0.22, 0.065);
+      playTone(ctx, { freq: 523.25, delay: 0.07, duration: 0.12, gain: 0.075, type: "triangle" });
+      playTone(ctx, { freq: 659.25, delay: 0.13, duration: 0.13, gain: 0.075, type: "triangle" });
+      playTone(ctx, { freq: 783.99, delay: 0.19, duration: 0.15, gain: 0.08, type: "triangle" });
+      playTone(ctx, { freq: 1046.5, delay: 0.25, duration: 0.26, gain: 0.085, type: "sine" });
       break;
 
     case "pinError":
-      playMechanicalSwitch(ctx, { delay: 0, pitch: 180, gain: 1.05 });
-      playTone(ctx, { freq: 215, endFreq: 145, delay: 0.01, duration: 0.12, gain: 0.09, type: "sawtooth" });
-      playTone(ctx, { freq: 165, endFreq: 112, delay: 0.13, duration: 0.17, gain: 0.085, type: "sawtooth" });
+      playMechanicalSwitch(ctx, { delay: 0, pitch: 170, gain: 1.0 });
+      playTone(ctx, { freq: 205, endFreq: 140, delay: 0.01, duration: 0.12, gain: 0.085, type: "sawtooth" });
+      playTone(ctx, { freq: 160, endFreq: 108, delay: 0.13, duration: 0.17, gain: 0.08, type: "sawtooth" });
       break;
 
     case "coinDrop": {
-      // Crisp metallic clink + bright ringing coin overtones with slight organic variance
+      // Warm metallic coin chime without harsh shrill partials
       const jitter = 0.97 + Math.random() * 0.06;
       playNoiseClick(ctx, {
         delay: 0,
         duration: 0.012,
-        filterFreq: 4600,
-        q: 3.0,
-        gain: 0.055,
+        filterFreq: 3100,
+        q: 2.2,
+        gain: 0.045,
         filterType: "bandpass",
       });
       playTone(ctx, {
-        freq: 1396.9 * jitter,
-        endFreq: 1520 * jitter,
+        freq: 987.77 * jitter,
+        endFreq: 1060 * jitter,
         delay: 0,
         duration: 0.12,
-        gain: 0.08,
-        type: "sine",
-      });
-      playTone(ctx, {
-        freq: 2093 * jitter,
-        endFreq: 2349 * jitter,
-        delay: 0.024,
-        duration: 0.15,
-        gain: 0.065,
+        gain: 0.075,
         type: "triangle",
       });
       playTone(ctx, {
-        freq: 3136 * jitter,
-        delay: 0.032,
-        duration: 0.1,
-        gain: 0.03,
+        freq: 1479.98 * jitter,
+        endFreq: 1580 * jitter,
+        delay: 0.022,
+        duration: 0.15,
+        gain: 0.055,
         type: "sine",
       });
       break;
     }
 
     case "piggyTap":
-      // Tactile ceramic piggy knock + lively multi-coin rattle inside
-      playMechanicalSwitch(ctx, { delay: 0, pitch: 260, gain: 1.05 });
-      playPop(ctx, { startFreq: 340, endFreq: 540, delay: 0.01, duration: 0.075, gain: 0.085, clickGain: 0.02 });
-      playNoiseClick(ctx, { delay: 0.04, duration: 0.016, filterFreq: 3900, gain: 0.045 });
-      playTone(ctx, { freq: 1567, endFreq: 1760, delay: 0.045, duration: 0.09, gain: 0.055, type: "sine" });
-      playTone(ctx, { freq: 2217, delay: 0.085, duration: 0.08, gain: 0.04, type: "sine" });
+      // Warm hollow ceramic knock + low-to-mid coin shake/rattle (zero shrill high pitch)
+      playTone(ctx, { freq: 195, endFreq: 120, delay: 0, duration: 0.085, gain: 0.1, type: "triangle" });
+      playNoiseClick(ctx, { delay: 0.01, duration: 0.045, filterFreq: 850, q: 1.8, gain: 0.07 });
+      // Staggered muffled coin rattle bursts tumbling inside the bank
+      playNoiseClick(ctx, { delay: 0.055, duration: 0.035, filterFreq: 1120, q: 2.4, gain: 0.055 });
+      playTone(ctx, { freq: 620, endFreq: 540, delay: 0.058, duration: 0.05, gain: 0.045, type: "triangle" });
+      playNoiseClick(ctx, { delay: 0.115, duration: 0.035, filterFreq: 960, q: 2.3, gain: 0.05 });
+      playTone(ctx, { freq: 740, endFreq: 650, delay: 0.12, duration: 0.048, gain: 0.04, type: "triangle" });
+      playNoiseClick(ctx, { delay: 0.175, duration: 0.03, filterFreq: 880, q: 2.2, gain: 0.04 });
+      playTone(ctx, { freq: 560, endFreq: 490, delay: 0.18, duration: 0.045, gain: 0.032, type: "sine" });
+      playNoiseClick(ctx, { delay: 0.24, duration: 0.028, filterFreq: 760, q: 2.0, gain: 0.028 });
       break;
 
     case "vaultToggle":
-      // Heavy steel safe deadbolt click-clunk + brass tumbler chime
-      playNoiseClick(ctx, { delay: 0, duration: 0.025, filterFreq: 1600, q: 1.8, gain: 0.09 });
-      playTone(ctx, { freq: 145, endFreq: 75, delay: 0, duration: 0.1, gain: 0.11, type: "triangle" });
-      playMechanicalSwitch(ctx, { delay: 0.07, pitch: 520, gain: 1.0 });
-      playTone(ctx, { freq: 493.88, endFreq: 739.99, delay: 0.09, duration: 0.15, gain: 0.075, type: "triangle" });
+      // Heavy steel safe deadbolt clunk + brass tumbler chime
+      playNoiseClick(ctx, { delay: 0, duration: 0.025, filterFreq: 1400, q: 1.8, gain: 0.085 });
+      playTone(ctx, { freq: 140, endFreq: 72, delay: 0, duration: 0.1, gain: 0.11, type: "triangle" });
+      playMechanicalSwitch(ctx, { delay: 0.07, pitch: 460, gain: 0.95 });
+      playTone(ctx, { freq: 440, endFreq: 659.25, delay: 0.09, duration: 0.16, gain: 0.07, type: "triangle" });
       break;
 
     case "piggyBreak":
-      // Crisp shatter crack + cascade of crystal pops + triumphant golden chord
-      playNoiseClick(ctx, { delay: 0, duration: 0.06, filterFreq: 2400, q: 1.0, gain: 0.12, filterType: "highpass" });
-      playTone(ctx, { freq: 185, endFreq: 68, delay: 0, duration: 0.28, gain: 0.11, type: "sawtooth" });
-      playPop(ctx, { startFreq: 980, endFreq: 480, delay: 0.05, duration: 0.11, gain: 0.07 });
-      playPop(ctx, { startFreq: 1320, endFreq: 780, delay: 0.12, duration: 0.11, gain: 0.065 });
-      playTone(ctx, { freq: 523.25, delay: 0.32, duration: 0.18, gain: 0.075, type: "triangle" });
-      playTone(ctx, { freq: 783.99, delay: 0.44, duration: 0.22, gain: 0.085, type: "triangle" });
-      playTone(ctx, { freq: 1046.5, delay: 0.56, duration: 0.36, gain: 0.095, type: "sine" });
+      playNoiseClick(ctx, { delay: 0, duration: 0.06, filterFreq: 2100, q: 1.0, gain: 0.11, filterType: "highpass" });
+      playTone(ctx, { freq: 180, endFreq: 65, delay: 0, duration: 0.28, gain: 0.1, type: "sawtooth" });
+      playPop(ctx, { startFreq: 820, endFreq: 420, delay: 0.05, duration: 0.11, gain: 0.065 });
+      playPop(ctx, { startFreq: 1080, endFreq: 640, delay: 0.12, duration: 0.11, gain: 0.06 });
+      playTone(ctx, { freq: 523.25, delay: 0.32, duration: 0.18, gain: 0.07, type: "triangle" });
+      playTone(ctx, { freq: 783.99, delay: 0.44, duration: 0.22, gain: 0.08, type: "triangle" });
+      playTone(ctx, { freq: 1046.5, delay: 0.56, duration: 0.34, gain: 0.085, type: "sine" });
       break;
 
     case "questClaim":
-      // Tactile snap launch -> juicy pop -> sparkly rising chime + bell flourish
-      playMechanicalSwitch(ctx, { delay: 0, pitch: 440, gain: 0.9 });
-      playPop(ctx, { startFreq: 420, endFreq: 880, delay: 0.02, duration: 0.06, gain: 0.075 });
-      playTone(ctx, { freq: 587.33, delay: 0.06, duration: 0.1, gain: 0.08, type: "triangle" });
-      playTone(ctx, { freq: 739.99, delay: 0.12, duration: 0.1, gain: 0.08, type: "triangle" });
-      playTone(ctx, { freq: 880, delay: 0.18, duration: 0.13, gain: 0.085, type: "triangle" });
-      playTone(ctx, { freq: 1174.66, delay: 0.25, duration: 0.26, gain: 0.095, type: "sine" });
-      playNoiseClick(ctx, { delay: 0.25, duration: 0.02, filterFreq: 4800, gain: 0.04 });
+      playMechanicalSwitch(ctx, { delay: 0, pitch: 420, gain: 0.85 });
+      playPop(ctx, { startFreq: 400, endFreq: 840, delay: 0.02, duration: 0.06, gain: 0.075 });
+      playTone(ctx, { freq: 587.33, delay: 0.06, duration: 0.1, gain: 0.075, type: "triangle" });
+      playTone(ctx, { freq: 739.99, delay: 0.12, duration: 0.1, gain: 0.075, type: "triangle" });
+      playTone(ctx, { freq: 880, delay: 0.18, duration: 0.13, gain: 0.08, type: "triangle" });
+      playTone(ctx, { freq: 1174.66, delay: 0.25, duration: 0.24, gain: 0.085, type: "sine" });
       break;
 
     case "questSubmit":
-      // Camera shutter double-snap + crisp upward confirmation pop
-      playNoiseClick(ctx, { delay: 0, duration: 0.015, filterFreq: 3400, gain: 0.07 });
-      playNoiseClick(ctx, { delay: 0.055, duration: 0.015, filterFreq: 2600, gain: 0.055 });
-      playPop(ctx, { startFreq: 520, endFreq: 980, delay: 0.09, duration: 0.09, gain: 0.08 });
-      playTone(ctx, { freq: 1046.5, delay: 0.16, duration: 0.18, gain: 0.075, type: "sine" });
+      playNoiseClick(ctx, { delay: 0, duration: 0.015, filterFreq: 3000, gain: 0.065 });
+      playNoiseClick(ctx, { delay: 0.055, duration: 0.015, filterFreq: 2300, gain: 0.05 });
+      playPop(ctx, { startFreq: 480, endFreq: 900, delay: 0.09, duration: 0.085, gain: 0.075 });
+      playTone(ctx, { freq: 987.77, delay: 0.16, duration: 0.17, gain: 0.07, type: "sine" });
       break;
 
     case "rewardBuy":
-      // Register drawer click-clack + crisp ka-ching dual bell
-      playMechanicalSwitch(ctx, { delay: 0, pitch: 380, gain: 1.0 });
-      playNoiseClick(ctx, { delay: 0.04, duration: 0.02, filterFreq: 4400, gain: 0.06 });
-      playTone(ctx, { freq: 987.77, delay: 0.05, duration: 0.09, gain: 0.09, type: "triangle" });
-      playTone(ctx, { freq: 1318.51, delay: 0.12, duration: 0.3, gain: 0.1, type: "sine" });
-      playTone(ctx, { freq: 2637.02, delay: 0.125, duration: 0.24, gain: 0.045, type: "sine" });
+      playMechanicalSwitch(ctx, { delay: 0, pitch: 360, gain: 0.95 });
+      playNoiseClick(ctx, { delay: 0.04, duration: 0.02, filterFreq: 3600, gain: 0.05 });
+      playTone(ctx, { freq: 880, delay: 0.05, duration: 0.09, gain: 0.085, type: "triangle" });
+      playTone(ctx, { freq: 1174.66, delay: 0.12, duration: 0.28, gain: 0.09, type: "sine" });
       break;
 
     case "messageSend":
-      // Juicy bubble pop swoosh
       playPop(ctx, {
-        startFreq: 360,
-        endFreq: 980,
+        startFreq: 340,
+        endFreq: 920,
         delay: 0,
         duration: 0.075,
         gain: 0.08,
-        clickGain: 0.035,
+        clickGain: 0.03,
       });
       break;
 
     case "alert":
-      playPop(ctx, { startFreq: 660, endFreq: 990, delay: 0, duration: 0.065, gain: 0.065 });
-      playTone(ctx, { freq: 880, delay: 0.04, duration: 0.11, gain: 0.075, type: "sine" });
-      playTone(ctx, { freq: 1318.5, delay: 0.13, duration: 0.22, gain: 0.08, type: "sine" });
+      playPop(ctx, { startFreq: 620, endFreq: 920, delay: 0, duration: 0.065, gain: 0.06 });
+      playTone(ctx, { freq: 783.99, delay: 0.04, duration: 0.11, gain: 0.07, type: "sine" });
+      playTone(ctx, { freq: 1174.66, delay: 0.13, duration: 0.2, gain: 0.075, type: "sine" });
       break;
 
     case "celebrate":
-      playPop(ctx, { startFreq: 440, endFreq: 880, delay: 0, duration: 0.06, gain: 0.07 });
-      playTone(ctx, { freq: 523.25, delay: 0.04, duration: 0.35, gain: 0.07, type: "triangle" });
-      playTone(ctx, { freq: 659.25, delay: 0.09, duration: 0.35, gain: 0.07, type: "triangle" });
-      playTone(ctx, { freq: 783.99, delay: 0.14, duration: 0.36, gain: 0.075, type: "triangle" });
-      playTone(ctx, { freq: 1046.5, delay: 0.19, duration: 0.44, gain: 0.09, type: "sine" });
-      playNoiseClick(ctx, { delay: 0.19, duration: 0.025, filterFreq: 5000, gain: 0.04 });
+      playAirSwoosh(ctx, "up", 0.2, 0.06);
+      playPop(ctx, { startFreq: 420, endFreq: 840, delay: 0.02, duration: 0.06, gain: 0.065 });
+      playTone(ctx, { freq: 523.25, delay: 0.05, duration: 0.34, gain: 0.068, type: "triangle" });
+      playTone(ctx, { freq: 659.25, delay: 0.1, duration: 0.34, gain: 0.068, type: "triangle" });
+      playTone(ctx, { freq: 783.99, delay: 0.15, duration: 0.35, gain: 0.072, type: "triangle" });
+      playTone(ctx, { freq: 1046.5, delay: 0.2, duration: 0.42, gain: 0.085, type: "sine" });
       break;
   }
 }

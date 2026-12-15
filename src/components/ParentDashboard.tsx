@@ -400,6 +400,7 @@ export default function ParentDashboard() {
   }, [loadDashboard]);
 
   async function handleSwitchProfile() {
+    playSound("logoutSwoosh");
     await fetch("/api/session", { method: "DELETE" });
     router.push("/?switch=1");
   }
@@ -411,6 +412,7 @@ export default function ParentDashboard() {
       body: JSON.stringify({ profileId: profile.id }),
     });
     if (res.ok) {
+      playSound("pinSuccess");
       setBanner({
         type: "success",
         text: `This device is now set mainly for ${profile.name}. Next open will ask for Family PIN before signing in.`,
@@ -841,7 +843,10 @@ export default function ParentDashboard() {
           >
             <span>{banner.text}</span>
             <button
-              onClick={() => setBanner(null)}
+              onClick={() => {
+                playSound("modalClose");
+                setBanner(null);
+              }}
               className="text-xs underline opacity-75 shrink-0"
             >
               Dismiss
@@ -907,10 +912,11 @@ export default function ParentDashboard() {
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {pendingDeliveries.map((r) => (
+                    {pendingDeliveries.map((r, idx) => (
                       <div
                         key={r.id}
-                        className="rounded-2xl border border-white/10 p-4 space-y-3 bg-slate-950/60"
+                        style={{ "--stagger": idx } as React.CSSProperties}
+                        className="animate-card-enter rounded-2xl border border-white/10 hover:border-white/20 p-4 space-y-3 bg-slate-950/60 transition"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
@@ -1018,12 +1024,13 @@ export default function ParentDashboard() {
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {pendingLogs.map((l) => {
+                    {pendingLogs.map((l, idx) => {
                       const photos = parseQuestPhotos(l.photos_json);
                       return (
                         <div
                           key={l.id}
-                          className="rounded-2xl border border-white/10 p-4 flex items-start justify-between gap-3 bg-slate-950/60"
+                          style={{ "--stagger": idx } as React.CSSProperties}
+                          className="animate-card-enter rounded-2xl border border-white/10 hover:border-white/20 p-4 flex items-start justify-between gap-3 bg-slate-950/60 transition"
                         >
                           <div className="flex items-start gap-3 min-w-0">
                             <span className="text-2xl shrink-0">

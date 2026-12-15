@@ -139,6 +139,7 @@ export default function ProfileLauncher() {
           json.primaryProfile?.role === "KID"
         ) {
           if (json.currentProfile?.id === json.primaryProfile.id) {
+            playSound("loginSwoosh");
             router.replace("/kid");
             return;
           }
@@ -151,6 +152,7 @@ export default function ProfileLauncher() {
             }),
           });
           if (loginRes.ok) {
+            playSound("loginSwoosh");
             router.replace("/kid");
             return;
           }
@@ -212,7 +214,7 @@ export default function ProfileLauncher() {
         setError(json.error || "Could not switch profile");
         return;
       }
-      playSound(pin ? "pinSuccess" : "tap");
+      playSound(pin ? "pinSuccess" : "loginSwoosh");
       router.push(json.profile.role === "PARENT" ? "/parent" : "/kid");
     } catch {
       playSound("pinError");
@@ -294,6 +296,7 @@ export default function ProfileLauncher() {
 
   async function handleLeaveFamily() {
     setError(null);
+    playSound("logoutSwoosh");
     try {
       const res = await fetch("/api/family/leave", { method: "POST" });
       if (!res.ok) {
@@ -313,6 +316,7 @@ export default function ProfileLauncher() {
   async function handleCopyCode(code: string) {
     try {
       await navigator.clipboard.writeText(code);
+      playSound("copy");
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 2000);
     } catch {
@@ -548,6 +552,7 @@ export default function ProfileLauncher() {
               <button
                 type="button"
                 onClick={() => {
+                  playSound("tap");
                   setSetupMode("CREATE");
                   setError(null);
                 }}
@@ -745,7 +750,12 @@ export default function ProfileLauncher() {
                     <button
                       type="button"
                       onClick={() => {
-                        if (validateStep(1)) setStep(2);
+                        if (validateStep(1)) {
+                          playSound("tap");
+                          setStep(2);
+                        } else {
+                          playSound("pinError");
+                        }
                       }}
                       className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold shadow-md shadow-indigo-500/20 transition flex items-center justify-center gap-2"
                     >
@@ -769,7 +779,8 @@ export default function ProfileLauncher() {
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        playSound("tap");
                         setParents([
                           ...parents,
                           {
@@ -779,8 +790,8 @@ export default function ProfileLauncher() {
                                 (parents.length + 1) % PARENT_AVATARS.length
                               ],
                           },
-                        ])
-                      }
+                        ]);
+                      }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 text-xs font-bold transition"
                     >
                       <Plus className="w-3.5 h-3.5" /> Add Parent
@@ -809,9 +820,10 @@ export default function ProfileLauncher() {
                           {parents.length > 1 && (
                             <button
                               type="button"
-                              onClick={() =>
-                                setParents(parents.filter((_, i) => i !== idx))
-                              }
+                              onClick={() => {
+                                playSound("modalClose");
+                                setParents(parents.filter((_, i) => i !== idx));
+                              }}
                               className="p-2 text-slate-400 hover:text-rose-400 transition"
                               aria-label="Remove parent"
                               title="Remove parent"
@@ -837,6 +849,7 @@ export default function ProfileLauncher() {
                     <button
                       type="button"
                       onClick={() => {
+                        playSound("tap");
                         setError(null);
                         setStep(1);
                       }}
@@ -847,7 +860,12 @@ export default function ProfileLauncher() {
                     <button
                       type="button"
                       onClick={() => {
-                        if (validateStep(2)) setStep(3);
+                        if (validateStep(2)) {
+                          playSound("tap");
+                          setStep(3);
+                        } else {
+                          playSound("pinError");
+                        }
                       }}
                       className="px-6 py-3 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold shadow-md shadow-indigo-500/20 flex items-center justify-center gap-2"
                     >
@@ -872,7 +890,8 @@ export default function ProfileLauncher() {
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        playSound("tap");
                         setKids([
                           ...kids,
                           {
@@ -882,8 +901,8 @@ export default function ProfileLauncher() {
                             color_theme:
                               KID_THEMES[kids.length % KID_THEMES.length].id,
                           },
-                        ])
-                      }
+                        ]);
+                      }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-xs font-bold transition"
                     >
                       <Plus className="w-3.5 h-3.5" /> Add Kid
@@ -1061,6 +1080,7 @@ export default function ProfileLauncher() {
           <button
             type="button"
             onClick={() => {
+              playSound("tap");
               setShowAllProfiles(true);
               setError(null);
               setPinInput("");

@@ -608,6 +608,7 @@ export default function KidDashboard() {
   }, []);
 
   async function handleSwitchProfile() {
+    playSound("logoutSwoosh");
     await fetch("/api/session", { method: "DELETE" });
     router.push("/?switch=1");
   }
@@ -619,6 +620,7 @@ export default function KidDashboard() {
       body: JSON.stringify({ profileId: profile.id }),
     });
     if (res.ok) {
+      playSound("pinSuccess");
       setBanner({
         type: "success",
         text: `This device is now set mainly for ${profile.name}! Opening ChoreQuest here will sign you right in.`,
@@ -682,6 +684,7 @@ export default function KidDashboard() {
         processed.push(compressed);
       }
       setCheckInPhotos((prev) => [...prev, ...processed].slice(0, 3));
+      playSound("questSubmit");
     } catch (err) {
       setCheckInError(
         err instanceof Error ? err.message : "Could not process selected photo"
@@ -1098,7 +1101,10 @@ export default function KidDashboard() {
         <div className="fixed top-[calc(4.4rem+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] animate-fade-slide-up">
           <button
             type="button"
-            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            onClick={() => {
+              playSound("loginSwoosh");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-full text-slate-950 text-xs font-extrabold shadow-xl text-center leading-tight transition ${
               pendingSpend > 0
                 ? "bg-rose-400 hover:bg-rose-300 shadow-rose-500/30"
@@ -1322,7 +1328,10 @@ export default function KidDashboard() {
           >
             <span>{banner.text}</span>
             <button
-              onClick={() => setBanner(null)}
+              onClick={() => {
+                playSound("modalClose");
+                setBanner(null);
+              }}
               className="text-xs underline opacity-75 hover:opacity-100 shrink-0"
             >
               Dismiss
@@ -2295,11 +2304,12 @@ export default function KidDashboard() {
                       />
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          playSound("modalClose");
                           setCheckInPhotos((prev) =>
                             prev.filter((_, i) => i !== idx)
-                          )
-                        }
+                          );
+                        }}
                         aria-label={`Remove photo ${idx + 1}`}
                         className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-950/85 hover:bg-rose-500 text-white flex items-center justify-center border border-white/20 transition"
                       >

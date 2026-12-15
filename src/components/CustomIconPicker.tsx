@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { playSound } from "@/lib/sounds";
 
 interface CustomIconPickerProps {
   value: string;
@@ -27,8 +28,11 @@ export default function CustomIconPicker({
           <button
             key={ic}
             type="button"
-            onClick={() => onChange(ic)}
-            className={`w-9 h-9 rounded-xl text-lg flex items-center justify-center border transition ${
+            onClick={() => {
+              playSound("tap");
+              onChange(ic);
+            }}
+            className={`ui-press w-9 h-9 rounded-xl text-lg flex items-center justify-center border ${
               value === ic
                 ? "bg-amber-400/25 border-amber-400 scale-105 shadow-sm shadow-amber-500/20"
                 : "bg-slate-950 border-white/10 hover:border-white/25 hover:bg-slate-800"

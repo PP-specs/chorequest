@@ -25,6 +25,8 @@ describe("Sound Preferences & Playback", () => {
     setSoundEnabled(false);
     const beforeLen = getRecentPlayedSounds().length;
     playSound("coinDrop");
+    playSound("loginSwoosh");
+    playSound("modalClose");
     playPinKey(2);
     expect(getRecentPlayedSounds().length).toBe(beforeLen);
   });

@@ -35,14 +35,22 @@ export default function Modal({
   const { isPhone } = useDeviceProfile();
   const isClient = useIsClient();
   const onCloseRef = useRef(onClose);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        playSound("modalClose");
+      }
+      return;
+    }
 
+    wasOpenRef.current = true;
     playSound("modalOpen");
     const scrollY = window.scrollY;
     const body = document.body;

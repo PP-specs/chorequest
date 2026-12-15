@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Camera } from "lucide-react";
 import Modal from "@/components/Modal";
+import { playSound } from "@/lib/sounds";
 
 interface PhotoAttachmentsProps {
   photos: string[];
@@ -30,10 +31,13 @@ export default function PhotoAttachments({
           <button
             key={`${idx}-${src.slice(0, 32)}`}
             type="button"
-            onClick={() => setPreviewSrc(src)}
+            onClick={() => {
+              playSound("tap");
+              setPreviewSrc(src);
+            }}
             title={`View ${label} ${idx + 1}`}
             aria-label={`View ${label} ${idx + 1}`}
-            className={`group relative overflow-hidden rounded-xl border border-white/15 bg-slate-900 hover:border-amber-400/60 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+            className={`ui-press group relative overflow-hidden rounded-xl border border-white/15 bg-slate-900 hover:border-amber-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
               compact ? "w-12 h-12" : "w-16 h-16"
             }`}
           >
