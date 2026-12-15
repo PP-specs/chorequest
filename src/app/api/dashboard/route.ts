@@ -9,12 +9,14 @@ import {
   sanitizeHousehold,
 } from "@/lib/api-helpers";
 import {
+  getDashboardVersionStamp,
   getKidReminders,
   getKidWallet,
   getProfiles,
   getQuestsForKid,
   getUnreadMessageSummary,
   isKidBonusMuted,
+  toPhotoUrlReferences,
   toPublicProfile,
 } from "@/lib/economy";
 import { getPasskeysForProfile } from "@/lib/webauthn";
@@ -28,11 +30,23 @@ import type {
   RewardRequest,
 } from "@/db/types";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const ctx = await requireAuth();
     const db = await getDb();
     const { household, profile } = ctx;
+    const reqVersion = new URL(req.url).searchParams.get("v");
+
+    const primaryProfileId = await getPrimaryDeviceProfileId(household.id);
+    const version = await getDashboardVersionStamp(
+      db,
+      household,
+      profile,
+      primaryProfileId
+    );
+    if (reqVersion && reqVersion === version) {
+      return new NextResponse(null, { status: 204 });
+    }
 
     const [rewards, allProfiles, unreadMessages] = await Promise.all([
       db.all<Reward>(
@@ -45,7 +59,6 @@ export async function GET() {
       getUnreadMessageSummary(db, household.id, profile),
     ]);
 
-    const primaryProfileId = await getPrimaryDeviceProfileId(household.id);
     const primaryRaw =
       primaryProfileId !== null
         ? allProfiles.find((p) => p.id === primaryProfileId) ?? null
@@ -78,17 +91,17 @@ export async function GET() {
           `SELECT * FROM redemptions
            WHERE household_id = ? AND kid_id = ?
            ORDER BY CASE status WHEN 'PARENT_DELIVERED' THEN 0 WHEN 'REQUESTED' THEN 1 ELSE 2 END, id DESC
-           LIMIT 50`,
+           LIMIT 30`,
           household.id,
           profile.id
         ),
-        db.all(
+        db.all<{ id: number; photos_json: string } & Record<string, unknown>>(
           `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon
            FROM quest_logs ql
            JOIN quests q ON q.id = ql.quest_id
            WHERE ql.household_id = ? AND ql.kid_id = ?
            ORDER BY ql.id DESC
-           LIMIT 40`,
+           LIMIT 25`,
           household.id,
           profile.id
         ),
@@ -96,7 +109,7 @@ export async function GET() {
           `SELECT * FROM bonus_requests
            WHERE household_id = ? AND kid_id = ?
            ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
-           LIMIT 30`,
+           LIMIT 20`,
           household.id,
           profile.id
         ),
@@ -104,7 +117,7 @@ export async function GET() {
           `SELECT * FROM quest_requests
            WHERE household_id = ? AND kid_id = ?
            ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
-           LIMIT 30`,
+           LIMIT 20`,
           household.id,
           profile.id
         ),
@@ -112,7 +125,7 @@ export async function GET() {
           `SELECT * FROM reward_requests
            WHERE household_id = ? AND kid_id = ?
            ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
-           LIMIT 30`,
+           LIMIT 20`,
           household.id,
           profile.id
         ),
@@ -120,7 +133,7 @@ export async function GET() {
           `SELECT * FROM credit_ledger
            WHERE household_id = ? AND kid_id = ?
            ORDER BY id DESC
-           LIMIT 40`,
+           LIMIT 25`,
           household.id,
           profile.id
         ),
@@ -129,6 +142,7 @@ export async function GET() {
 
       return NextResponse.json({
         role: "KID",
+        version,
         household: sanitizeHousehold(household),
         profile: toPublicProfile(profile),
         primaryProfile,
@@ -143,7 +157,10 @@ export async function GET() {
         messagePeers,
         unreadMessages,
         reminders,
-        recentLogs,
+        recentLogs: recentLogs.map((row) => ({
+          ...row,
+          photos_json: toPhotoUrlReferences("quest-log", row.id, row.photos_json),
+        })),
         ledger,
       });
     }
@@ -182,7 +199,7 @@ export async function GET() {
          ORDER BY q.category ASC, q.id ASC`,
         household.id
       ),
-      db.all(
+      db.all<{ id: number; photos_json: string } & Record<string, unknown>>(
         `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon, q.credit_reward AS quest_credit_reward,
                 p.name AS kid_name, p.avatar_emoji AS kid_avatar
          FROM quest_logs ql
@@ -198,7 +215,7 @@ export async function GET() {
          JOIN profiles p ON p.id = br.kid_id
          WHERE br.household_id = ?
          ORDER BY CASE br.status WHEN 'PENDING' THEN 0 ELSE 1 END, br.id DESC
-         LIMIT 50`,
+         LIMIT 25`,
         household.id
       ),
       db.all(
@@ -207,7 +224,7 @@ export async function GET() {
          JOIN profiles p ON p.id = qr.kid_id
          WHERE qr.household_id = ?
          ORDER BY CASE qr.status WHEN 'PENDING' THEN 0 ELSE 1 END, qr.id DESC
-         LIMIT 50`,
+         LIMIT 25`,
         household.id
       ),
       db.all(
@@ -216,10 +233,10 @@ export async function GET() {
          JOIN profiles p ON p.id = rr.kid_id
          WHERE rr.household_id = ?
          ORDER BY CASE rr.status WHEN 'PENDING' THEN 0 ELSE 1 END, rr.id DESC
-         LIMIT 50`,
+         LIMIT 25`,
         household.id
       ),
-      db.all(
+      db.all<{ id: number; photos_json: string } & Record<string, unknown>>(
         `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon,
                 p.name AS kid_name, p.avatar_emoji AS kid_avatar
          FROM quest_logs ql
@@ -227,7 +244,7 @@ export async function GET() {
          JOIN profiles p ON p.id = ql.kid_id
          WHERE ql.household_id = ?
          ORDER BY ql.id DESC
-         LIMIT 60`,
+         LIMIT 25`,
         household.id
       ),
       db.all(
@@ -236,7 +253,7 @@ export async function GET() {
          JOIN profiles p ON p.id = r.kid_id
          WHERE r.household_id = ?
          ORDER BY CASE r.status WHEN 'REQUESTED' THEN 0 WHEN 'PARENT_DELIVERED' THEN 1 ELSE 2 END, r.id DESC
-         LIMIT 80`,
+         LIMIT 35`,
         household.id
       ),
       db.all(
@@ -245,7 +262,7 @@ export async function GET() {
          JOIN profiles p ON p.id = l.kid_id
          WHERE l.household_id = ?
          ORDER BY l.id DESC
-         LIMIT 60`,
+         LIMIT 30`,
         household.id
       ),
       getPasskeysForProfile(db, household.id, profile.id),
@@ -253,20 +270,27 @@ export async function GET() {
 
     return NextResponse.json({
       role: "PARENT",
+      version,
       household: sanitizeHousehold(household),
       profile: toPublicProfile(profile),
       primaryProfile,
       parents,
       kids,
       quests,
-      pendingLogs,
+      pendingLogs: pendingLogs.map((row) => ({
+        ...row,
+        photos_json: toPhotoUrlReferences("quest-log", row.id, row.photos_json),
+      })),
       bonusRequests,
       questRequests,
       rewardRequests,
       messagePeers,
       unreadMessages,
       passkeys,
-      recentLogs,
+      recentLogs: recentLogs.map((row) => ({
+        ...row,
+        photos_json: toPhotoUrlReferences("quest-log", row.id, row.photos_json),
+      })),
       rewards,
       redemptions,
       ledger,

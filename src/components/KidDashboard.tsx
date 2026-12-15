@@ -135,6 +135,7 @@ export default function KidDashboard() {
   const animTimerRef = useRef<number | null>(null);
   const coinCascadeCancelRef = useRef<(() => void) | null>(null);
   const isAnimatingRef = useRef(false);
+  const dashboardVersionRef = useRef<string | null>(null);
 
   // Custom icon modal
   const [iconModalOpen, setIconModalOpen] = useState(false);
@@ -308,13 +309,16 @@ export default function KidDashboard() {
   );
 
   const loadDashboard = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, conditional = false) => {
       try {
-        const res = await fetch("/api/dashboard", {
+        const v = conditional ? dashboardVersionRef.current : null;
+        const url = v ? `/api/dashboard?v=${encodeURIComponent(v)}` : "/api/dashboard";
+        const res = await fetch(url, {
           cache: "no-store",
           signal,
         });
         if (signal?.aborted) return;
+        if (res.status === 204) return;
         if (res.status === 401) {
           router.replace("/");
           return;
@@ -330,6 +334,7 @@ export default function KidDashboard() {
           return;
         }
         const typed = json as KidDashboardData;
+        dashboardVersionRef.current = typed.version ?? null;
         setData(typed);
         setCustomIcon(typed.profile.avatar_emoji);
         syncCreditsState(typed.profile.id, typed.wallet.available_credits);
@@ -364,6 +369,7 @@ export default function KidDashboard() {
           return;
         }
         const typed = json as KidDashboardData;
+        dashboardVersionRef.current = typed.version ?? null;
         setData(typed);
         setCustomIcon(typed.profile.avatar_emoji);
         syncCreditsState(typed.profile.id, typed.wallet.available_credits);
@@ -379,14 +385,14 @@ export default function KidDashboard() {
     return () => ctrl.abort();
   }, [router, syncCreditsState, applyDashboardSnapshot]);
 
-  // Background poll every 6s (plus immediate refresh when tab/app regains focus)
+  // Background poll every 15s using ?v= conditional 204 (0 body bytes when unchanged)
   useEffect(() => {
     const refreshIfVisible = () => {
       if (document.visibilityState === "visible" && !isAnimatingRef.current) {
-        void loadDashboard();
+        void loadDashboard(undefined, true);
       }
     };
-    const timer = window.setInterval(refreshIfVisible, 6000);
+    const timer = window.setInterval(refreshIfVisible, 15000);
     window.addEventListener("focus", refreshIfVisible);
     document.addEventListener("visibilitychange", refreshIfVisible);
     return () => {

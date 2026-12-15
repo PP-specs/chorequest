@@ -41,6 +41,7 @@ export interface SessionResponse {
 
 export interface KidDashboardData {
   role: "KID";
+  version?: string;
   household: SafeHousehold;
   profile: PublicProfile;
   primaryProfile: PublicProfile | null;
@@ -61,6 +62,7 @@ export interface KidDashboardData {
 
 export interface ParentDashboardData {
   role: "PARENT";
+  version?: string;
   household: SafeHousehold;
   profile: PublicProfile;
   primaryProfile: PublicProfile | null;
@@ -123,7 +125,8 @@ export function parseQuestPhotos(raw: string | null | undefined): string[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (item): item is string =>
-        typeof item === "string" && item.startsWith("data:image/")
+        typeof item === "string" &&
+        (item.startsWith("data:image/") || item.startsWith("/api/photos/"))
     );
   } catch {
     return [];

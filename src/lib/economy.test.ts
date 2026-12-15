@@ -8,10 +8,12 @@ import {
   createQuestRequest,
   createRewardRequest,
   EconomyError,
+  getDashboardVersionStamp,
   getHousehold,
   getHouseholdByCode,
   getKidReminders,
   getKidWallet,
+  getMessagesVersionStamp,
   getProfileById,
   getQuestsForKid,
   getThreadMessages,
@@ -27,6 +29,7 @@ import {
   sendFamilyMessage,
   setKidBonusMute,
   toggleMessageReaction,
+  toPhotoUrlReferences,
   transitionRedemption,
 } from "@/lib/economy";
 import {
@@ -823,5 +826,40 @@ describe("ChoreQuest Economy & Escrow", () => {
     const reminders = await getKidReminders(db, household.id, kid1.id);
     expect(reminders.length).toBe(1);
     expect(reminders[0].parent_name).toBe("Mom");
+  });
+
+  it("strips base64 photo blobs into URL references and detects dashboard version changes", async () => {
+    const refsJson = toPhotoUrlReferences(
+      "quest-log",
+      42,
+      JSON.stringify([SAMPLE_PHOTO, SAMPLE_PHOTO])
+    );
+    expect(JSON.parse(refsJson)).toEqual([
+      "/api/photos/quest-log/42?i=0",
+      "/api/photos/quest-log/42?i=1",
+    ]);
+
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+    const v1 = await getDashboardVersionStamp(db, household, kid1, null);
+    const v2 = await getDashboardVersionStamp(db, household, kid1, null);
+    expect(v1).toBe(v2);
+
+    const quest = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE household_id = ? LIMIT 1",
+      household.id
+    ))!;
+    await logQuestCompletion(db, household, kid1.id, quest.id, "Clean!", new Date(), [
+      SAMPLE_PHOTO,
+    ]);
+    const v3 = await getDashboardVersionStamp(db, household, kid1, null);
+    expect(v3).not.toBe(v1);
+
+    const mv1 = await getMessagesVersionStamp(db, household.id, kid1.id, "GROUP", null);
+    const msg = await sendFamilyMessage(db, household, kid1, "GROUP", "Hello");
+    const mv2 = await getMessagesVersionStamp(db, household.id, kid1.id, "GROUP", null);
+    expect(mv2).not.toBe(mv1);
+    await toggleMessageReaction(db, household, kid1, msg.id, "👍");
+    const mv3 = await getMessagesVersionStamp(db, household.id, kid1.id, "GROUP", null);
+    expect(mv3).not.toBe(mv2);
   });
 });

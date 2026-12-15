@@ -95,6 +95,7 @@ export default function ParentDashboard() {
   const [popups, setPopups] = useState<InAppPopupAlert[]>([]);
   const tabRef = useRef<ParentTab>(tab);
   const settingsInitializedRef = useRef(false);
+  const dashboardVersionRef = useRef<string | null>(null);
   const prevSnapshotRef = useRef<{
     unreadTotal: number;
     pendingLogIds: Set<number>;
@@ -330,13 +331,16 @@ export default function ParentDashboard() {
   );
 
   const loadDashboard = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, conditional = false) => {
       try {
-        const res = await fetch("/api/dashboard", {
+        const v = conditional ? dashboardVersionRef.current : null;
+        const url = v ? `/api/dashboard?v=${encodeURIComponent(v)}` : "/api/dashboard";
+        const res = await fetch(url, {
           cache: "no-store",
           signal,
         });
         if (signal?.aborted) return;
+        if (res.status === 204) return;
         if (res.status === 401) {
           router.replace("/");
           return;
@@ -352,6 +356,7 @@ export default function ParentDashboard() {
           return;
         }
         const typed = json as ParentDashboardData;
+        dashboardVersionRef.current = typed.version ?? null;
         setData(typed);
         applyHouseholdSettingsState(typed);
         applyParentSnapshot(typed);
@@ -388,6 +393,7 @@ export default function ParentDashboard() {
           return;
         }
         const typed = json as ParentDashboardData;
+        dashboardVersionRef.current = typed.version ?? null;
         setData(typed);
         applyHouseholdSettingsState(typed, true);
         applyParentSnapshot(typed);
@@ -405,14 +411,14 @@ export default function ParentDashboard() {
     return () => ctrl.abort();
   }, [router, applyHouseholdSettingsState, applyParentSnapshot]);
 
-  // Background poll every 6s (plus immediate refresh when tab/app regains focus)
+  // Background poll every 15s using ?v= conditional 204 (0 body bytes when unchanged)
   useEffect(() => {
     const refreshIfVisible = () => {
       if (document.visibilityState === "visible") {
-        void loadDashboard();
+        void loadDashboard(undefined, true);
       }
     };
-    const timer = window.setInterval(refreshIfVisible, 6000);
+    const timer = window.setInterval(refreshIfVisible, 15000);
     window.addEventListener("focus", refreshIfVisible);
     document.addEventListener("visibilitychange", refreshIfVisible);
     return () => {

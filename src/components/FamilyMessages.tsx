@@ -45,52 +45,65 @@ export default function FamilyMessages({
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const onUnreadChangeRef = useRef(onUnreadChange);
+  const versionRef = useRef<string | null>(null);
 
   useEffect(() => {
     onUnreadChangeRef.current = onUnreadChange;
   }, [onUnreadChange]);
 
-  const fetchThread = useCallback(async () => {
-    try {
-      const qs =
-        channelType === "GROUP"
-          ? "channel=GROUP"
-          : `channel=DIRECT&peerId=${selectedPeerId}`;
-      const res = await fetch(`/api/messages?${qs}`, { cache: "no-store" });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.error || "Could not load messages");
-        return;
+  const fetchThread = useCallback(
+    async (conditional = false) => {
+      try {
+        const baseQs =
+          channelType === "GROUP"
+            ? "channel=GROUP"
+            : `channel=DIRECT&peerId=${selectedPeerId}`;
+        const v = conditional ? versionRef.current : null;
+        const qs = v ? `${baseQs}&v=${encodeURIComponent(v)}` : baseQs;
+        const res = await fetch(`/api/messages?${qs}`, { cache: "no-store" });
+        if (res.status === 204) return;
+        const json = await res.json();
+        if (!res.ok) {
+          setError(json.error || "Could not load messages");
+          return;
+        }
+        versionRef.current = (json.version as string | undefined) ?? null;
+        setMessages((json.messages || []) as ThreadMessage[]);
+        if (json.unread && onUnreadChangeRef.current) {
+          onUnreadChangeRef.current(json.unread as UnreadMessageSummary);
+        }
+        setError(null);
+      } catch {
+        setError("Network error loading messages");
+      } finally {
+        setLoading(false);
       }
-      setMessages((json.messages || []) as ThreadMessage[]);
-      if (json.unread && onUnreadChangeRef.current) {
-        onUnreadChangeRef.current(json.unread as UnreadMessageSummary);
-      }
-      setError(null);
-    } catch {
-      setError("Network error loading messages");
-    } finally {
-      setLoading(false);
-    }
-  }, [channelType, selectedPeerId]);
+    },
+    [channelType, selectedPeerId]
+  );
 
   useEffect(() => {
     if (channelType === "DIRECT" && !selectedPeerId) return;
     let active = true;
-    const qs =
+    versionRef.current = null;
+    const baseQs =
       channelType === "GROUP"
         ? "channel=GROUP"
         : `channel=DIRECT&peerId=${selectedPeerId}`;
 
-    const runFetch = () =>
-      fetch(`/api/messages?${qs}`, { cache: "no-store" })
+    const runFetch = (conditional = false) => {
+      const v = conditional ? versionRef.current : null;
+      const qs = v ? `${baseQs}&v=${encodeURIComponent(v)}` : baseQs;
+      return fetch(`/api/messages?${qs}`, { cache: "no-store" })
         .then(async (res) => {
+          if (!active || res.status === 204) return;
           const json = await res.json();
           if (!active) return;
           if (!res.ok) {
             setError(json.error || "Could not load messages");
             return;
           }
+          versionRef.current = (json.version as string | undefined) ?? null;
           setMessages((json.messages || []) as ThreadMessage[]);
           if (json.unread && onUnreadChangeRef.current) {
             onUnreadChangeRef.current(json.unread as UnreadMessageSummary);
@@ -103,14 +116,20 @@ export default function FamilyMessages({
         .finally(() => {
           if (active) setLoading(false);
         });
+    };
 
-    void runFetch();
-    const timer = setInterval(() => {
-      void runFetch();
-    }, 5000);
+    void runFetch(false);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void runFetch(true);
+      }
+    };
+    const timer = setInterval(onVisible, 10000);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [channelType, selectedPeerId]);
 

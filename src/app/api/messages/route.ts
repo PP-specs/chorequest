@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import {
+  getMessagesVersionStamp,
   getProfiles,
   getThreadMessages,
   getUnreadMessageSummary,
   markThreadAsRead,
   sendFamilyMessage,
+  toPhotoUrlReferences,
   toPublicProfile,
 } from "@/lib/economy";
 import { sendPushToProfiles } from "@/lib/push";
@@ -19,8 +21,20 @@ export async function GET(req: Request) {
     const peerParam = url.searchParams.get("peerId");
     const peerId = peerParam ? Number(peerParam) : null;
     const shouldMarkRead = url.searchParams.get("markRead") !== "0";
+    const reqVersion = url.searchParams.get("v");
 
     const db = await getDb();
+    const initialVersion = await getMessagesVersionStamp(
+      db,
+      ctx.household.id,
+      ctx.profile.id,
+      channel,
+      peerId
+    );
+    if (reqVersion && reqVersion === initialVersion) {
+      return new NextResponse(null, { status: 204 });
+    }
+
     const allProfiles = (await getProfiles(db, ctx.household.id)).map(
       toPublicProfile
     );
@@ -50,17 +64,26 @@ export async function GET(req: Request) {
       );
     }
 
-    const unread = await getUnreadMessageSummary(
-      db,
-      ctx.household.id,
-      ctx.profile
-    );
+    const [unread, version] = await Promise.all([
+      getUnreadMessageSummary(db, ctx.household.id, ctx.profile),
+      getMessagesVersionStamp(
+        db,
+        ctx.household.id,
+        ctx.profile.id,
+        channel,
+        peerId
+      ),
+    ]);
 
     return NextResponse.json({
       channel,
       peerId,
+      version,
       peers,
-      messages,
+      messages: messages.map((m) => ({
+        ...m,
+        photos_json: toPhotoUrlReferences("message", m.id, m.photos_json),
+      })),
       unread,
     });
   } catch (err) {

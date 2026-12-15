@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { withTransaction, type DbExecutor } from "@/db";
 import type {
   BonusRequest,
@@ -1811,4 +1812,147 @@ export async function getKidReminders(
     householdId,
     kidId
   );
+}
+
+/**
+ * Replaces bulky inline base64 `data:image/` payloads in `photos_json` with tiny
+ * immutable `/api/photos/<kind>/<id>?i=<idx>` URL references for JSON feeds.
+ */
+export function toPhotoUrlReferences(
+  kind: "quest-log" | "message",
+  rowId: number,
+  rawPhotosJson: string | null | undefined
+): string {
+  if (!rawPhotosJson || rawPhotosJson === "[]") return "[]";
+  try {
+    const parsed = JSON.parse(rawPhotosJson);
+    if (!Array.isArray(parsed) || parsed.length === 0) return "[]";
+    const refs = parsed
+      .map((item, idx) => {
+        if (typeof item !== "string") return null;
+        if (item.startsWith("/api/photos/")) return item;
+        if (item.startsWith("data:image/")) {
+          return `/api/photos/${kind}/${rowId}?i=${idx}`;
+        }
+        return null;
+      })
+      .filter((v): v is string => v !== null);
+    return JSON.stringify(refs);
+  } catch {
+    return "[]";
+  }
+}
+
+/**
+ * Computes a tiny deterministic household sync fingerprint for conditional `204`
+ * dashboard polling so idle clients receive 0 body bytes when nothing changed.
+ */
+export async function getDashboardVersionStamp(
+  db: DbExecutor,
+  household: Household,
+  profile: Profile,
+  primaryProfileId: number | null,
+  now: Date = new Date()
+): Promise<string> {
+  const dayKey = getLocalDateKey(household.timezone, now);
+  const agg = await db.get<{
+    profiles_sig: string;
+    quests_sig: string;
+    rewards_sig: string;
+    logs_sig: string;
+    red_sig: string;
+    bonus_sig: string;
+    qreq_sig: string;
+    rreq_sig: string;
+    ledger_sig: string;
+    msg_sig: string;
+    reads_sig: number;
+    rem_sig: string;
+    pk_sig: string;
+  }>(
+    `SELECT
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(bonus_muted_until,'')), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_reward || ':' || is_active || ':' || max_per_period || ':' || verification_mode || ':' || COALESCE(assigned_kid_id,0)), '') FROM quests WHERE household_id = ?) AS quests_sig,
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_cost || ':' || is_active || ':' || COALESCE(stock,-1)), '') FROM rewards WHERE household_id = ?) AS rewards_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'PENDING_APPROVAL' THEN 1 WHEN 'CREDITED' THEN 100 WHEN 'REJECTED' THEN 10000 WHEN 'REVOKED' THEN 1000000 ELSE 0 END), 0) FROM quest_logs WHERE household_id = ?) AS logs_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'REQUESTED' THEN 1 WHEN 'PARENT_DELIVERED' THEN 100 WHEN 'KID_CONFIRMED' THEN 10000 WHEN 'CANCELLED' THEN 1000000 ELSE 0 END), 0) FROM redemptions WHERE household_id = ?) AS red_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'PENDING' THEN 1 ELSE 100 END),0) FROM bonus_requests WHERE household_id = ?) AS bonus_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'PENDING' THEN 1 ELSE 100 END),0) FROM quest_requests WHERE household_id = ?) AS qreq_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'PENDING' THEN 1 ELSE 100 END),0) FROM reward_requests WHERE household_id = ?) AS rreq_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM credit_ledger WHERE household_id = ?) AS ledger_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM messages WHERE household_id = ?) AS msg_sig,
+      (SELECT COALESCE(SUM(last_read_message_id),0) FROM message_reads WHERE profile_id = ?) AS reads_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM kid_reminders WHERE household_id = ? AND kid_id = ?) AS rem_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(last_used_at), '') FROM passkey_credentials WHERE household_id = ? AND profile_id = ?) AS pk_sig`,
+    household.id,
+    household.id,
+    household.id,
+    household.id,
+    household.id,
+    household.id,
+    household.id,
+    household.id,
+    household.id,
+    household.id,
+    profile.id,
+    household.id,
+    profile.id,
+    household.id,
+    profile.id
+  );
+
+  const raw = [
+    household.id,
+    household.name,
+    household.icon,
+    household.family_code,
+    household.currency_code,
+    household.currency_symbol,
+    household.rate_credits,
+    household.rate_money_minor,
+    household.min_cashout_credits,
+    household.timezone,
+    dayKey,
+    profile.id,
+    primaryProfileId ?? "",
+    agg?.profiles_sig ?? "",
+    agg?.quests_sig ?? "",
+    agg?.rewards_sig ?? "",
+    agg?.logs_sig ?? "",
+    agg?.red_sig ?? "",
+    agg?.bonus_sig ?? "",
+    agg?.qreq_sig ?? "",
+    agg?.rreq_sig ?? "",
+    agg?.ledger_sig ?? "",
+    agg?.msg_sig ?? "",
+    agg?.reads_sig ?? 0,
+    agg?.rem_sig ?? "",
+    agg?.pk_sig ?? "",
+  ].join("|");
+
+  return crypto.createHash("sha1").update(raw).digest("base64url").slice(0, 16);
+}
+
+/**
+ * Computes a lightweight single-query thread + reactions + unread version stamp for `/api/messages`.
+ */
+export async function getMessagesVersionStamp(
+  db: DbExecutor,
+  householdId: number,
+  viewerId: number,
+  channelType: MessageChannelType,
+  peerId: number | null
+): Promise<string> {
+  const agg = await db.get<{ msg_sig: string; react_sig: string; reads_sig: number }>(
+    `SELECT
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM messages WHERE household_id = ?) AS msg_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(mr.created_at),'') || ':' || COALESCE(SUM(mr.message_id * 31 + mr.profile_id),0) FROM message_reactions mr JOIN messages m ON m.id = mr.message_id WHERE m.household_id = ?) AS react_sig,
+      (SELECT COALESCE(SUM(last_read_message_id),0) FROM message_reads WHERE profile_id = ?) AS reads_sig`,
+    householdId,
+    householdId,
+    viewerId
+  );
+
+  const raw = `${householdId}|${viewerId}|${channelType}|${peerId ?? 0}|${agg?.msg_sig ?? ""}|${agg?.react_sig ?? ""}|${agg?.reads_sig ?? 0}`;
+  return crypto.createHash("sha1").update(raw).digest("base64url").slice(0, 16);
 }
