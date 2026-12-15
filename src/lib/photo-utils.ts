@@ -6,8 +6,8 @@
  */
 export async function compressImageFileToDataUrl(
   file: File,
-  maxDimension = 1080,
-  quality = 0.8
+  maxDimension = 720,
+  quality = 0.68
 ): Promise<string> {
   if (!file.type.startsWith("image/")) {
     throw new Error(`"${file.name}" is not a supported image file.`);

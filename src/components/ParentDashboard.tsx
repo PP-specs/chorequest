@@ -43,6 +43,11 @@ import NotificationManager, {
 import PhotoAttachments from "@/components/PhotoAttachments";
 import SoundToggle from "@/components/SoundToggle";
 import {
+  clearClientCaches,
+  readCachedDashboard,
+  writeCachedDashboard,
+} from "@/lib/client-cache";
+import {
   formatCompletedDateTime,
   formatMoney,
   parseQuestPhotos,
@@ -50,6 +55,7 @@ import {
 } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
 import { playSound } from "@/lib/sounds";
+import { useAdaptivePoll } from "@/lib/use-adaptive-poll";
 import {
   isWebAuthnSupported,
   runPasskeyAuthentication,
@@ -342,6 +348,7 @@ export default function ParentDashboard() {
         if (signal?.aborted) return;
         if (res.status === 204) return;
         if (res.status === 401) {
+          clearClientCaches();
           router.replace("/");
           return;
         }
@@ -352,11 +359,13 @@ export default function ParentDashboard() {
           return;
         }
         if (json.role !== "PARENT") {
+          clearClientCaches();
           router.replace("/kid");
           return;
         }
         const typed = json as ParentDashboardData;
         dashboardVersionRef.current = typed.version ?? null;
+        writeCachedDashboard("PARENT", typed);
         setData(typed);
         applyHouseholdSettingsState(typed);
         applyParentSnapshot(typed);
@@ -375,10 +384,29 @@ export default function ParentDashboard() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch("/api/dashboard", { cache: "no-store", signal: ctrl.signal })
-      .then(async (res) => {
+    const cached = readCachedDashboard<ParentDashboardData>("PARENT");
+    if (cached) {
+      dashboardVersionRef.current = cached.version;
+      queueMicrotask(() => {
         if (ctrl.signal.aborted) return;
+        setData(cached.data);
+        applyHouseholdSettingsState(cached.data, true);
+        applyParentSnapshot(cached.data);
+        if (cached.data.kids.length > 0) {
+          setAdjKidId((prev) => (prev === 0 ? cached.data.kids[0].id : prev));
+        }
+        setLoading(false);
+      });
+    }
+
+    const url = cached?.version
+      ? `/api/dashboard?v=${encodeURIComponent(cached.version)}`
+      : "/api/dashboard";
+    fetch(url, { cache: "no-store", signal: ctrl.signal })
+      .then(async (res) => {
+        if (ctrl.signal.aborted || res.status === 204) return;
         if (res.status === 401) {
+          clearClientCaches();
           router.replace("/");
           return;
         }
@@ -389,11 +417,13 @@ export default function ParentDashboard() {
           return;
         }
         if (json.role !== "PARENT") {
+          clearClientCaches();
           router.replace("/kid");
           return;
         }
         const typed = json as ParentDashboardData;
         dashboardVersionRef.current = typed.version ?? null;
+        writeCachedDashboard("PARENT", typed);
         setData(typed);
         applyHouseholdSettingsState(typed, true);
         applyParentSnapshot(typed);
@@ -403,7 +433,9 @@ export default function ParentDashboard() {
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === "AbortError") return;
-        setBanner({ type: "error", text: "Network error loading dashboard" });
+        if (!cached) {
+          setBanner({ type: "error", text: "Network error loading dashboard" });
+        }
       })
       .finally(() => {
         if (!ctrl.signal.aborted) setLoading(false);
@@ -411,25 +443,17 @@ export default function ParentDashboard() {
     return () => ctrl.abort();
   }, [router, applyHouseholdSettingsState, applyParentSnapshot]);
 
-  // Background poll every 15s using ?v= conditional 204 (0 body bytes when unchanged)
-  useEffect(() => {
-    const refreshIfVisible = () => {
-      if (document.visibilityState === "visible") {
-        void loadDashboard(undefined, true);
-      }
-    };
-    const timer = window.setInterval(refreshIfVisible, 15000);
-    window.addEventListener("focus", refreshIfVisible);
-    document.addEventListener("visibilitychange", refreshIfVisible);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refreshIfVisible);
-      document.removeEventListener("visibilitychange", refreshIfVisible);
-    };
-  }, [loadDashboard]);
+  // Adaptive foreground poll (30s active / 90s idle / paused after 15m unattended)
+  useAdaptivePoll(
+    () => {
+      void loadDashboard(undefined, true);
+    },
+    { activeMs: 30000, idleMs: 90000 }
+  );
 
   async function handleSwitchProfile() {
     playSound("logoutSwoosh");
+    clearClientCaches();
     await fetch("/api/session", { method: "DELETE" });
     router.push("/?switch=1");
   }

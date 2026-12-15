@@ -19,11 +19,12 @@ import {
   getHouseholdById,
   getProfileById,
   getProfiles,
+  getSessionVersionStamp,
   toPublicProfile,
 } from "@/lib/economy";
 import { getProfileIdsWithPasskeys } from "@/lib/webauthn";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const db = await getDb();
     const boundId = await getBoundHouseholdId();
@@ -39,12 +40,28 @@ export async function GET() {
       });
     }
 
+    const reqVersion = new URL(req.url).searchParams.get("v");
+    const [ctx, primaryId] = await Promise.all([
+      getAuthContext(),
+      getPrimaryDeviceProfileId(household.id),
+    ]);
+    const currentId =
+      ctx && ctx.household.id === household.id ? ctx.profile.id : null;
+    const version = await getSessionVersionStamp(
+      db,
+      household,
+      currentId,
+      primaryId
+    );
+    if (reqVersion && reqVersion === version) {
+      return new NextResponse(null, { status: 204 });
+    }
+
     const passkeySet = await getProfileIdsWithPasskeys(db, household.id);
     const profiles = (await getProfiles(db, household.id)).map((p) => ({
       ...toPublicProfile(p),
       has_passkey: passkeySet.has(p.id),
     }));
-    const ctx = await getAuthContext();
     const currentProfile =
       ctx && ctx.household.id === household.id
         ? {
@@ -52,7 +69,6 @@ export async function GET() {
             has_passkey: passkeySet.has(ctx.profile.id),
           }
         : null;
-    const primaryId = await getPrimaryDeviceProfileId(household.id);
     const primaryProfile =
       primaryId !== null
         ? profiles.find((p) => p.id === primaryId) ?? null
@@ -60,6 +76,7 @@ export async function GET() {
 
     return NextResponse.json({
       initialized: true,
+      version,
       household: sanitizeHousehold(household),
       profiles,
       currentProfile,

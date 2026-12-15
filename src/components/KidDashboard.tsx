@@ -37,6 +37,11 @@ import PhotoAttachments from "@/components/PhotoAttachments";
 import PiggyBank from "@/components/PiggyBank";
 import SoundToggle from "@/components/SoundToggle";
 import {
+  clearClientCaches,
+  readCachedDashboard,
+  writeCachedDashboard,
+} from "@/lib/client-cache";
+import {
   formatCompletedDateTime,
   formatMoney,
   parseQuestPhotos,
@@ -46,6 +51,7 @@ import {
 import { compressImageFileToDataUrl } from "@/lib/photo-utils";
 import { playCoinCascade, playSound } from "@/lib/sounds";
 import { useDeviceProfile } from "@/lib/device";
+import { useAdaptivePoll } from "@/lib/use-adaptive-poll";
 import type {
   QuestWithProgress,
   Reward,
@@ -320,6 +326,7 @@ export default function KidDashboard() {
         if (signal?.aborted) return;
         if (res.status === 204) return;
         if (res.status === 401) {
+          clearClientCaches();
           router.replace("/");
           return;
         }
@@ -330,11 +337,13 @@ export default function KidDashboard() {
           return;
         }
         if (json.role !== "KID") {
+          clearClientCaches();
           router.replace("/parent");
           return;
         }
         const typed = json as KidDashboardData;
         dashboardVersionRef.current = typed.version ?? null;
+        writeCachedDashboard("KID", typed);
         setData(typed);
         setCustomIcon(typed.profile.avatar_emoji);
         syncCreditsState(typed.profile.id, typed.wallet.available_credits);
@@ -351,10 +360,27 @@ export default function KidDashboard() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch("/api/dashboard", { cache: "no-store", signal: ctrl.signal })
-      .then(async (res) => {
+    const cached = readCachedDashboard<KidDashboardData>("KID");
+    if (cached) {
+      dashboardVersionRef.current = cached.version;
+      queueMicrotask(() => {
         if (ctrl.signal.aborted) return;
+        setData(cached.data);
+        setCustomIcon(cached.data.profile.avatar_emoji);
+        syncCreditsState(cached.data.profile.id, cached.data.wallet.available_credits);
+        applyDashboardSnapshot(cached.data);
+        setLoading(false);
+      });
+    }
+
+    const url = cached?.version
+      ? `/api/dashboard?v=${encodeURIComponent(cached.version)}`
+      : "/api/dashboard";
+    fetch(url, { cache: "no-store", signal: ctrl.signal })
+      .then(async (res) => {
+        if (ctrl.signal.aborted || res.status === 204) return;
         if (res.status === 401) {
+          clearClientCaches();
           router.replace("/");
           return;
         }
@@ -365,11 +391,13 @@ export default function KidDashboard() {
           return;
         }
         if (json.role !== "KID") {
+          clearClientCaches();
           router.replace("/parent");
           return;
         }
         const typed = json as KidDashboardData;
         dashboardVersionRef.current = typed.version ?? null;
+        writeCachedDashboard("KID", typed);
         setData(typed);
         setCustomIcon(typed.profile.avatar_emoji);
         syncCreditsState(typed.profile.id, typed.wallet.available_credits);
@@ -377,7 +405,9 @@ export default function KidDashboard() {
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === "AbortError") return;
-        setBanner({ type: "error", text: "Network error loading dashboard" });
+        if (!cached) {
+          setBanner({ type: "error", text: "Network error loading dashboard" });
+        }
       })
       .finally(() => {
         if (!ctrl.signal.aborted) setLoading(false);
@@ -385,22 +415,15 @@ export default function KidDashboard() {
     return () => ctrl.abort();
   }, [router, syncCreditsState, applyDashboardSnapshot]);
 
-  // Background poll every 15s using ?v= conditional 204 (0 body bytes when unchanged)
-  useEffect(() => {
-    const refreshIfVisible = () => {
-      if (document.visibilityState === "visible" && !isAnimatingRef.current) {
+  // Adaptive foreground poll (30s active / 90s idle / paused after 15m unattended)
+  useAdaptivePoll(
+    () => {
+      if (!isAnimatingRef.current) {
         void loadDashboard(undefined, true);
       }
-    };
-    const timer = window.setInterval(refreshIfVisible, 15000);
-    window.addEventListener("focus", refreshIfVisible);
-    document.addEventListener("visibilitychange", refreshIfVisible);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refreshIfVisible);
-      document.removeEventListener("visibilitychange", refreshIfVisible);
-    };
-  }, [loadDashboard]);
+    },
+    { activeMs: 30000, idleMs: 90000 }
+  );
 
   // Observe whether Credits Hero is visible in viewport
   useEffect(() => {
@@ -629,6 +652,7 @@ export default function KidDashboard() {
 
   async function handleSwitchProfile() {
     playSound("logoutSwoosh");
+    clearClientCaches();
     await fetch("/api/session", { method: "DELETE" });
     router.push("/?switch=1");
   }

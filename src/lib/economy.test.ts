@@ -16,6 +16,7 @@ import {
   getMessagesVersionStamp,
   getProfileById,
   getQuestsForKid,
+  getSessionVersionStamp,
   getThreadMessages,
   getUnreadMessageSummary,
   isKidBonusMuted,
@@ -861,5 +862,9 @@ describe("ChoreQuest Economy & Escrow", () => {
     await toggleMessageReaction(db, household, kid1, msg.id, "👍");
     const mv3 = await getMessagesVersionStamp(db, household.id, kid1.id, "GROUP", null);
     expect(mv3).not.toBe(mv2);
+
+    const sv1 = await getSessionVersionStamp(db, household, kid1.id, null);
+    const sv2 = await getSessionVersionStamp(db, household, kid1.id, kid1.id);
+    expect(sv2).not.toBe(sv1);
   });
 });

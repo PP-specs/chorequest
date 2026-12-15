@@ -10,6 +10,10 @@ import React, {
 import { createPortal } from "react-dom";
 import { Bell, BellRing, CheckCircle2, Smartphone, Star, X } from "lucide-react";
 import type { PublicProfile } from "@/db/types";
+import {
+  isPushEndpointSynced,
+  markPushEndpointSynced,
+} from "@/lib/client-cache";
 import { useDeviceProfile } from "@/lib/device";
 import { playSound } from "@/lib/sounds";
 
@@ -96,14 +100,21 @@ export default function NotificationManager({
     : profileName || "this profile";
 
   const syncSubscriptionToServer = useCallback(
-    async (sub: PushSubscription) => {
-      await fetch("/api/push/subscribe", {
+    async (sub: PushSubscription, force = false) => {
+      const json = sub.toJSON();
+      if (!force && json.endpoint && isPushEndpointSynced(profileId, json.endpoint)) {
+        return;
+      }
+      const res = await fetch("/api/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subscription: sub.toJSON() }),
+        body: JSON.stringify({ subscription: json }),
       });
+      if (res.ok && json.endpoint) {
+        markPushEndpointSynced(profileId, json.endpoint);
+      }
     },
-    []
+    [profileId]
   );
 
   useEffect(() => {
@@ -192,7 +203,7 @@ export default function NotificationManager({
         });
       }
 
-      await syncSubscriptionToServer(sub);
+      await syncSubscriptionToServer(sub, true);
       setStatus("subscribed");
       playSound("celebrate");
     } catch {

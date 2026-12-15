@@ -1531,11 +1531,11 @@ export async function getThreadMessages(
        FROM messages m
        JOIN profiles p ON p.id = m.sender_id
        WHERE m.household_id = ? AND m.channel_type = 'GROUP'
-       ORDER BY m.id ASC
-       LIMIT 200`,
+       ORDER BY m.id DESC
+       LIMIT 50`,
       household.id
     );
-    return attachMessageReactions(db, viewer.id, rows);
+    return attachMessageReactions(db, viewer.id, rows.reverse());
   }
 
   if (!peerId) {
@@ -1559,15 +1559,15 @@ export async function getThreadMessages(
      WHERE m.household_id = ?
        AND m.channel_type = 'DIRECT'
        AND ((m.sender_id = ? AND m.recipient_id = ?) OR (m.sender_id = ? AND m.recipient_id = ?))
-     ORDER BY m.id ASC
-     LIMIT 200`,
+     ORDER BY m.id DESC
+     LIMIT 50`,
     household.id,
     viewer.id,
     peer.id,
     peer.id,
     viewer.id
   );
-  return attachMessageReactions(db, viewer.id, rows);
+  return attachMessageReactions(db, viewer.id, rows.reverse());
 }
 
 export async function toggleMessageReaction(
@@ -1954,5 +1954,40 @@ export async function getMessagesVersionStamp(
   );
 
   const raw = `${householdId}|${viewerId}|${channelType}|${peerId ?? 0}|${agg?.msg_sig ?? ""}|${agg?.react_sig ?? ""}|${agg?.reads_sig ?? 0}`;
+  return crypto.createHash("sha1").update(raw).digest("base64url").slice(0, 16);
+}
+
+/**
+ * Lightweight version stamp for `GET /api/session` so reopening `/` skips
+ * redundant session JSON downloads when household/profiles/passkeys haven't changed.
+ */
+export async function getSessionVersionStamp(
+  db: DbExecutor,
+  household: Household,
+  currentProfileId: number | null,
+  primaryProfileId: number | null
+): Promise<string> {
+  const agg = await db.get<{ profiles_sig: string; pk_sig: string }>(
+    `SELECT
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'')), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
+      (SELECT COALESCE(GROUP_CONCAT(DISTINCT profile_id), '') FROM passkey_credentials WHERE household_id = ?) AS pk_sig`,
+    household.id,
+    household.id
+  );
+
+  const raw = [
+    household.id,
+    household.name,
+    household.icon,
+    household.family_code,
+    household.currency_symbol,
+    household.rate_credits,
+    household.rate_money_minor,
+    currentProfileId ?? "",
+    primaryProfileId ?? "",
+    agg?.profiles_sig ?? "",
+    agg?.pk_sig ?? "",
+  ].join("|");
+
   return crypto.createHash("sha1").update(raw).digest("base64url").slice(0, 16);
 }

@@ -33,6 +33,7 @@ export interface SafeHousehold {
 
 export interface SessionResponse {
   initialized: boolean;
+  version?: string;
   household: SafeHousehold | null;
   profiles: PublicProfile[];
   currentProfile: PublicProfile | null;

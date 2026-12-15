@@ -11,9 +11,11 @@ import {
   Trash2,
 } from "lucide-react";
 import PhotoAttachments from "@/components/PhotoAttachments";
+import { readCachedThread, writeCachedThread } from "@/lib/client-cache";
 import { useDeviceProfile } from "@/lib/device";
 import { compressImageFileToDataUrl } from "@/lib/photo-utils";
 import { playSound } from "@/lib/sounds";
+import { useAdaptivePoll } from "@/lib/use-adaptive-poll";
 import type { PublicProfile, UnreadMessageSummary } from "@/db/types";
 import { parseQuestPhotos, type ThreadMessage } from "@/lib/client-types";
 
@@ -68,7 +70,15 @@ export default function FamilyMessages({
           return;
         }
         versionRef.current = (json.version as string | undefined) ?? null;
-        setMessages((json.messages || []) as ThreadMessage[]);
+        const msgs = (json.messages || []) as ThreadMessage[];
+        setMessages(msgs);
+        writeCachedThread(
+          channelType,
+          selectedPeerId,
+          versionRef.current ?? undefined,
+          msgs,
+          json.unread as UnreadMessageSummary | undefined
+        );
         if (json.unread && onUnreadChangeRef.current) {
           onUnreadChangeRef.current(json.unread as UnreadMessageSummary);
         }
@@ -85,53 +95,74 @@ export default function FamilyMessages({
   useEffect(() => {
     if (channelType === "DIRECT" && !selectedPeerId) return;
     let active = true;
-    versionRef.current = null;
+    const cached = readCachedThread(channelType, selectedPeerId);
+    if (cached) {
+      versionRef.current = cached.version;
+      queueMicrotask(() => {
+        if (!active) return;
+        setMessages(cached.messages);
+        if (cached.unread && onUnreadChangeRef.current) {
+          onUnreadChangeRef.current(cached.unread);
+        }
+        setLoading(false);
+      });
+    } else {
+      versionRef.current = null;
+    }
+
     const baseQs =
       channelType === "GROUP"
         ? "channel=GROUP"
         : `channel=DIRECT&peerId=${selectedPeerId}`;
+    const v = cached?.version;
+    const qs = v ? `${baseQs}&v=${encodeURIComponent(v)}` : baseQs;
 
-    const runFetch = (conditional = false) => {
-      const v = conditional ? versionRef.current : null;
-      const qs = v ? `${baseQs}&v=${encodeURIComponent(v)}` : baseQs;
-      return fetch(`/api/messages?${qs}`, { cache: "no-store" })
-        .then(async (res) => {
-          if (!active || res.status === 204) return;
-          const json = await res.json();
-          if (!active) return;
-          if (!res.ok) {
-            setError(json.error || "Could not load messages");
-            return;
-          }
-          versionRef.current = (json.version as string | undefined) ?? null;
-          setMessages((json.messages || []) as ThreadMessage[]);
-          if (json.unread && onUnreadChangeRef.current) {
-            onUnreadChangeRef.current(json.unread as UnreadMessageSummary);
-          }
-          setError(null);
-        })
-        .catch(() => {
-          if (active) setError("Network error loading messages");
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    };
+    fetch(`/api/messages?${qs}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!active || res.status === 204) return;
+        const json = await res.json();
+        if (!active) return;
+        if (!res.ok) {
+          setError(json.error || "Could not load messages");
+          return;
+        }
+        versionRef.current = (json.version as string | undefined) ?? null;
+        const msgs = (json.messages || []) as ThreadMessage[];
+        setMessages(msgs);
+        writeCachedThread(
+          channelType,
+          selectedPeerId,
+          versionRef.current ?? undefined,
+          msgs,
+          json.unread as UnreadMessageSummary | undefined
+        );
+        if (json.unread && onUnreadChangeRef.current) {
+          onUnreadChangeRef.current(json.unread as UnreadMessageSummary);
+        }
+        setError(null);
+      })
+      .catch(() => {
+        if (active && !cached) setError("Network error loading messages");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
-    void runFetch(false);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        void runFetch(true);
-      }
-    };
-    const timer = setInterval(onVisible, 10000);
-    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [channelType, selectedPeerId]);
+
+  useAdaptivePoll(
+    () => {
+      void fetchThread(true);
+    },
+    {
+      activeMs: 20000,
+      idleMs: 60000,
+      enabled: channelType === "GROUP" || Boolean(selectedPeerId),
+    }
+  );
 
   useEffect(() => {
     const el = listRef.current;

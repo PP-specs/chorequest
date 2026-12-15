@@ -91,7 +91,7 @@ export async function GET(req: Request) {
           `SELECT * FROM redemptions
            WHERE household_id = ? AND kid_id = ?
            ORDER BY CASE status WHEN 'PARENT_DELIVERED' THEN 0 WHEN 'REQUESTED' THEN 1 ELSE 2 END, id DESC
-           LIMIT 30`,
+           LIMIT 20`,
           household.id,
           profile.id
         ),
@@ -101,7 +101,7 @@ export async function GET(req: Request) {
            JOIN quests q ON q.id = ql.quest_id
            WHERE ql.household_id = ? AND ql.kid_id = ?
            ORDER BY ql.id DESC
-           LIMIT 25`,
+           LIMIT 15`,
           household.id,
           profile.id
         ),
@@ -109,7 +109,7 @@ export async function GET(req: Request) {
           `SELECT * FROM bonus_requests
            WHERE household_id = ? AND kid_id = ?
            ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
-           LIMIT 20`,
+           LIMIT 15`,
           household.id,
           profile.id
         ),
@@ -117,7 +117,7 @@ export async function GET(req: Request) {
           `SELECT * FROM quest_requests
            WHERE household_id = ? AND kid_id = ?
            ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
-           LIMIT 20`,
+           LIMIT 15`,
           household.id,
           profile.id
         ),
@@ -125,7 +125,7 @@ export async function GET(req: Request) {
           `SELECT * FROM reward_requests
            WHERE household_id = ? AND kid_id = ?
            ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, id DESC
-           LIMIT 20`,
+           LIMIT 15`,
           household.id,
           profile.id
         ),
@@ -133,7 +133,7 @@ export async function GET(req: Request) {
           `SELECT * FROM credit_ledger
            WHERE household_id = ? AND kid_id = ?
            ORDER BY id DESC
-           LIMIT 25`,
+           LIMIT 15`,
           household.id,
           profile.id
         ),
@@ -215,7 +215,7 @@ export async function GET(req: Request) {
          JOIN profiles p ON p.id = br.kid_id
          WHERE br.household_id = ?
          ORDER BY CASE br.status WHEN 'PENDING' THEN 0 ELSE 1 END, br.id DESC
-         LIMIT 25`,
+         LIMIT 15`,
         household.id
       ),
       db.all(
@@ -224,7 +224,7 @@ export async function GET(req: Request) {
          JOIN profiles p ON p.id = qr.kid_id
          WHERE qr.household_id = ?
          ORDER BY CASE qr.status WHEN 'PENDING' THEN 0 ELSE 1 END, qr.id DESC
-         LIMIT 25`,
+         LIMIT 15`,
         household.id
       ),
       db.all(
@@ -233,7 +233,7 @@ export async function GET(req: Request) {
          JOIN profiles p ON p.id = rr.kid_id
          WHERE rr.household_id = ?
          ORDER BY CASE rr.status WHEN 'PENDING' THEN 0 ELSE 1 END, rr.id DESC
-         LIMIT 25`,
+         LIMIT 15`,
         household.id
       ),
       db.all<{ id: number; photos_json: string } & Record<string, unknown>>(
@@ -244,7 +244,7 @@ export async function GET(req: Request) {
          JOIN profiles p ON p.id = ql.kid_id
          WHERE ql.household_id = ?
          ORDER BY ql.id DESC
-         LIMIT 25`,
+         LIMIT 15`,
         household.id
       ),
       db.all(
@@ -253,7 +253,7 @@ export async function GET(req: Request) {
          JOIN profiles p ON p.id = r.kid_id
          WHERE r.household_id = ?
          ORDER BY CASE r.status WHEN 'REQUESTED' THEN 0 WHEN 'PARENT_DELIVERED' THEN 1 ELSE 2 END, r.id DESC
-         LIMIT 35`,
+         LIMIT 20`,
         household.id
       ),
       db.all(
@@ -262,7 +262,7 @@ export async function GET(req: Request) {
          JOIN profiles p ON p.id = l.kid_id
          WHERE l.household_id = ?
          ORDER BY l.id DESC
-         LIMIT 30`,
+         LIMIT 15`,
         household.id
       ),
       getPasskeysForProfile(db, household.id, profile.id),

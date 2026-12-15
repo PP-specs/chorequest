@@ -33,6 +33,11 @@ import CustomIconPicker from "@/components/CustomIconPicker";
 import Modal from "@/components/Modal";
 import SoundToggle from "@/components/SoundToggle";
 import type { PublicProfile, Role } from "@/db/types";
+import {
+  clearClientCaches,
+  readCachedSession,
+  writeCachedSession,
+} from "@/lib/client-cache";
 import { formatMoney, type SessionResponse } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
 import { playPinKey, playSound } from "@/lib/sounds";
@@ -147,7 +152,9 @@ export default function ProfileLauncher() {
 
   async function refreshSession() {
     const res = await fetch("/api/session", { cache: "no-store" });
+    if (res.status === 204) return;
     const json = (await res.json()) as SessionResponse;
+    writeCachedSession(json);
     setData(json);
   }
 
@@ -156,14 +163,39 @@ export default function ProfileLauncher() {
     const params = new URLSearchParams(window.location.search);
     const wantsSwitch = params.get("switch") === "1";
 
-    fetch("/api/session", { cache: "no-store" })
-      .then(async (res) => {
-        const json = (await res.json()) as SessionResponse;
+    const cached = readCachedSession<SessionResponse>();
+    if (cached) {
+      queueMicrotask(() => {
         if (!active) return;
+        if (wantsSwitch) setShowAllProfiles(true);
+        setData(cached.data);
+        if (cached.data.primaryProfile?.role === "PARENT") {
+          setEnrollBiometricMode(
+            cached.data.primaryProfile.has_passkey ? "none" : "face"
+          );
+        }
+        setLoading(false);
+      });
+    }
+
+    const sessionUrl = cached?.version
+      ? `/api/session?v=${encodeURIComponent(cached.version)}`
+      : "/api/session";
+
+    fetch(sessionUrl, { cache: "no-store" })
+      .then(async (res) => {
+        const json =
+          res.status === 204 && cached
+            ? cached.data
+            : ((await res.json()) as SessionResponse);
+        if (!active) return;
+        if (res.status !== 204) {
+          writeCachedSession(json);
+          setData(json);
+        }
         if (wantsSwitch) {
           setShowAllProfiles(true);
         }
-        setData(json);
         if (json.primaryProfile?.role === "PARENT") {
           setEnrollBiometricMode(
             json.primaryProfile.has_passkey ? "none" : "face"
@@ -205,7 +237,7 @@ export default function ProfileLauncher() {
         if (active) setLoading(false);
       })
       .catch(() => {
-        if (active) {
+        if (active && !cached) {
           setError("Could not connect to ChoreQuest server.");
           setLoading(false);
         }
@@ -439,6 +471,7 @@ export default function ProfileLauncher() {
         setError("Could not switch family right now.");
         return;
       }
+      clearClientCaches();
       setSelectedParent(null);
       setAddModalOpen(false);
       setSetupMode("JOIN");
@@ -1564,7 +1597,8 @@ export default function ProfileLauncher() {
       <Modal
         open={Boolean(selectedParent)}
         onClose={() => {
-          setSelectedParent(null);
+          clearClientCaches();
+      setSelectedParent(null);
           setError(null);
         }}
         maxWidthClass="max-w-sm"
@@ -1666,7 +1700,8 @@ export default function ProfileLauncher() {
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedParent(null);
+                    clearClientCaches();
+      setSelectedParent(null);
                     setError(null);
                   }}
                   className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300 hover:bg-white/5"
