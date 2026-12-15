@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Home, MessageCircle, Send } from "lucide-react";
 import { useDeviceProfile } from "@/lib/device";
+import { playSound } from "@/lib/sounds";
 import type { PublicProfile, UnreadMessageSummary } from "@/db/types";
 import type { ThreadMessage } from "@/lib/client-types";
 
@@ -121,9 +122,11 @@ export default function FamilyMessages({
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setError(json.error || "Failed to send");
         return;
       }
+      playSound("messageSend");
       setDraft("");
       await fetchThread();
     } catch {
@@ -167,6 +170,7 @@ export default function FamilyMessages({
           <button
             type="button"
             onClick={() => {
+              playSound("tap");
               setLoading(true);
               setChannelType("GROUP");
               setSelectedPeerId(null);
@@ -197,6 +201,7 @@ export default function FamilyMessages({
                   key={p.id}
                   type="button"
                   onClick={() => {
+                    playSound("tap");
                     setLoading(true);
                     setChannelType("DIRECT");
                     setSelectedPeerId(p.id);
@@ -256,6 +261,7 @@ export default function FamilyMessages({
                           channelType === "DIRECT" && selectedPeerId === p.id
                         }
                         onClick={() => {
+                          playSound("tap");
                           setLoading(true);
                           setChannelType("DIRECT");
                           setSelectedPeerId(p.id);
@@ -281,6 +287,7 @@ export default function FamilyMessages({
                           channelType === "DIRECT" && selectedPeerId === p.id
                         }
                         onClick={() => {
+                          playSound("tap");
                           setLoading(true);
                           setChannelType("DIRECT");
                           setSelectedPeerId(p.id);

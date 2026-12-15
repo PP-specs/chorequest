@@ -33,6 +33,7 @@ import NotificationManager, {
   type InAppPopupAlert,
 } from "@/components/NotificationManager";
 import PhotoAttachments from "@/components/PhotoAttachments";
+import SoundToggle from "@/components/SoundToggle";
 import {
   formatCompletedDateTime,
   formatMoney,
@@ -40,6 +41,7 @@ import {
   type ParentDashboardData,
 } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
+import { playSound } from "@/lib/sounds";
 import type {
   PublicProfile,
   Quest,
@@ -433,13 +435,30 @@ export default function ParentDashboard() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setBanner({ type: "error", text: json.error || "Operation failed" });
         return false;
+      }
+      const actionType =
+        typeof (body as { action?: unknown } | undefined)?.action === "string"
+          ? String((body as { action: string }).action)
+          : "";
+      if (actionType === "REJECT" || actionType === "REVOKE" || method === "DELETE") {
+        playSound("pinError");
+      } else if (actionType === "MARK_DELIVERED") {
+        playSound("rewardBuy");
+      } else if (url.includes("/api/ledger/adjust")) {
+        playSound("coinDrop");
+      } else if (url.includes("/review")) {
+        playSound("questClaim");
+      } else {
+        playSound("celebrate");
       }
       setBanner({ type: "success", text: successText });
       await loadDashboard();
       return true;
     } catch {
+      playSound("pinError");
       setBanner({ type: "error", text: "Network error" });
       return false;
     } finally {
@@ -750,18 +769,21 @@ export default function ParentDashboard() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSwitchProfile}
-            aria-label="Switch profile"
-            title="Switch profile"
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white shrink-0 transition"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5" />
-            <span className={isPhone ? "" : "hidden sm:inline"}>
-              {isPhone ? "Switch" : "Switch Profile"}
-            </span>
-          </button>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <SoundToggle compact={isPhone} />
+            <button
+              type="button"
+              onClick={handleSwitchProfile}
+              aria-label="Switch profile"
+              title="Switch profile"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/15 text-xs font-semibold text-white shrink-0 transition"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span className={isPhone ? "" : "hidden sm:inline"}>
+                {isPhone ? "Switch" : "Switch Profile"}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -2800,7 +2822,10 @@ export default function ParentDashboard() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  playSound("tap");
+                  setTab(id);
+                }}
                 className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[10px] font-bold transition ${
                   active
                     ? "bg-indigo-500/25 text-indigo-200 border border-indigo-400/35"
@@ -2869,7 +2894,10 @@ function TabBtn({
 }) {
   return (
     <button
-      onClick={onClick}
+      onClick={() => {
+        playSound("tap");
+        onClick();
+      }}
       className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
         active
           ? "bg-indigo-500 text-white shadow-sm"

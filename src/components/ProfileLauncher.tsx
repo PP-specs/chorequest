@@ -24,9 +24,11 @@ import {
 } from "lucide-react";
 import CustomIconPicker from "@/components/CustomIconPicker";
 import Modal from "@/components/Modal";
+import SoundToggle from "@/components/SoundToggle";
 import type { PublicProfile, Role } from "@/db/types";
 import { formatMoney, type SessionResponse } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
+import { playSound } from "@/lib/sounds";
 
 const FAMILY_ICONS = ["🏆", "🏡", "🦁", "🚀", "🌟", "💎", "🏰", "🌈"];
 const PARENT_AVATARS = ["👑", "👩", "👨", "🧔", "👵", "👴", "🦸"];
@@ -166,9 +168,23 @@ export default function ProfileLauncher() {
     };
   }, [router]);
 
+  function updatePinDigits(
+    raw: string,
+    prev: string,
+    setter: (v: string) => void
+  ): string {
+    const next = raw.replace(/\D/g, "").slice(0, 4);
+    if (next.length > prev.length) {
+      playSound("pinKey");
+    }
+    setter(next);
+    return next;
+  }
+
   async function handleSelectProfile(profile: PublicProfile) {
     setError(null);
     if (profile.role === "PARENT") {
+      playSound("tap");
       setSelectedParent(profile);
       setPinInput("");
       setMakePrimaryOnLogin(false);
@@ -192,11 +208,14 @@ export default function ProfileLauncher() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setError(json.error || "Could not switch profile");
         return;
       }
+      playSound(pin ? "pinSuccess" : "tap");
       router.push(json.profile.role === "PARENT" ? "/parent" : "/kid");
     } catch {
+      playSound("pinError");
       setError("Network error while switching profile");
     } finally {
       setSubmitting(false);
@@ -217,14 +236,17 @@ export default function ProfileLauncher() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setError(json.error || "Could not update main device account");
         return false;
       }
+      playSound("pinSuccess");
       setPrimaryPinTarget(null);
       setPrimaryPinInput("");
       await refreshSession();
       return true;
     } catch {
+      playSound("pinError");
       setError("Network error updating main device account");
       return false;
     } finally {
@@ -257,9 +279,11 @@ export default function ProfileLauncher() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setError(json.error || "Could not find family");
         return;
       }
+      playSound("celebrate");
       await refreshSession();
     } catch {
       setError("Network error joining family");
@@ -308,9 +332,11 @@ export default function ProfileLauncher() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setAddError(json.error || "Incorrect Family PIN");
         return;
       }
+      playSound("pinSuccess");
       setAddPinVerified(true);
       setAddRole("KID");
       setAddAvatar("🦊");
@@ -341,9 +367,11 @@ export default function ProfileLauncher() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setAddError(json.error || "Could not add profile");
         return;
       }
+      playSound("celebrate");
       setAddModalOpen(false);
       setAddGatePin("");
       setAddPinVerified(false);
@@ -431,9 +459,11 @@ export default function ProfileLauncher() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setError(json.error || "Setup failed");
         return;
       }
+      playSound("celebrate");
       router.push("/parent");
     } catch {
       setError("Failed to create household");
@@ -492,6 +522,7 @@ export default function ProfileLauncher() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                <SoundToggle compact />
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-white/10 px-2.5 py-1 rounded-full text-indigo-200 border border-white/10">
                   {isPhone ? (
                     <>
@@ -634,9 +665,7 @@ export default function ProfileLauncher() {
                         required
                         value={familyPin}
                         onChange={(e) =>
-                          setFamilyPin(
-                            e.target.value.replace(/\D/g, "").slice(0, 4)
-                          )
+                          updatePinDigits(e.target.value, familyPin, setFamilyPin)
                         }
                         className="w-full rounded-2xl bg-slate-950 border border-white/15 px-4 py-3 text-sm font-mono tracking-[0.4em] text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                         placeholder="1234"
@@ -969,9 +998,12 @@ export default function ProfileLauncher() {
         }`}
       >
         <div className="w-full max-w-sm rounded-3xl bg-slate-900/85 backdrop-blur-xl border border-amber-400/25 shadow-2xl shadow-black/60 p-6 space-y-5 animate-fade-slide-up text-center">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/30 text-[11px] font-bold text-amber-200">
-            <Star className="w-3 h-3 text-amber-300 fill-amber-300" />
-            Main Account on This Device
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/30 text-[11px] font-bold text-amber-200">
+              <Star className="w-3 h-3 text-amber-300 fill-amber-300" />
+              Main Account on This Device
+            </div>
+            <SoundToggle compact />
           </div>
 
           <div className="space-y-2">
@@ -1009,8 +1041,7 @@ export default function ProfileLauncher() {
               aria-label="Family PIN to unlock main account"
               value={pinInput}
               onChange={(e) => {
-                const next = e.target.value.replace(/\D/g, "").slice(0, 4);
-                setPinInput(next);
+                const next = updatePinDigits(e.target.value, pinInput, setPinInput);
                 if (next.length === 4 && !submitting) {
                   void loginProfile(primaryProfile.id, next, false);
                 }
@@ -1114,6 +1145,7 @@ export default function ProfileLauncher() {
             >
               Switch Family
             </button>
+            <SoundToggle compact />
           </div>
           <p className="text-slate-400 text-xs sm:text-sm px-2">
             Use the Family Code above to log into this family on a new device.
@@ -1371,7 +1403,7 @@ export default function ProfileLauncher() {
                 required
                 value={pinInput}
                 onChange={(e) =>
-                  setPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))
+                  updatePinDigits(e.target.value, pinInput, setPinInput)
                 }
                 placeholder="••••"
                 className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
@@ -1470,7 +1502,11 @@ export default function ProfileLauncher() {
               required
               value={primaryPinInput}
               onChange={(e) =>
-                setPrimaryPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))
+                updatePinDigits(
+                  e.target.value,
+                  primaryPinInput,
+                  setPrimaryPinInput
+                )
               }
               placeholder="••••"
               className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
@@ -1530,7 +1566,7 @@ export default function ProfileLauncher() {
               required
               value={addGatePin}
               onChange={(e) =>
-                setAddGatePin(e.target.value.replace(/\D/g, "").slice(0, 4))
+                updatePinDigits(e.target.value, addGatePin, setAddGatePin)
               }
               placeholder="••••"
               className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
@@ -1684,7 +1720,11 @@ export default function ProfileLauncher() {
               required
               value={primaryPinInput}
               onChange={(e) =>
-                setPrimaryPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))
+                updatePinDigits(
+                  e.target.value,
+                  primaryPinInput,
+                  setPrimaryPinInput
+                )
               }
               placeholder="••••"
               className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"

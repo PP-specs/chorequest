@@ -35,6 +35,7 @@ import NotificationManager, {
 } from "@/components/NotificationManager";
 import PhotoAttachments from "@/components/PhotoAttachments";
 import PiggyBank from "@/components/PiggyBank";
+import SoundToggle from "@/components/SoundToggle";
 import {
   formatCompletedDateTime,
   formatMoney,
@@ -43,6 +44,7 @@ import {
   type KidDashboardData,
 } from "@/lib/client-types";
 import { compressImageFileToDataUrl } from "@/lib/photo-utils";
+import { playCoinCascade, playSound } from "@/lib/sounds";
 import { useDeviceProfile } from "@/lib/device";
 import type {
   QuestWithProgress,
@@ -130,6 +132,7 @@ export default function KidDashboard() {
   const [upgradeToCredits, setUpgradeToCredits] = useState(0);
   const [animCycle, setAnimCycle] = useState(0);
   const animTimerRef = useRef<number | null>(null);
+  const coinCascadeCancelRef = useRef<(() => void) | null>(null);
   const isAnimatingRef = useRef(false);
 
   // Custom icon modal
@@ -430,13 +433,29 @@ export default function KidDashboard() {
       }
 
       const crossesToVault = start < 500 && target >= 500;
+      coinCascadeCancelRef.current?.();
       if (crossesToVault) {
         setUpgradeFromCredits(start);
         setUpgradeToCredits(target);
         setUpgradeTrigger((t) => t + 1);
+        playSound("piggyBreak");
+        coinCascadeCancelRef.current = playCoinCascade(
+          Math.min(8, Math.max(4, Math.ceil(delta / 25))),
+          {
+            initialDelayMs: 1150,
+            intervalMs: 210,
+          }
+        );
       } else {
         setDroppedAmount(delta);
         setDropTrigger((t) => t + 1);
+        coinCascadeCancelRef.current = playCoinCascade(
+          Math.min(8, Math.max(3, Math.ceil(delta / 20))),
+          {
+            initialDelayMs: 120,
+            intervalMs: 185,
+          }
+        );
       }
 
       if (animTimerRef.current) clearInterval(animTimerRef.current);
@@ -510,10 +529,18 @@ export default function KidDashboard() {
       }
 
       const crossesToPiggy = start >= 500 && target < 500;
+      coinCascadeCancelRef.current?.();
       if (crossesToPiggy) {
         setBreakFromCredits(start);
         setBreakToCredits(target);
         setBreakTrigger((t) => t + 1);
+        playSound("piggyBreak");
+        coinCascadeCancelRef.current = playCoinCascade(6, {
+          initialDelayMs: 1350,
+          intervalMs: 210,
+        });
+      } else {
+        playSound("tap");
       }
 
       if (animTimerRef.current) clearInterval(animTimerRef.current);
@@ -558,6 +585,7 @@ export default function KidDashboard() {
   useEffect(() => {
     return () => {
       if (animTimerRef.current) clearInterval(animTimerRef.current);
+      coinCascadeCancelRef.current?.();
     };
   }, []);
 
@@ -670,10 +698,16 @@ export default function KidDashboard() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setCheckInError(json.error || "Could not log quest");
         return;
       }
       const completedQuest = checkInQuest;
+      playSound(
+        completedQuest.verification_mode === "AUTO_TRUST"
+          ? "questClaim"
+          : "questSubmit"
+      );
       setCheckInQuest(null);
       setCheckInComment("");
       setCheckInPhotos([]);
@@ -710,12 +744,14 @@ export default function KidDashboard() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setBanner({
           type: "error",
           text: json.error || "Could not send bonus request",
         });
         return;
       }
+      playSound("questSubmit");
       setBonusOpen(false);
       setBonusTitle("");
       setBonusReason("");
@@ -750,12 +786,14 @@ export default function KidDashboard() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setBanner({
           type: "error",
           text: json.error || "Could not send suggestion",
         });
         return;
       }
+      playSound("questSubmit");
       setSuggestOpen(false);
       setSuggestTitle("");
       setSuggestDesc("");
@@ -790,12 +828,14 @@ export default function KidDashboard() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setBanner({
           type: "error",
           text: json.error || "Could not send reward request",
         });
         return;
       }
+      playSound("questSubmit");
       const submittedTitle = rewardReqTitle;
       setRewardReqOpen(false);
       setRewardReqTitle("");
@@ -832,9 +872,11 @@ export default function KidDashboard() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setBanner({ type: "error", text: json.error || "Purchase failed" });
         return;
       }
+      playSound("rewardBuy");
       setBanner({
         type: "success",
         text: `Requested "${reward.title}"! Credits are held in escrow until you receive it and tick Done.`,
@@ -861,9 +903,11 @@ export default function KidDashboard() {
       });
       const json = await res.json();
       if (!res.ok) {
+        playSound("pinError");
         setBanner({ type: "error", text: json.error || "Action failed" });
         return;
       }
+      playSound(action === "CONFIRM_RECEIVED" ? "celebrate" : "tap");
       setBanner({
         type: "success",
         text:
@@ -1014,6 +1058,7 @@ export default function KidDashboard() {
                 )}
               </>
             )}
+            <SoundToggle compact={isPhone} />
             <button
               type="button"
               onClick={handleSwitchProfile}
@@ -1349,7 +1394,10 @@ export default function KidDashboard() {
           {!isPhone && (
             <div className="flex gap-1.5 bg-slate-900/80 p-1.5 rounded-2xl border border-white/10 shadow-xs overflow-x-auto max-w-full no-scrollbar">
               <button
-                onClick={() => setTab("quests")}
+                onClick={() => {
+                  playSound("tap");
+                  setTab("quests");
+                }}
                 className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
                   tab === "quests"
                     ? "bg-indigo-500 text-white shadow-sm"
@@ -1360,7 +1408,10 @@ export default function KidDashboard() {
                 Quests & Habits
               </button>
               <button
-                onClick={() => setTab("shop")}
+                onClick={() => {
+                  playSound("tap");
+                  setTab("shop");
+                }}
                 className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
                   tab === "shop"
                     ? "bg-indigo-500 text-white shadow-sm"
@@ -1371,7 +1422,10 @@ export default function KidDashboard() {
                 Reward Shop
               </button>
               <button
-                onClick={() => setTab("messages")}
+                onClick={() => {
+                  playSound("tap");
+                  setTab("messages");
+                }}
                 className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
                   tab === "messages"
                     ? "bg-indigo-500 text-white shadow-sm"
@@ -1390,7 +1444,10 @@ export default function KidDashboard() {
                 )}
               </button>
               <button
-                onClick={() => setTab("purchases")}
+                onClick={() => {
+                  playSound("tap");
+                  setTab("purchases");
+                }}
                 className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
                   tab === "purchases"
                     ? "bg-indigo-500 text-white shadow-sm"
@@ -2379,7 +2436,10 @@ export default function KidDashboard() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  playSound("tap");
+                  setTab(id);
+                }}
                 className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] font-bold transition ${
                   active
                     ? "bg-indigo-500/25 text-indigo-200 border border-indigo-400/35"

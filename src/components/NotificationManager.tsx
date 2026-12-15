@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellRing, CheckCircle2, Smartphone, Star, X } from "lucide-react";
 import type { PublicProfile } from "@/db/types";
 import { useDeviceProfile } from "@/lib/device";
+import { playSound } from "@/lib/sounds";
 
 export interface InAppPopupAlert {
   id: string;
@@ -57,6 +58,20 @@ export default function NotificationManager({
   const [busy, setBusy] = useState(false);
   const [settingMain, setSettingMain] = useState(false);
   const [iosHelpOpen, setIosHelpOpen] = useState(false);
+  const seenPopupIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let hasNewPopup = false;
+    for (const p of popups) {
+      if (!seenPopupIdsRef.current.has(p.id)) {
+        seenPopupIdsRef.current.add(p.id);
+        hasNewPopup = true;
+      }
+    }
+    if (hasNewPopup) {
+      playSound("alert");
+    }
+  }, [popups]);
   const isThisMain = primaryProfile?.id === profileId;
   const pushOwnerLabel = primaryProfile
     ? `${primaryProfile.avatar_emoji} ${primaryProfile.name}`

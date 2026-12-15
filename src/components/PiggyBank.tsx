@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { formatMoney } from "@/lib/client-types";
+import { playSound } from "@/lib/sounds";
 import { useDeviceProfile } from "@/lib/device";
 
 interface PiggyBankProps {
@@ -2032,12 +2033,14 @@ export default function PiggyBank({
 
   function handleClick() {
     if (isVault) {
+      playSound("vaultToggle");
       setVaultOpen((prev) => !prev);
       setBurstText({
         key: Date.now(),
         text: `★ ∞ Vault • ${credits} Credits (${formatMoney(moneyMinor, currencySymbol)})`,
       });
     } else {
+      playSound("piggyTap");
       stateRef.current.clickShake = 1.0;
       setBurstText({
         key: Date.now(),
