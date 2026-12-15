@@ -192,12 +192,12 @@ export default function NotificationManager({
           {popups.map((popup) => (
             <div
               key={popup.id}
-              className={`pointer-events-auto rounded-2xl border border-amber-400/45 shadow-2xl shadow-black/60 px-3.5 py-3 flex items-start gap-3 animate-fade-slide-up ${
+              className={`pointer-events-auto rounded-2xl border border-amber-400/45 shadow-2xl shadow-black/60 px-3.5 py-3 flex items-start gap-3 animate-pop-in ${
                 isPhone ? "bg-slate-900" : "bg-slate-900/95 backdrop-blur-xl"
               }`}
             >
               <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/35 flex items-center justify-center shrink-0">
-                <BellRing className="w-4 h-4 text-amber-300" />
+                <BellRing className="w-4 h-4 text-amber-300 animate-pulse" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-xs sm:text-sm font-bold text-white leading-snug">

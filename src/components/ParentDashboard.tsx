@@ -791,16 +791,19 @@ export default function ParentDashboard() {
         {/* Quick Stats Strip */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
           <StatCard
+            index={0}
             label="Pending Deliveries"
             value={pendingDeliveries.length}
             accent="text-indigo-200 bg-indigo-500/15 border-indigo-400/25"
           />
           <StatCard
+            index={1}
             label="Chore Approvals"
             value={pendingLogs.length}
             accent="text-emerald-200 bg-emerald-500/15 border-emerald-400/25"
           />
           <StatCard
+            index={2}
             label={isPhone ? "Kid Requests" : "Kid Requests (Bonus, Quests & Rewards)"}
             value={
               pendingBonusRequests.length +
@@ -810,6 +813,7 @@ export default function ParentDashboard() {
             accent="text-amber-200 bg-amber-500/15 border-amber-400/25"
           />
           <StatCard
+            index={3}
             label="Household Members"
             value={parents.length + kids.length}
             sub={`${parents.length} parent${parents.length > 1 ? "s" : ""}, ${kids.length} kid${kids.length > 1 ? "s" : ""}`}
@@ -2841,7 +2845,7 @@ export default function ParentDashboard() {
                         ? `${badge} unread messages`
                         : `${badge} pending queue items`
                     }
-                    className={`absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center ${badgeColor}`}
+                    className={`absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center animate-badge-pop ${badgeColor}`}
                   >
                     {badge > 99 ? "99+" : badge}
                   </span>
@@ -2856,18 +2860,23 @@ export default function ParentDashboard() {
 }
 
 function StatCard({
+  index = 0,
   label,
   value,
   sub,
   accent,
 }: {
+  index?: number;
   label: string;
   value: number;
   sub?: string;
   accent: string;
 }) {
   return (
-    <div className={`rounded-2xl border p-3 sm:p-4 shadow-lg backdrop-blur-md ${accent}`}>
+    <div
+      style={{ "--stagger": index } as React.CSSProperties}
+      className={`animate-card-enter rounded-2xl border p-3 sm:p-4 shadow-lg backdrop-blur-md hover:-translate-y-0.5 transition duration-200 ${accent}`}
+    >
       <div className="text-[11px] sm:text-xs font-semibold opacity-85 leading-snug">
         {label}
       </div>
@@ -2898,7 +2907,7 @@ function TabBtn({
         playSound("tap");
         onClick();
       }}
-      className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+      className={`ui-press px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap ${
         active
           ? "bg-indigo-500 text-white shadow-sm"
           : "text-slate-300 hover:bg-white/5"
@@ -2909,7 +2918,7 @@ function TabBtn({
       {badge > 0 && (
         <span
           aria-label={`${badge} unread messages`}
-          className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold inline-flex items-center justify-center shadow-sm shadow-rose-500/40"
+          className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold inline-flex items-center justify-center shadow-sm shadow-rose-500/40 animate-badge-pop"
         >
           {badge > 99 ? "99+" : badge}
         </span>

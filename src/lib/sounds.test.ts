@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   getRecentPlayedSounds,
   isSoundEnabled,
+  playPinKey,
   playSound,
   setSoundEnabled,
   toggleSoundEnabled,
@@ -24,6 +25,7 @@ describe("Sound Preferences & Playback", () => {
     setSoundEnabled(false);
     const beforeLen = getRecentPlayedSounds().length;
     playSound("coinDrop");
+    playPinKey(2);
     expect(getRecentPlayedSounds().length).toBe(beforeLen);
   });
 });

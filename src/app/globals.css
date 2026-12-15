@@ -128,6 +128,75 @@ select option {
   }
 }
 
+@keyframes fade-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes card-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes badge-pop {
+  0% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes shake-soft {
+  0%,
+  100% {
+    transform: none;
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
 .animate-coin-float {
   animation: coin-float 1.1s ease-out forwards;
 }
@@ -136,8 +205,42 @@ select option {
   animation: fade-slide-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.animate-fade-in {
+  animation: fade-in 0.18s ease-out both;
+}
+
+.animate-pop-in {
+  animation: pop-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-enter {
+  animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 45ms);
+}
+
+.animate-badge-pop {
+  animation: badge-pop 0.32s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.animate-shake {
+  animation: shake-soft 0.36s ease-in-out both;
+}
+
 .animate-slow-coin-drop {
   animation: slow-coin-drop 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ui-press {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    opacity 150ms ease;
+}
+
+.ui-press:active {
+  transform: scale(0.96);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -146,7 +249,15 @@ select option {
   }
   .animate-coin-float,
   .animate-fade-slide-up,
+  .animate-fade-in,
+  .animate-pop-in,
+  .animate-card-enter,
+  .animate-badge-pop,
+  .animate-shake,
   .animate-slow-coin-drop {
     animation: none !important;
+  }
+  .ui-press {
+    transition: none !important;
   }
 }

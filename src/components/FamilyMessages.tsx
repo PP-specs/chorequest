@@ -186,7 +186,7 @@ export default function FamilyMessages({
             <Home className="w-4 h-4 shrink-0" />
             <span>Family Group</span>
             {(unreadSummary?.group ?? 0) > 0 && (
-              <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center">
+              <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center animate-badge-pop">
                 {unreadSummary!.group}
               </span>
             )}
@@ -212,7 +212,7 @@ export default function FamilyMessages({
                   <span>{p.avatar_emoji}</span>
                   <span>{p.name}</span>
                   {peerUnread > 0 && (
-                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center">
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center animate-badge-pop">
                       {peerUnread}
                     </span>
                   )}
@@ -362,7 +362,7 @@ export default function FamilyMessages({
               return (
                 <div
                   key={m.id}
-                  className={`flex flex-col ${
+                  className={`flex flex-col animate-pop-in ${
                     mine ? "items-end" : "items-start"
                   }`}
                 >

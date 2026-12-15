@@ -386,8 +386,19 @@ export default function KidDashboard() {
   useEffect(() => {
     const el = heroRef.current;
     if (!el) return;
+
+    const checkHeroInView = () => {
+      if (document.body.style.position === "fixed") return;
+      const r = el.getBoundingClientRect();
+      if (r.height <= 0) return;
+      const visibleH =
+        Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+      setIsHeroVisible(visibleH / r.height >= 0.65);
+    };
+
     const obs = new IntersectionObserver(
       (entries) => {
+        if (document.body.style.position === "fixed") return;
         for (const entry of entries) {
           setIsHeroVisible(entry.isIntersecting);
         }
@@ -395,7 +406,14 @@ export default function KidDashboard() {
       { threshold: 0.65 }
     );
     obs.observe(el);
-    return () => obs.disconnect();
+    window.addEventListener("scroll", checkHeroInView, { passive: true });
+    window.addEventListener("resize", checkHeroInView, { passive: true });
+    checkHeroInView();
+    return () => {
+      obs.disconnect();
+      window.removeEventListener("scroll", checkHeroInView);
+      window.removeEventListener("resize", checkHeroInView);
+    };
   }, [loading]);
 
   // Trigger slow coin drop + slow counter count-up ONLY when Credits Hero is visible
@@ -1437,7 +1455,7 @@ export default function KidDashboard() {
                 {unreadSummary.total > 0 && (
                   <span
                     aria-label={`${unreadSummary.total} unread messages`}
-                    className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold inline-flex items-center justify-center shadow-sm shadow-rose-500/40"
+                    className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold inline-flex items-center justify-center shadow-sm shadow-rose-500/40 animate-badge-pop"
                   >
                     {unreadSummary.total > 99 ? "99+" : unreadSummary.total}
                   </span>
@@ -1541,7 +1559,7 @@ export default function KidDashboard() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {rewards.map((reward) => {
+              {rewards.map((reward, rIdx) => {
               const isCash = reward.type === "CASH_OUT";
               const minCash = household.min_cashout_credits || 100;
               const rawCash =
@@ -1568,7 +1586,8 @@ export default function KidDashboard() {
               return (
                 <div
                   key={reward.id}
-                  className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 flex flex-col justify-between gap-4 shadow-lg hover:border-white/20 transition"
+                  className="animate-card-enter bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 flex flex-col justify-between gap-4 shadow-lg hover:border-white/25 hover:-translate-y-0.5 transition duration-200"
+                  style={{ "--stagger": rIdx } as React.CSSProperties}
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
@@ -2451,7 +2470,7 @@ export default function KidDashboard() {
                 {badge > 0 && (
                   <span
                     aria-label={`${badge} unread messages`}
-                    className="absolute top-1 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm shadow-rose-500/40"
+                    className="absolute top-1 right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm shadow-rose-500/40 animate-badge-pop"
                   >
                     {badge > 99 ? "99+" : badge}
                   </span>
@@ -2490,22 +2509,27 @@ function QuestSection({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {quests.map((q) => {
+          {quests.map((q, qIdx) => {
             const totalUsed = q.completed_count + q.pending_count;
+            const progressPct = Math.min(
+              100,
+              Math.round((totalUsed / Math.max(1, q.max_per_period)) * 100)
+            );
             return (
               <div
                 key={q.id}
-                className={`rounded-3xl border p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4 transition backdrop-blur-md ${
+                style={{ "--stagger": qIdx } as React.CSSProperties}
+                className={`animate-card-enter rounded-3xl border p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4 transition duration-200 backdrop-blur-md ${
                   q.can_complete
-                    ? "bg-slate-900/75 border-white/10 shadow-lg hover:border-indigo-400/50 hover:bg-slate-900/90"
+                    ? "bg-slate-900/75 border-white/10 shadow-lg hover:border-indigo-400/50 hover:bg-slate-900/90 hover:-translate-y-0.5"
                     : "bg-slate-950/75 border-white/5"
                 }`}
               >
-                <div className="flex items-start gap-3.5 min-w-0">
+                <div className="flex items-start gap-3.5 min-w-0 flex-1">
                   <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 border border-indigo-400/20 flex items-center justify-center text-2xl shrink-0">
                     {q.icon}
                   </div>
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 space-y-1 flex-1">
                     <div
                       className={`font-bold ${
                         q.can_complete ? "text-white" : "text-slate-300"
@@ -2541,6 +2565,16 @@ function QuestSection({
                         </span>
                       )}
                     </div>
+                    <div className="w-full h-2 rounded-full bg-slate-800/90 overflow-hidden border border-white/10 mt-1.5">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ease-out ${
+                          progressPct >= 100
+                            ? "bg-gradient-to-r from-emerald-400 to-teal-300"
+                            : "bg-gradient-to-r from-indigo-400 via-amber-400 to-yellow-300"
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -2549,7 +2583,7 @@ function QuestSection({
                     <button
                       onClick={() => onComplete(q)}
                       disabled={busyId === `quest-${q.id}`}
-                      className="min-h-[44px] px-3.5 sm:px-4 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-bold shadow-xs transition active:scale-95 flex items-center gap-1.5"
+                      className="ui-press min-h-[44px] px-3.5 sm:px-4 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-bold shadow-xs flex items-center gap-1.5"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       {busyId === `quest-${q.id}`

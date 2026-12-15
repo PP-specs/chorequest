@@ -28,7 +28,7 @@ import SoundToggle from "@/components/SoundToggle";
 import type { PublicProfile, Role } from "@/db/types";
 import { formatMoney, type SessionResponse } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
-import { playSound } from "@/lib/sounds";
+import { playPinKey, playSound } from "@/lib/sounds";
 
 const FAMILY_ICONS = ["🏆", "🏡", "🦁", "🚀", "🌟", "💎", "🏰", "🌈"];
 const PARENT_AVATARS = ["👑", "👩", "👨", "🧔", "👵", "👴", "🦸"];
@@ -175,7 +175,7 @@ export default function ProfileLauncher() {
   ): string {
     const next = raw.replace(/\D/g, "").slice(0, 4);
     if (next.length > prev.length) {
-      playSound("pinKey");
+      playPinKey(next.length);
     }
     setter(next);
     return next;
@@ -1019,7 +1019,7 @@ export default function ProfileLauncher() {
           </div>
 
           {error && (
-            <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 font-medium">
+            <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 font-medium animate-shake">
               {error}
             </div>
           )}
@@ -1217,12 +1217,13 @@ export default function ProfileLauncher() {
                 : "grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-4"
             }
           >
-            {kidProfiles.map((kid) => {
+            {kidProfiles.map((kid, idx) => {
               const isMain = primaryProfile?.id === kid.id;
               return (
                 <div
                   key={kid.id}
-                  className={`group bg-slate-900/75 hover:bg-slate-800/90 backdrop-blur-md rounded-3xl border shadow-lg hover:shadow-indigo-500/10 hover:-translate-y-0.5 transition-all duration-200 flex flex-col ${
+                  style={{ "--stagger": idx } as React.CSSProperties}
+                  className={`group animate-card-enter bg-slate-900/75 hover:bg-slate-800/90 backdrop-blur-md rounded-3xl border shadow-lg hover:shadow-indigo-500/10 hover:-translate-y-0.5 transition-all duration-200 flex flex-col ${
                     isMain
                       ? "border-amber-400/60 ring-1 ring-amber-400/30"
                       : "border-white/10 hover:border-indigo-400/60"
@@ -1231,7 +1232,7 @@ export default function ProfileLauncher() {
                   <button
                     type="button"
                     onClick={() => handleSelectProfile(kid)}
-                    className={`w-full flex-1 text-center flex flex-col items-center ${
+                    className={`w-full flex-1 text-center flex flex-col items-center ui-press ${
                       isPhone ? "p-4 pb-2.5 gap-2.5" : "p-6 pb-3 gap-3"
                     }`}
                   >
@@ -1284,12 +1285,13 @@ export default function ProfileLauncher() {
                   : "grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-4"
               }
             >
-              {parentProfiles.map((parent) => {
+              {parentProfiles.map((parent, idx) => {
                 const isMain = primaryProfile?.id === parent.id;
                 return (
                   <div
                     key={parent.id}
-                    className={`group bg-slate-950/90 hover:bg-slate-900 backdrop-blur-md rounded-3xl border shadow-xl hover:-translate-y-0.5 transition-all duration-200 flex flex-col text-white ${
+                    style={{ "--stagger": idx + kidProfiles.length } as React.CSSProperties}
+                    className={`group animate-card-enter bg-slate-950/90 hover:bg-slate-900 backdrop-blur-md rounded-3xl border shadow-xl hover:-translate-y-0.5 transition-all duration-200 flex flex-col text-white ${
                       isMain
                         ? "border-amber-400/65 ring-1 ring-amber-400/35"
                         : "border-amber-400/20 hover:border-amber-400/60"
@@ -1298,7 +1300,7 @@ export default function ProfileLauncher() {
                     <button
                       type="button"
                       onClick={() => handleSelectProfile(parent)}
-                      className={`w-full flex-1 text-center flex flex-col items-center ${
+                      className={`w-full flex-1 text-center flex flex-col items-center ui-press ${
                         isPhone ? "p-4 pb-2.5 gap-2.5" : "p-6 pb-3 gap-3"
                       }`}
                     >
@@ -1383,7 +1385,7 @@ export default function ProfileLauncher() {
               Sign in as <strong className="text-slate-200">{selectedParent.name}</strong> using the unified 4-digit Family PIN.
             </p>
             {error && (
-              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium">
+              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium animate-shake">
                 {error}
               </div>
             )}
@@ -1489,7 +1491,7 @@ export default function ProfileLauncher() {
               )}
             </p>
             {error && (
-              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium">
+              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium animate-shake">
                 {error}
               </div>
             )}
@@ -1707,7 +1709,7 @@ export default function ProfileLauncher() {
               )}
             </p>
             {error && (
-              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium">
+              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium animate-shake">
                 {error}
               </div>
             )}
