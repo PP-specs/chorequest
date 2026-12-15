@@ -1,8 +1,19 @@
 "use client";
 
-import React, { useEffect, useId } from "react";
+import React, { useEffect, useId, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useDeviceProfile } from "@/lib/device";
+
+const emptySubscribe = () => () => {};
+
+function useIsClient() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
 
 interface ModalProps {
   open: boolean;
@@ -21,11 +32,31 @@ export default function Modal({
 }: ModalProps) {
   const titleId = useId();
   const { isPhone } = useDeviceProfile();
+  const isClient = useIsClient();
 
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+
+    const scrollY = window.scrollY;
+    const body = document.body;
+    const html = document.documentElement;
+    const prev = {
+      position: body.style.position,
+      top: body.style.top,
+      left: body.style.left,
+      right: body.style.right,
+      width: body.style.width,
+      overflow: body.style.overflow,
+    };
+
+    // Freeze underlying scroll position so iOS Safari cannot jump to bottom
+    // when opening a photo preview or focusing a PIN input inside the modal.
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.left = "0";
+    body.style.right = "0";
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -34,36 +65,40 @@ export default function Modal({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      body.style.position = prev.position;
+      body.style.top = prev.top;
+      body.style.left = prev.left;
+      body.style.right = prev.right;
+      body.style.width = prev.width;
+      body.style.overflow = prev.overflow;
+      const prevScrollBehavior = html.style.scrollBehavior;
+      html.style.scrollBehavior = "auto";
+      window.scrollTo(0, scrollY);
+      html.style.scrollBehavior = prevScrollBehavior;
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || !isClient) return null;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
       onClick={onClose}
-      className={`fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-center ${
-        isPhone ? "items-end p-0" : "items-center p-4"
-      }`}
+      className={`fixed inset-0 z-50 bg-black/80 ${
+        isPhone ? "" : "backdrop-blur-sm"
+      } flex items-center justify-center p-3 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overscroll-contain`}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`bg-slate-900 border border-white/15 w-full shadow-2xl space-y-4 animate-fade-slide-up overflow-y-auto ${
+        className={`bg-slate-900 border border-white/15 w-full shadow-2xl space-y-4 overflow-y-auto overscroll-contain ${
           isPhone
-            ? "max-w-none rounded-t-3xl rounded-b-none px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] max-h-[90dvh]"
-            : `rounded-3xl ${maxWidthClass} p-5 sm:p-6 max-h-[90dvh]`
+            ? "rounded-3xl max-w-md px-4 py-4 max-h-[82dvh]"
+            : `rounded-3xl ${maxWidthClass} p-5 sm:p-6 max-h-[88dvh]`
         }`}
       >
-        {isPhone && (
-          <div className="flex justify-center pb-0.5" aria-hidden="true">
-            <span className="w-10 h-1 rounded-full bg-white/20" />
-          </div>
-        )}
         <div className="flex items-center justify-between gap-3">
           <h3
             id={titleId}
@@ -82,6 +117,7 @@ export default function Modal({
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

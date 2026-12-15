@@ -463,8 +463,8 @@ export default function ProfileLauncher() {
 
     return (
       <div
-        className={`min-h-screen flex items-center justify-center ${
-          isPhone ? "py-4 px-3" : "py-6 sm:py-12 px-4"
+        className={`min-h-screen flex items-center justify-center pt-[max(1rem,env(safe-area-inset-top))] ${
+          isPhone ? "pb-6 px-3" : "py-6 sm:py-12 px-4"
         }`}
       >
         <div className="w-full max-w-2xl bg-slate-900/80 backdrop-blur-xl rounded-3xl shadow-2xl shadow-black/50 border border-white/10 overflow-hidden animate-fade-slide-up">
@@ -576,7 +576,7 @@ export default function ProfileLauncher() {
                 <input
                   type="text"
                   required
-                  autoFocus
+                  autoFocus={!isPhone}
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   placeholder="e.g. CQ-7K4M-9P2X"
@@ -964,8 +964,8 @@ export default function ProfileLauncher() {
   if (primaryProfile?.role === "PARENT" && !showAllProfiles) {
     return (
       <div
-        className={`min-h-screen flex flex-col items-center justify-center ${
-          isPhone ? "px-4 py-6" : "px-4 py-10"
+        className={`min-h-screen flex flex-col items-center justify-center pt-[max(1rem,env(safe-area-inset-top))] ${
+          isPhone ? "px-4 pb-6" : "px-4 py-10"
         }`}
       >
         <div className="w-full max-w-sm rounded-3xl bg-slate-900/85 backdrop-blur-xl border border-amber-400/25 shadow-2xl shadow-black/60 p-6 space-y-5 animate-fade-slide-up text-center">
@@ -1002,7 +1002,7 @@ export default function ProfileLauncher() {
             <input
               type="password"
               inputMode="numeric"
-              autoFocus
+              autoFocus={!isPhone}
               maxLength={4}
               pattern="\d{4}"
               required
@@ -1045,8 +1045,8 @@ export default function ProfileLauncher() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col items-center justify-center ${
-        isPhone ? "px-3.5 py-6" : "px-4 py-10"
+      className={`min-h-screen flex flex-col items-center justify-center pt-[max(1rem,env(safe-area-inset-top))] ${
+        isPhone ? "px-3.5 pb-8" : "px-4 py-10"
       }`}
     >
       <div
@@ -1365,7 +1365,7 @@ export default function ProfileLauncher() {
               <input
                 type="password"
                 inputMode="numeric"
-                autoFocus
+                autoFocus={!isPhone}
                 maxLength={4}
                 pattern="\d{4}"
                 required
@@ -1464,7 +1464,7 @@ export default function ProfileLauncher() {
             <input
               type="password"
               inputMode="numeric"
-              autoFocus
+              autoFocus={!isPhone}
               maxLength={4}
               pattern="\d{4}"
               required
@@ -1524,7 +1524,7 @@ export default function ProfileLauncher() {
             <input
               type="password"
               inputMode="numeric"
-              autoFocus
+              autoFocus={!isPhone}
               maxLength={4}
               pattern="\d{4}"
               required
@@ -1593,7 +1593,7 @@ export default function ProfileLauncher() {
             <input
               type="text"
               required
-              autoFocus
+              autoFocus={!isPhone}
               placeholder={addRole === "PARENT" ? "Parent name" : "Kid name"}
               value={addName}
               onChange={(e) => setAddName(e.target.value)}
@@ -1678,7 +1678,7 @@ export default function ProfileLauncher() {
             <input
               type="password"
               inputMode="numeric"
-              autoFocus
+              autoFocus={!isPhone}
               maxLength={4}
               pattern="\d{4}"
               required

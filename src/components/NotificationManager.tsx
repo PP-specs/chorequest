@@ -172,12 +172,14 @@ export default function NotificationManager({
       {popups.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-50 w-[min(94vw,430px)] space-y-2 pointer-events-none"
+          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-50 w-[min(94vw,430px)] space-y-2 pointer-events-none [transform:translate3d(-50%,0,0)]"
         >
           {popups.map((popup) => (
             <div
               key={popup.id}
-              className="pointer-events-auto rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-amber-400/45 shadow-2xl shadow-black/60 px-3.5 py-3 flex items-start gap-3 animate-fade-slide-up"
+              className={`pointer-events-auto rounded-2xl border border-amber-400/45 shadow-2xl shadow-black/60 px-3.5 py-3 flex items-start gap-3 animate-fade-slide-up ${
+                isPhone ? "bg-slate-900" : "bg-slate-900/95 backdrop-blur-xl"
+              }`}
             >
               <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/35 flex items-center justify-center shrink-0">
                 <BellRing className="w-4 h-4 text-amber-300" />

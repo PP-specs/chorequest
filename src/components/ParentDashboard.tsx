@@ -680,8 +680,20 @@ export default function ParentDashboard() {
     pendingRewardRequests.length;
 
   return (
-    <div className={`min-h-screen ${isPhone ? "pb-28" : "pb-20"}`}>
-      <header className="sticky top-0 z-30 bg-slate-950/85 backdrop-blur-xl text-white border-b border-white/10 pt-[env(safe-area-inset-top)]">
+    <div
+      className={`min-h-screen ${
+        isPhone
+          ? "pt-[calc(4.1rem+env(safe-area-inset-top))] pb-28"
+          : "pb-20"
+      }`}
+    >
+      <header
+        className={`${
+          isPhone
+            ? "fixed top-0 inset-x-0 bg-[#070b18]/96 [transform:translate3d(0,0,0)]"
+            : "sticky top-0 bg-slate-950/85 backdrop-blur-xl"
+        } z-30 text-white border-b border-white/10 pt-[env(safe-area-inset-top)]`}
+      >
         <div className="max-w-6xl mx-auto px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
@@ -2742,7 +2754,7 @@ export default function ParentDashboard() {
       {isPhone && (
         <nav
           aria-label="Parent navigation"
-          className="fixed bottom-0 inset-x-0 z-40 bg-slate-950/92 backdrop-blur-xl border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18]/96 [transform:translate3d(0,0,0)] border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
         >
           {(
             [

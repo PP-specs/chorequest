@@ -54,10 +54,22 @@ export default function YellowParticleField() {
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    function resize() {
+    function resize(force = false) {
       if (!canvas || !ctx) return;
-      width = window.innerWidth;
-      height = window.innerHeight;
+      const nextWidth = window.innerWidth;
+      const nextHeight = window.innerHeight;
+      // Ignore slight vertical viewport changes from mobile Safari toolbar show/hide
+      // so scrolling doesn't clear and reallocate the canvas buffer mid-frame.
+      if (
+        !force &&
+        isPhoneRef.current &&
+        nextWidth === width &&
+        Math.abs(nextHeight - height) < 160
+      ) {
+        return;
+      }
+      width = nextWidth;
+      height = nextHeight;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
@@ -66,7 +78,7 @@ export default function YellowParticleField() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
-    resize();
+    resize(true);
 
     const count = isPhoneRef.current
       ? Math.min(36, Math.max(22, Math.floor((width * height) / 14000)))
@@ -98,7 +110,8 @@ export default function YellowParticleField() {
       mouse.active = false;
     }
 
-    window.addEventListener("resize", resize);
+    const handleResize = () => resize(false);
+    window.addEventListener("resize", handleResize, { passive: true });
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerup", onPointerReset, { passive: true });
     window.addEventListener("pointercancel", onPointerReset, { passive: true });
@@ -107,9 +120,15 @@ export default function YellowParticleField() {
 
     let rafId = 0;
     let lastTime = performance.now();
+    let lastPaint = 0;
 
     function draw(now: number) {
       if (!ctx) return;
+      if (!prefersReduced && isPhoneRef.current && now - lastPaint < 32) {
+        rafId = requestAnimationFrame(draw);
+        return;
+      }
+      lastPaint = now;
       const dtScale = Math.min((now - lastTime) / 16.67, 2.5);
       lastTime = now;
 
@@ -164,7 +183,7 @@ export default function YellowParticleField() {
 
     return () => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", handleResize);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerReset);
       window.removeEventListener("pointercancel", onPointerReset);
@@ -177,7 +196,7 @@ export default function YellowParticleField() {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="fixed inset-0 z-0 pointer-events-none"
+      className="fixed inset-0 z-0 pointer-events-none [transform:translate3d(0,0,0)]"
     />
   );
 }

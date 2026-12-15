@@ -18,7 +18,7 @@ html {
   scroll-behavior: smooth;
   background-color: #060914;
   color: #f1f5f9;
-  overflow-x: clip;
+  max-width: 100%;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -29,7 +29,7 @@ body {
   color: var(--foreground);
   min-height: 100vh;
   min-height: 100dvh;
-  overflow-x: clip;
+  max-width: 100%;
 }
 
 button,
@@ -106,7 +106,7 @@ select option {
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 

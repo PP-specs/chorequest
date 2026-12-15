@@ -924,8 +924,20 @@ export default function KidDashboard() {
   );
 
   return (
-    <div className={`min-h-screen ${isPhone ? "pb-28" : "pb-20"}`}>
-      <header className="sticky top-0 z-30 bg-slate-950/85 backdrop-blur-xl border-b border-white/10 pt-[env(safe-area-inset-top)]">
+    <div
+      className={`min-h-screen ${
+        isPhone
+          ? "pt-[calc(4.1rem+env(safe-area-inset-top))] pb-28"
+          : "pb-20"
+      }`}
+    >
+      <header
+        className={`${
+          isPhone
+            ? "fixed top-0 inset-x-0 bg-[#070b18]/96 [transform:translate3d(0,0,0)]"
+            : "sticky top-0 bg-slate-950/85 backdrop-blur-xl"
+        } z-30 border-b border-white/10 pt-[env(safe-area-inset-top)]`}
+      >
         <div className="max-w-5xl mx-auto px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3">
           <button
             type="button"
@@ -1020,7 +1032,7 @@ export default function KidDashboard() {
 
       {/* Scroll-up pill when new credits or spend-break animation is waiting off-screen */}
       {!isHeroVisible && (pendingDrop > 0 || pendingSpend > 0) && (
-        <div className="fixed top-[66px] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] animate-fade-slide-up">
+        <div className="fixed top-[calc(4.4rem+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] animate-fade-slide-up">
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
@@ -2347,7 +2359,7 @@ export default function KidDashboard() {
       {isPhone && (
         <nav
           aria-label="Kid navigation"
-          className="fixed bottom-0 inset-x-0 z-40 bg-slate-950/92 backdrop-blur-xl border-t border-white/15 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-4 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18]/96 [transform:translate3d(0,0,0)] border-t border-white/15 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-4 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
         >
           {(
             [

@@ -49,10 +49,10 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full bg-[#060914] text-slate-100 font-sans selection:bg-amber-400/30 selection:text-amber-100 overflow-x-clip">
+      <body className="min-h-full bg-[#060914] text-slate-100 font-sans selection:bg-amber-400/30 selection:text-amber-100">
         <DeviceProvider>
           <YellowParticleField />
-          <div className="relative z-10 min-h-screen pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+          <div className="relative z-10 min-h-screen pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
             {children}
           </div>
         </DeviceProvider>
