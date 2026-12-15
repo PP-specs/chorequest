@@ -4,11 +4,13 @@ import { hashPin } from "@/lib/auth";
 import {
   adjustCreditsManually,
   createBonusRequest,
+  createKidReminder,
   createQuestRequest,
   createRewardRequest,
   EconomyError,
   getHousehold,
   getHouseholdByCode,
+  getKidReminders,
   getKidWallet,
   getProfileById,
   getQuestsForKid,
@@ -24,6 +26,7 @@ import {
   reviewRewardRequest,
   sendFamilyMessage,
   setKidBonusMute,
+  toggleMessageReaction,
   transitionRedemption,
 } from "@/lib/economy";
 import {
@@ -767,5 +770,58 @@ describe("ChoreQuest Economy & Escrow", () => {
       endpoint
     );
     expect(afterRemove.length).toBe(0);
+  });
+
+  it("supports chat photos, emoji reaction toggling, and kid nudge reminders", async () => {
+    const validPhoto =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const mom = (await getProfileById(db, household.id, parentId))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+    const kid2 = (await getProfileById(db, household.id, kid2Id))!;
+
+    const msg = await sendFamilyMessage(
+      db,
+      household,
+      kid1,
+      "DIRECT",
+      "",
+      mom.id,
+      [validPhoto]
+    );
+    expect(JSON.parse(msg.photos_json)).toEqual([validPhoto]);
+
+    // Sibling cannot react to Mom<->Kid1 DM
+    await expect(
+      toggleMessageReaction(db, household, kid2, msg.id, "❤️")
+    ).rejects.toThrow(/Forbidden/i);
+
+    const added = await toggleMessageReaction(db, household, mom, msg.id, "❤️");
+    expect(added.added).toBe(true);
+    const thread = await getThreadMessages(db, household, kid1, "DIRECT", mom.id);
+    expect(thread[0].reactions).toEqual([
+      {
+        emoji: "❤️",
+        count: 1,
+        reactedByMe: false,
+        reactorNames: ["Mom"],
+      },
+    ]);
+
+    const removed = await toggleMessageReaction(db, household, mom, msg.id, "❤️");
+    expect(removed.added).toBe(false);
+    const threadAfter = await getThreadMessages(db, household, kid1, "DIRECT", mom.id);
+    expect(threadAfter[0].reactions).toEqual([]);
+
+    const { reminder, remainingTitles } = await createKidReminder(
+      db,
+      household,
+      mom,
+      kid1.id
+    );
+    expect(reminder.remaining_count).toBeGreaterThan(0);
+    expect(remainingTitles.length).toBeGreaterThan(0);
+    const reminders = await getKidReminders(db, household.id, kid1.id);
+    expect(reminders.length).toBe(1);
+    expect(reminders[0].parent_name).toBe("Mom");
   });
 });

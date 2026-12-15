@@ -9,6 +9,7 @@ import {
   sanitizeHousehold,
 } from "@/lib/api-helpers";
 import {
+  getKidReminders,
   getKidWallet,
   getProfiles,
   getQuestsForKid,
@@ -16,6 +17,7 @@ import {
   isKidBonusMuted,
   toPublicProfile,
 } from "@/lib/economy";
+import { getPasskeysForProfile } from "@/lib/webauthn";
 import type {
   BonusRequest,
   LedgerEntry,
@@ -68,6 +70,7 @@ export async function GET() {
         questRequests,
         rewardRequests,
         ledger,
+        reminders,
       ] = await Promise.all([
         getKidWallet(db, profile.id, household),
         getQuestsForKid(db, household, profile.id),
@@ -121,6 +124,7 @@ export async function GET() {
           household.id,
           profile.id
         ),
+        getKidReminders(db, household.id, profile.id),
       ]);
 
       return NextResponse.json({
@@ -138,6 +142,7 @@ export async function GET() {
         rewardRequests,
         messagePeers,
         unreadMessages,
+        reminders,
         recentLogs,
         ledger,
       });
@@ -160,6 +165,7 @@ export async function GET() {
       recentLogs,
       redemptions,
       ledger,
+      passkeys,
     ] = await Promise.all([
       Promise.all(
         kidProfiles.map(async (k) => ({
@@ -242,6 +248,7 @@ export async function GET() {
          LIMIT 60`,
         household.id
       ),
+      getPasskeysForProfile(db, household.id, profile.id),
     ]);
 
     return NextResponse.json({
@@ -258,6 +265,7 @@ export async function GET() {
       rewardRequests,
       messagePeers,
       unreadMessages,
+      passkeys,
       recentLogs,
       rewards,
       redemptions,

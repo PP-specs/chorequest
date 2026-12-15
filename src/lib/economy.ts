@@ -3,9 +3,11 @@ import type {
   BonusRequest,
   FamilyMessage,
   Household,
+  KidReminder,
   KidWallet,
   LedgerEntry,
   MessageChannelType,
+  MessageReactionSummary,
   Profile,
   PublicProfile,
   Quest,
@@ -259,14 +261,19 @@ const DATA_IMAGE_RE =
 const MAX_CHECKIN_PHOTOS = 3;
 const MAX_PHOTO_DATA_CHARS = 1_500_000;
 
-function sanitizeQuestPhotos(photos: string[] | undefined): string[] {
+const MAX_CHAT_PHOTOS = 2;
+
+function sanitizeQuestPhotos(
+  photos: string[] | undefined,
+  maxCount = MAX_CHECKIN_PHOTOS
+): string[] {
   if (!photos) return [];
   if (!Array.isArray(photos)) {
     throw new EconomyError("Photos must be an array of image data URLs", 400);
   }
-  if (photos.length > MAX_CHECKIN_PHOTOS) {
+  if (photos.length > maxCount) {
     throw new EconomyError(
-      `You can attach up to ${MAX_CHECKIN_PHOTOS} photos per check-in`,
+      `You can attach up to ${maxCount} photo${maxCount === 1 ? "" : "s"}`,
       400
     );
   }
@@ -1375,30 +1382,43 @@ export async function reviewRewardRequest(
   });
 }
 
+export const ALLOWED_CHAT_REACTIONS = [
+  "❤️",
+  "👍",
+  "🎉",
+  "🌟",
+  "😂",
+  "👏",
+] as const;
+
 export async function sendFamilyMessage(
   db: DbExecutor,
   household: Household,
   sender: Profile,
   channelType: MessageChannelType,
   body: string,
-  recipientId?: number | null
+  recipientId?: number | null,
+  photos?: string[]
 ): Promise<FamilyMessage> {
   return withTransaction(db, async (tx) => {
     const cleanBody = body.trim();
-    if (!cleanBody) {
+    const sanitizedPhotos = sanitizeQuestPhotos(photos, MAX_CHAT_PHOTOS);
+    if (!cleanBody && sanitizedPhotos.length === 0) {
       throw new EconomyError("Message cannot be empty", 400);
     }
     if (cleanBody.length > 1000) {
       throw new EconomyError("Message is too long (max 1000 characters)", 400);
     }
+    const photosJson = JSON.stringify(sanitizedPhotos);
 
     if (channelType === "GROUP") {
       const res = await tx.run(
-        `INSERT INTO messages (household_id, sender_id, channel_type, recipient_id, body)
-         VALUES (?, ?, 'GROUP', NULL, ?)`,
+        `INSERT INTO messages (household_id, sender_id, channel_type, recipient_id, body, photos_json)
+         VALUES (?, ?, 'GROUP', NULL, ?, ?)`,
         household.id,
         sender.id,
-        cleanBody
+        cleanBody,
+        photosJson
       );
       return (await tx.get<FamilyMessage>(
         "SELECT * FROM messages WHERE id = ?",
@@ -1424,12 +1444,13 @@ export async function sendFamilyMessage(
     }
 
     const res = await tx.run(
-      `INSERT INTO messages (household_id, sender_id, channel_type, recipient_id, body)
-       VALUES (?, ?, 'DIRECT', ?, ?)`,
+      `INSERT INTO messages (household_id, sender_id, channel_type, recipient_id, body, photos_json)
+       VALUES (?, ?, 'DIRECT', ?, ?, ?)`,
       household.id,
       sender.id,
       recipient.id,
-      cleanBody
+      cleanBody,
+      photosJson
     );
 
     return (await tx.get<FamilyMessage>(
@@ -1439,27 +1460,72 @@ export async function sendFamilyMessage(
   });
 }
 
+type RawThreadMessage = FamilyMessage & {
+  sender_name: string;
+  sender_avatar: string;
+  sender_role: string;
+};
+
+async function attachMessageReactions(
+  db: DbExecutor,
+  viewerId: number,
+  rows: RawThreadMessage[]
+): Promise<(RawThreadMessage & { reactions: MessageReactionSummary[] })[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const placeholders = ids.map(() => "?").join(", ");
+  const reactionRows = await db.all<{
+    message_id: number;
+    profile_id: number;
+    emoji: string;
+    reactor_name: string;
+  }>(
+    `SELECT mr.message_id, mr.profile_id, mr.emoji, p.name AS reactor_name
+     FROM message_reactions mr
+     JOIN profiles p ON p.id = mr.profile_id
+     WHERE mr.message_id IN (${placeholders})
+     ORDER BY mr.created_at ASC`,
+    ...ids
+  );
+
+  const byMsg = new Map<number, Map<string, MessageReactionSummary>>();
+  for (const r of reactionRows) {
+    let emojiMap = byMsg.get(r.message_id);
+    if (!emojiMap) {
+      emojiMap = new Map();
+      byMsg.set(r.message_id, emojiMap);
+    }
+    let summary = emojiMap.get(r.emoji);
+    if (!summary) {
+      summary = {
+        emoji: r.emoji,
+        count: 0,
+        reactedByMe: false,
+        reactorNames: [],
+      };
+      emojiMap.set(r.emoji, summary);
+    }
+    summary.count += 1;
+    if (r.profile_id === viewerId) summary.reactedByMe = true;
+    summary.reactorNames.push(r.reactor_name);
+  }
+
+  return rows.map((row) => ({
+    ...row,
+    photos_json: row.photos_json || "[]",
+    reactions: Array.from(byMsg.get(row.id)?.values() ?? []),
+  }));
+}
+
 export async function getThreadMessages(
   db: DbExecutor,
   household: Household,
   viewer: Profile,
   channelType: MessageChannelType,
   peerId?: number | null
-): Promise<
-  (FamilyMessage & {
-    sender_name: string;
-    sender_avatar: string;
-    sender_role: string;
-  })[]
-> {
+): Promise<(RawThreadMessage & { reactions: MessageReactionSummary[] })[]> {
   if (channelType === "GROUP") {
-    return db.all<
-      FamilyMessage & {
-        sender_name: string;
-        sender_avatar: string;
-        sender_role: string;
-      }
-    >(
+    const rows = await db.all<RawThreadMessage>(
       `SELECT m.*, p.name AS sender_name, p.avatar_emoji AS sender_avatar, p.role AS sender_role
        FROM messages m
        JOIN profiles p ON p.id = m.sender_id
@@ -1468,6 +1534,7 @@ export async function getThreadMessages(
        LIMIT 200`,
       household.id
     );
+    return attachMessageReactions(db, viewer.id, rows);
   }
 
   if (!peerId) {
@@ -1484,13 +1551,7 @@ export async function getThreadMessages(
     );
   }
 
-  return db.all<
-    FamilyMessage & {
-      sender_name: string;
-      sender_avatar: string;
-      sender_role: string;
-    }
-  >(
+  const rows = await db.all<RawThreadMessage>(
     `SELECT m.*, p.name AS sender_name, p.avatar_emoji AS sender_avatar, p.role AS sender_role
      FROM messages m
      JOIN profiles p ON p.id = m.sender_id
@@ -1505,6 +1566,60 @@ export async function getThreadMessages(
     peer.id,
     viewer.id
   );
+  return attachMessageReactions(db, viewer.id, rows);
+}
+
+export async function toggleMessageReaction(
+  db: DbExecutor,
+  household: Household,
+  actor: Profile,
+  messageId: number,
+  emoji: string
+): Promise<{ added: boolean }> {
+  const cleanEmoji = emoji.trim();
+  if (
+    !(ALLOWED_CHAT_REACTIONS as readonly string[]).includes(cleanEmoji)
+  ) {
+    throw new EconomyError("Unsupported reaction emoji", 400);
+  }
+
+  return withTransaction(db, async (tx) => {
+    const msg = await tx.get<FamilyMessage>(
+      "SELECT * FROM messages WHERE id = ? AND household_id = ?",
+      messageId,
+      household.id
+    );
+    if (!msg) {
+      throw new EconomyError("Message not found", 404);
+    }
+    if (
+      msg.channel_type === "DIRECT" &&
+      msg.sender_id !== actor.id &&
+      msg.recipient_id !== actor.id
+    ) {
+      throw new EconomyError("Forbidden", 403);
+    }
+
+    const del = await tx.run(
+      `DELETE FROM message_reactions
+       WHERE message_id = ? AND profile_id = ? AND emoji = ?`,
+      msg.id,
+      actor.id,
+      cleanEmoji
+    );
+    if (del.rowsAffected > 0) {
+      return { added: false };
+    }
+
+    await tx.run(
+      `INSERT INTO message_reactions (message_id, profile_id, emoji)
+       VALUES (?, ?, ?)`,
+      msg.id,
+      actor.id,
+      cleanEmoji
+    );
+    return { added: true };
+  });
 }
 
 /**
@@ -1623,4 +1738,77 @@ export async function getUnreadMessageSummary(
     group,
     directByPeerId,
   };
+}
+
+/**
+ * Creates a gentle reminder nudge for a child based on their remaining open quests today.
+ */
+export async function createKidReminder(
+  db: DbExecutor,
+  household: Household,
+  parent: Profile,
+  kidId: number,
+  customNote?: string,
+  now: Date = new Date()
+): Promise<{ reminder: KidReminder; kid: Profile; remainingTitles: string[] }> {
+  const kid = await getProfileById(db, household.id, kidId);
+  if (!kid || kid.role !== "KID") {
+    throw new EconomyError("Kid profile not found", 404);
+  }
+
+  const quests = await getQuestsForKid(db, household, kid.id, now);
+  const openQuests = quests.filter((q) => q.can_complete);
+  const remainingCount = openQuests.length;
+  const remainingTitles = openQuests.slice(0, 3).map((q) => q.title);
+
+  const cleanNote = customNote?.trim();
+  let text: string;
+  if (cleanNote) {
+    if (cleanNote.length > 200) {
+      throw new EconomyError("Reminder note must be 200 characters or fewer", 400);
+    }
+    text = cleanNote;
+  } else if (remainingCount > 0) {
+    const suffix = remainingCount > 3 ? `, +${remainingCount - 3} more` : "";
+    text = `You still have ${remainingCount} quest${remainingCount === 1 ? "" : "s"} left today: ${remainingTitles.join(", ")}${suffix}`;
+  } else {
+    text = "Great job today! Check in on ChoreQuest to see your credits.";
+  }
+
+  const res = await db.run(
+    `INSERT INTO kid_reminders (household_id, kid_id, parent_id, message, remaining_count)
+     VALUES (?, ?, ?, ?, ?)`,
+    household.id,
+    kid.id,
+    parent.id,
+    text,
+    remainingCount
+  );
+
+  const reminder = (await db.get<KidReminder>(
+    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar
+     FROM kid_reminders kr
+     JOIN profiles p ON p.id = kr.parent_id
+     WHERE kr.id = ?`,
+    res.lastInsertRowid
+  ))!;
+
+  return { reminder, kid, remainingTitles };
+}
+
+export async function getKidReminders(
+  db: DbExecutor,
+  householdId: number,
+  kidId: number
+): Promise<KidReminder[]> {
+  return db.all<KidReminder>(
+    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar
+     FROM kid_reminders kr
+     JOIN profiles p ON p.id = kr.parent_id
+     WHERE kr.household_id = ? AND kr.kid_id = ?
+     ORDER BY kr.id DESC
+     LIMIT 10`,
+    householdId,
+    kidId
+  );
 }

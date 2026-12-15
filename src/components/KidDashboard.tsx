@@ -80,6 +80,7 @@ export default function KidDashboard() {
     unreadTotal: number;
     pendingLogIds: Set<number>;
     deliveredIds: Set<number>;
+    reminderIds: Set<number>;
   } | null>(null);
 
   useEffect(() => {
@@ -251,6 +252,7 @@ export default function KidDashboard() {
           .filter((r) => r.status === "PARENT_DELIVERED")
           .map((r) => r.id)
       );
+      const nextReminderIds = new Set((typed.reminders || []).map((r) => r.id));
 
       const prev = prevSnapshotRef.current;
       if (prev) {
@@ -260,6 +262,17 @@ export default function KidDashboard() {
             body: `You have ${nextUnread.total} unread message${nextUnread.total === 1 ? "" : "s"}.`,
             actionLabel: "View Chat",
             onAction: () => setTab("messages"),
+          });
+        }
+        const newReminder = (typed.reminders || []).find(
+          (rem) => !prev.reminderIds.has(rem.id)
+        );
+        if (newReminder) {
+          pushPopup({
+            title: `⏰ Reminder from ${newReminder.parent_name}`,
+            body: newReminder.message,
+            actionLabel: "View Quests",
+            onAction: () => setTab("quests"),
           });
         }
         const newlyDelivered = typed.redemptions.find(
@@ -288,6 +301,7 @@ export default function KidDashboard() {
         unreadTotal: nextUnread.total,
         pendingLogIds: nextPendingLogIds,
         deliveredIds: nextDeliveredIds,
+        reminderIds: nextReminderIds,
       };
     },
     [pushPopup]

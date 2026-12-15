@@ -78,6 +78,9 @@ export async function POST(req: Request) {
         ? Number(body.recipientId)
         : null;
     const text = String(body?.body || "");
+    const photos = Array.isArray(body?.photos)
+      ? (body.photos as string[])
+      : undefined;
 
     const db = await getDb();
     const message = await sendFamilyMessage(
@@ -86,10 +89,12 @@ export async function POST(req: Request) {
       ctx.profile,
       channelType,
       text,
-      recipientId
+      recipientId,
+      photos
     );
 
     const allProfiles = await getProfiles(db, ctx.household.id);
+    const preview = (message.body || "📸 Sent a photo").slice(0, 120);
     if (channelType === "GROUP") {
       const otherParents = allProfiles
         .filter((p) => p.id !== ctx.profile.id && p.role === "PARENT")
@@ -97,7 +102,6 @@ export async function POST(req: Request) {
       const otherKids = allProfiles
         .filter((p) => p.id !== ctx.profile.id && p.role === "KID")
         .map((p) => p.id);
-      const preview = message.body.slice(0, 120);
       await Promise.all([
         sendPushToProfiles(db, ctx.household.id, otherParents, {
           title: `💬 Family Group • ${ctx.profile.name}`,
@@ -117,7 +121,7 @@ export async function POST(req: Request) {
       if (target) {
         await sendPushToProfiles(db, ctx.household.id, [target.id], {
           title: `💬 Message from ${ctx.profile.name}`,
-          body: message.body.slice(0, 120),
+          body: preview,
           url: target.role === "PARENT" ? "/parent?tab=messages" : "/kid?tab=messages",
           tag: `msg-dm-${ctx.profile.id}-${target.id}`,
         });

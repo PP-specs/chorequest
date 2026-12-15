@@ -1,10 +1,27 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
 import { Bell, BellRing, CheckCircle2, Smartphone, Star, X } from "lucide-react";
 import type { PublicProfile } from "@/db/types";
 import { useDeviceProfile } from "@/lib/device";
 import { playSound } from "@/lib/sounds";
+
+const emptySubscribe = () => () => {};
+
+function useIsClient() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+}
 
 export interface InAppPopupAlert {
   id: string;
@@ -54,6 +71,7 @@ export default function NotificationManager({
   onDismissPopup,
 }: NotificationManagerProps) {
   const { isPhone } = useDeviceProfile();
+  const isClient = useIsClient();
   const [status, setStatus] = useState<PushUiStatus>("checking");
   const [busy, setBusy] = useState(false);
   const [settingMain, setSettingMain] = useState(false);
@@ -186,58 +204,61 @@ export default function NotificationManager({
 
   return (
     <>
-      {/* Floating Push Pop-Up Alerts Stack */}
-      {popups.length > 0 && (
-        <div
-          aria-live="polite"
-          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-50 w-[min(94vw,430px)] space-y-2 pointer-events-none [transform:translate3d(-50%,0,0)]"
-        >
-          {popups.map((popup) => (
-            <div
-              key={popup.id}
-              className={`pointer-events-auto rounded-2xl border border-amber-400/45 shadow-2xl shadow-black/60 px-3.5 py-3 flex items-start gap-3 animate-pop-in ${
-                isPhone ? "bg-slate-900" : "bg-slate-900/95 backdrop-blur-xl"
-              }`}
-            >
-              <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/35 flex items-center justify-center shrink-0">
-                <BellRing className="w-4 h-4 text-amber-300 animate-pulse" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-xs sm:text-sm font-bold text-white leading-snug">
-                  {popup.title}
-                </div>
-                <div className="text-xs text-slate-300 mt-0.5 line-clamp-2 break-words">
-                  {popup.body}
-                </div>
-                {popup.onAction && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSound("tap");
-                      popup.onAction?.();
-                      onDismissPopup(popup.id);
-                    }}
-                    className="mt-2 inline-flex items-center px-3 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-bold transition"
-                  >
-                    {popup.actionLabel || "Open"}
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  playSound("modalClose");
-                  onDismissPopup(popup.id);
-                }}
-                aria-label="Dismiss notification"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition shrink-0"
+      {/* Floating Push Pop-Up Alerts Stack (portaled cleanly to document.body) */}
+      {isClient &&
+        popups.length > 0 &&
+        createPortal(
+          <div
+            aria-live="polite"
+            className="fixed top-[max(0.75rem,env(safe-area-inset-top))] inset-x-0 mx-auto z-50 w-[min(94vw,430px)] space-y-2 pointer-events-none"
+          >
+            {popups.map((popup) => (
+              <div
+                key={popup.id}
+                className={`pointer-events-auto rounded-2xl border border-amber-400/45 shadow-2xl shadow-black/60 px-3.5 py-3 flex items-start gap-3 animate-pop-in ${
+                  isPhone ? "bg-slate-900" : "bg-slate-900/95 backdrop-blur-xl"
+                }`}
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+                <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/35 flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4 text-amber-300 animate-pulse" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs sm:text-sm font-bold text-white leading-snug">
+                    {popup.title}
+                  </div>
+                  <div className="text-xs text-slate-300 mt-0.5 line-clamp-2 break-words">
+                    {popup.body}
+                  </div>
+                  {popup.onAction && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound("tap");
+                        popup.onAction?.();
+                        onDismissPopup(popup.id);
+                      }}
+                      className="mt-2 inline-flex items-center px-3 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-bold transition"
+                    >
+                      {popup.actionLabel || "Open"}
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound("modalClose");
+                    onDismissPopup(popup.id);
+                  }}
+                  aria-label="Dismiss notification"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>,
+          document.body
+        )}
 
       {/* Push Opt-In Pill */}
       {(status === "prompt" || status === "ios-install") && (

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Coins,
   Copy,
+  Fingerprint,
   KeyRound,
   Laptop,
   Lock,
@@ -29,6 +30,12 @@ import type { PublicProfile, Role } from "@/db/types";
 import { formatMoney, type SessionResponse } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
 import { playPinKey, playSound } from "@/lib/sounds";
+import {
+  isWebAuthnSupported,
+  runPasskeyAuthentication,
+} from "@/lib/webauthn-client";
+
+const emptySubscribe = () => () => {};
 
 const FAMILY_ICONS = ["🏆", "🏡", "🦁", "🚀", "🌟", "💎", "🏰", "🌈"];
 const PARENT_AVATARS = ["👑", "👩", "👨", "🧔", "👵", "👴", "🦸"];
@@ -80,6 +87,11 @@ export default function ProfileLauncher() {
   } | null>(null);
   const [primaryPinInput, setPrimaryPinInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const passkeySupported = useSyncExternalStore(
+    emptySubscribe,
+    () => isWebAuthnSupported(),
+    () => false
+  );
 
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addGatePin, setAddGatePin] = useState("");
@@ -219,6 +231,49 @@ export default function ProfileLauncher() {
     } catch {
       playSound("pinError");
       setError("Network error while switching profile");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function loginWithPasskey(profileId: number, makePrimary = false) {
+    playSound("tap");
+    setSubmitting(true);
+    setError(null);
+    try {
+      const optRes = await fetch("/api/webauthn/auth/options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profileId }),
+      });
+      const optJson = await optRes.json();
+      if (!optRes.ok) {
+        playSound("pinError");
+        setError(optJson.error || "Passkey check unavailable");
+        return;
+      }
+
+      const assertion = await runPasskeyAuthentication(optJson.options);
+      const verRes = await fetch("/api/webauthn/auth/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profileId, makePrimary, assertion }),
+      });
+      const verJson = await verRes.json();
+      if (!verRes.ok) {
+        playSound("pinError");
+        setError(verJson.error || "Face ID / passkey verification failed");
+        return;
+      }
+      playSound("pinSuccess");
+      router.push("/parent");
+    } catch (err) {
+      playSound("pinError");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Face ID cancelled — enter Family PIN below"
+      );
     } finally {
       setSubmitting(false);
     }
@@ -1043,6 +1098,18 @@ export default function ProfileLauncher() {
             </div>
           )}
 
+          {passkeySupported && primaryProfile.has_passkey && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void loginWithPasskey(primaryProfile.id, false)}
+              className="ui-press w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 disabled:opacity-50 text-slate-950 text-sm font-extrabold shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2"
+            >
+              <Fingerprint className="w-4 h-4" />
+              {submitting ? "Checking..." : "Unlock with Face ID / Passkey"}
+            </button>
+          )}
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1408,6 +1475,19 @@ export default function ProfileLauncher() {
               <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium animate-shake">
                 {error}
               </div>
+            )}
+            {passkeySupported && selectedParent.has_passkey && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() =>
+                  void loginWithPasskey(selectedParent.id, makePrimaryOnLogin)
+                }
+                className="ui-press w-full py-2.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 disabled:opacity-50 text-slate-950 text-xs font-extrabold shadow-md flex items-center justify-center gap-2"
+              >
+                <Fingerprint className="w-4 h-4" />
+                {submitting ? "Verifying..." : "Unlock with Face ID / Passkey"}
+              </button>
             )}
             <form
               onSubmit={(e) => {

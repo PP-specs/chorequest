@@ -175,7 +175,50 @@ CREATE TABLE IF NOT EXISTS messages (
   channel_type TEXT NOT NULL CHECK (channel_type IN ('GROUP', 'DIRECT')),
   recipient_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE,
   body TEXT NOT NULL,
+  photos_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS message_reactions (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (message_id, profile_id, emoji)
+);
+
+CREATE TABLE IF NOT EXISTS kid_reminders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  parent_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  message TEXT NOT NULL,
+  remaining_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS passkey_credentials (
+  id TEXT PRIMARY KEY,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  public_key TEXT NOT NULL,
+  counter INTEGER NOT NULL DEFAULT 0,
+  transports_json TEXT NOT NULL DEFAULT '[]',
+  device_label TEXT NOT NULL DEFAULT 'Passkey Device',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_used_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_passkeys_profile ON passkey_credentials(household_id, profile_id);
+
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+  challenge TEXT PRIMARY KEY,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('REGISTER', 'AUTH')),
+  expires_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS rewards (
@@ -330,6 +373,13 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
      WHERE completed_at IS NULL AND logged_at IS NOT NULL;`
   );
 
+  const msgCols = await db.all<{ name: string }>("PRAGMA table_info(messages)");
+  if (!msgCols.some((c) => c.name === "photos_json")) {
+    await db.exec(
+      "ALTER TABLE messages ADD COLUMN photos_json TEXT NOT NULL DEFAULT '[]';"
+    );
+  }
+
   await db.exec(
     `CREATE TABLE IF NOT EXISTS message_reads (
       profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
@@ -338,6 +388,42 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       last_read_message_id INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY (profile_id, channel_type, peer_id)
+    );
+    CREATE TABLE IF NOT EXISTS message_reactions (
+      message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      emoji TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (message_id, profile_id, emoji)
+    );
+    CREATE TABLE IF NOT EXISTS kid_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      parent_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      message TEXT NOT NULL,
+      remaining_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
+    CREATE TABLE IF NOT EXISTS passkey_credentials (
+      id TEXT PRIMARY KEY,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      public_key TEXT NOT NULL,
+      counter INTEGER NOT NULL DEFAULT 0,
+      transports_json TEXT NOT NULL DEFAULT '[]',
+      device_label TEXT NOT NULL DEFAULT 'Passkey Device',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      last_used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_passkeys_profile ON passkey_credentials(household_id, profile_id);
+    CREATE TABLE IF NOT EXISTS webauthn_challenges (
+      challenge TEXT PRIMARY KEY,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('REGISTER', 'AUTH')),
+      expires_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

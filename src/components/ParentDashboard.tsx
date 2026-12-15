@@ -4,9 +4,11 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeftRight,
+  BellRing,
   Check,
   Clock,
   Coins,
+  Fingerprint,
   Gift,
   HandHeart,
   Laptop,
@@ -42,6 +44,10 @@ import {
 } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
 import { playSound } from "@/lib/sounds";
+import {
+  isWebAuthnSupported,
+  runPasskeyRegistration,
+} from "@/lib/webauthn-client";
 import type {
   PublicProfile,
   Quest,
@@ -418,6 +424,103 @@ export default function ParentDashboard() {
         text: `This device is now set mainly for ${profile.name}. Next open will ask for Family PIN before signing in.`,
       });
       await loadDashboard();
+    }
+  }
+
+  async function handleRegisterPasskey() {
+    if (!isWebAuthnSupported()) {
+      playSound("pinError");
+      setBanner({
+        type: "error",
+        text: "Face ID / Passkey login is not supported in this browser.",
+      });
+      return;
+    }
+    playSound("tap");
+    setBusy(true);
+    setBanner(null);
+    try {
+      const optRes = await fetch("/api/webauthn/register/options", {
+        method: "POST",
+      });
+      const optJson = await optRes.json();
+      if (!optRes.ok) {
+        playSound("pinError");
+        setBanner({
+          type: "error",
+          text: optJson.error || "Could not start biometric setup",
+        });
+        return;
+      }
+
+      const payload = await runPasskeyRegistration(optJson.options);
+      const verRes = await fetch("/api/webauthn/register/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const verJson = await verRes.json();
+      if (!verRes.ok) {
+        playSound("pinError");
+        setBanner({
+          type: "error",
+          text: verJson.error || "Could not save passkey",
+        });
+        return;
+      }
+
+      playSound("celebrate");
+      setBanner({
+        type: "success",
+        text: `Face ID / Passkey enabled on this device (${verJson.credential.device_label})!`,
+      });
+      await loadDashboard();
+    } catch (err) {
+      playSound("pinError");
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Passkey setup cancelled",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeletePasskey(credId: string) {
+    await runAction(
+      "/api/webauthn/credentials",
+      "DELETE",
+      { id: credId },
+      "Removed passkey from this account"
+    );
+  }
+
+  async function handleSendReminder(kidId: number, kidName: string) {
+    playSound("tap");
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/profiles/${kidId}/remind`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        playSound("pinError");
+        setBanner({ type: "error", text: json.error || "Reminder failed" });
+        return;
+      }
+      playSound("questSubmit");
+      setBanner({
+        type: "success",
+        text: `Sent gentle push reminder to ${kidName}!`,
+      });
+    } catch {
+      playSound("pinError");
+      setBanner({ type: "error", text: "Network error sending reminder" });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -2064,6 +2167,60 @@ export default function ParentDashboard() {
                     </div>
                   ))}
                 </div>
+
+                {/* Face ID / Passkey Quick Unlock Section */}
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                        <Fingerprint className="w-4 h-4 text-amber-300" />
+                        Face ID / Passkey Quick Unlock
+                      </h4>
+                      <p className="text-xs text-slate-400">
+                        Unlock {profile.name} with Face ID / Touch ID alongside the Family PIN fallback.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleRegisterPasskey}
+                      className="ui-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
+                    >
+                      <Fingerprint className="w-3.5 h-3.5" />
+                      Enable Face ID / Passkey
+                    </button>
+                  </div>
+                  {(data.passkeys || []).length > 0 && (
+                    <div className="space-y-2">
+                      {data.passkeys.map((pk) => (
+                        <div
+                          key={pk.id}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/70 border border-white/10 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold text-emerald-200">
+                              🔐 {pk.device_label}
+                            </span>
+                            <span className="text-slate-400 ml-2 text-[11px]">
+                              {pk.last_used_at
+                                ? `Used ${pk.last_used_at.slice(0, 10)}`
+                                : `Added ${pk.created_at.slice(0, 10)}`}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeletePasskey(pk.id)}
+                            aria-label={`Remove ${pk.device_label}`}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <form
@@ -2135,35 +2292,46 @@ export default function ParentDashboard() {
                       )}
                     </strong>
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        runAction(
-                          `/api/profiles/${k.id}/mute`,
-                          "POST",
-                          { mute: !k.is_bonus_muted },
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        disabled={busy}
+                        onClick={() => handleSendReminder(k.id, k.name)}
+                        className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-indigo-400/35 bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-100"
+                        title={`Send 1-tap quest reminder to ${k.name}`}
+                      >
+                        <BellRing className="w-3.5 h-3.5 text-amber-300" />
+                        Remind
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          runAction(
+                            `/api/profiles/${k.id}/mute`,
+                            "POST",
+                            { mute: !k.is_bonus_muted },
+                            k.is_bonus_muted
+                              ? `Unmuted ${k.name}`
+                              : `Muted ${k.name}'s bonus requests for 24h`
+                          )
+                        }
+                        className={`ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
                           k.is_bonus_muted
-                            ? `Unmuted ${k.name}`
-                            : `Muted ${k.name}'s bonus requests for 24h`
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                        k.is_bonus_muted
-                          ? "bg-amber-400 border-amber-300 text-slate-950"
-                          : "bg-slate-950 border-white/15 hover:bg-rose-500/20 hover:text-rose-200 text-slate-300"
-                      }`}
-                    >
-                      {k.is_bonus_muted ? (
-                        <>
-                          <Volume2 className="w-3.5 h-3.5" /> Unmute Bonus
-                        </>
-                      ) : (
-                        <>
-                          <VolumeX className="w-3.5 h-3.5" /> Mute Bonus 24h
-                        </>
-                      )}
-                    </button>
+                            ? "bg-amber-400 border-amber-300 text-slate-950"
+                            : "bg-slate-950 border-white/15 hover:bg-rose-500/20 hover:text-rose-200 text-slate-300"
+                        }`}
+                      >
+                        {k.is_bonus_muted ? (
+                          <>
+                            <Volume2 className="w-3.5 h-3.5" /> Unmute Bonus
+                          </>
+                        ) : (
+                          <>
+                            <VolumeX className="w-3.5 h-3.5" /> Mute Bonus 24h
+                          </>
+                        )}
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setEditingProfile(k)}
@@ -2359,6 +2527,60 @@ export default function ParentDashboard() {
                       </div>
                     </div>
                   ))}
+                </div>
+
+                {/* Face ID / Passkey Quick Unlock Section */}
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                        <Fingerprint className="w-4 h-4 text-amber-300" />
+                        Face ID / Passkey Quick Unlock
+                      </h4>
+                      <p className="text-xs text-slate-400">
+                        Unlock {profile.name} with Face ID / Touch ID alongside the Family PIN fallback.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleRegisterPasskey}
+                      className="ui-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
+                    >
+                      <Fingerprint className="w-3.5 h-3.5" />
+                      Enable Face ID / Passkey
+                    </button>
+                  </div>
+                  {(data.passkeys || []).length > 0 && (
+                    <div className="space-y-2">
+                      {data.passkeys.map((pk) => (
+                        <div
+                          key={pk.id}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/70 border border-white/10 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-semibold text-emerald-200">
+                              🔐 {pk.device_label}
+                            </span>
+                            <span className="text-slate-400 ml-2 text-[11px]">
+                              {pk.last_used_at
+                                ? `Used ${pk.last_used_at.slice(0, 10)}`
+                                : `Added ${pk.created_at.slice(0, 10)}`}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDeletePasskey(pk.id)}
+                            aria-label={`Remove ${pk.device_label}`}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

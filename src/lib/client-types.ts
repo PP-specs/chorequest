@@ -1,8 +1,11 @@
 import type {
   BonusRequest,
   FamilyMessage,
+  KidReminder,
   KidWallet,
   LedgerEntry,
+  MessageReactionSummary,
+  PasskeyCredentialSummary,
   PublicProfile,
   Quest,
   QuestLog,
@@ -51,6 +54,7 @@ export interface KidDashboardData {
   rewardRequests: RewardRequest[];
   messagePeers: PublicProfile[];
   unreadMessages: UnreadMessageSummary;
+  reminders: KidReminder[];
   recentLogs: (QuestLog & { quest_title: string; quest_icon: string })[];
   ledger: LedgerEntry[];
 }
@@ -85,6 +89,7 @@ export interface ParentDashboardData {
   })[];
   messagePeers: PublicProfile[];
   unreadMessages: UnreadMessageSummary;
+  passkeys: PasskeyCredentialSummary[];
   recentLogs: (QuestLog & {
     quest_title: string;
     quest_icon: string;
@@ -100,6 +105,7 @@ export type ThreadMessage = FamilyMessage & {
   sender_name: string;
   sender_avatar: string;
   sender_role: string;
+  reactions: MessageReactionSummary[];
 };
 
 export function formatMoney(minorAmount: number, symbol: string): string {

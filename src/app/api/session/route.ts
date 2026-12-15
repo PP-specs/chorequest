@@ -21,6 +21,7 @@ import {
   getProfiles,
   toPublicProfile,
 } from "@/lib/economy";
+import { getProfileIdsWithPasskeys } from "@/lib/webauthn";
 
 export async function GET() {
   try {
@@ -38,11 +39,18 @@ export async function GET() {
       });
     }
 
-    const profiles = (await getProfiles(db, household.id)).map(toPublicProfile);
+    const passkeySet = await getProfileIdsWithPasskeys(db, household.id);
+    const profiles = (await getProfiles(db, household.id)).map((p) => ({
+      ...toPublicProfile(p),
+      has_passkey: passkeySet.has(p.id),
+    }));
     const ctx = await getAuthContext();
     const currentProfile =
       ctx && ctx.household.id === household.id
-        ? toPublicProfile(ctx.profile)
+        ? {
+            ...toPublicProfile(ctx.profile),
+            has_passkey: passkeySet.has(ctx.profile.id),
+          }
         : null;
     const primaryId = await getPrimaryDeviceProfileId(household.id);
     const primaryProfile =

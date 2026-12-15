@@ -67,7 +67,7 @@ export default function PhotoAttachments({
               <img
                 src={previewSrc}
                 alt={label}
-                className="max-w-full max-h-[70vh] object-contain"
+                className="w-full max-h-[70vh] object-contain"
               />
             </div>
             <button

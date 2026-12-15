@@ -1,11 +1,23 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Home, MessageCircle, Send } from "lucide-react";
+import {
+  Camera,
+  Home,
+  ImagePlus,
+  MessageCircle,
+  Send,
+  Smile,
+  Trash2,
+} from "lucide-react";
+import PhotoAttachments from "@/components/PhotoAttachments";
 import { useDeviceProfile } from "@/lib/device";
+import { compressImageFileToDataUrl } from "@/lib/photo-utils";
 import { playSound } from "@/lib/sounds";
 import type { PublicProfile, UnreadMessageSummary } from "@/db/types";
-import type { ThreadMessage } from "@/lib/client-types";
+import { parseQuestPhotos, type ThreadMessage } from "@/lib/client-types";
+
+const CHAT_REACTION_OPTIONS = ["❤️", "👍", "🎉", "🌟", "😂", "👏"] as const;
 
 interface FamilyMessagesProps {
   currentProfile: PublicProfile;
@@ -26,6 +38,9 @@ export default function FamilyMessages({
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState("");
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [compressingPhotos, setCompressingPhotos] = useState(false);
+  const [openPickerForId, setOpenPickerForId] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -105,9 +120,55 @@ export default function FamilyMessages({
     el.scrollTop = el.scrollHeight;
   }, [messages, channelType, selectedPeerId]);
 
+  async function handleSelectPhotos(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    const remaining = 2 - photos.length;
+    if (remaining <= 0) {
+      setError("You can attach up to 2 photos per message.");
+      return;
+    }
+
+    setError(null);
+    setCompressingPhotos(true);
+    try {
+      const compressed: string[] = [];
+      for (const file of files.slice(0, remaining)) {
+        compressed.push(await compressImageFileToDataUrl(file));
+      }
+      setPhotos((prev) => [...prev, ...compressed].slice(0, 2));
+      playSound("questSubmit");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not process selected photo"
+      );
+    } finally {
+      setCompressingPhotos(false);
+    }
+  }
+
+  async function handleToggleReaction(messageId: number, emoji: string) {
+    playSound("tap");
+    setOpenPickerForId(null);
+    try {
+      const res = await fetch(`/api/messages/${messageId}/react`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emoji }),
+      });
+      if (res.ok) {
+        await fetchThread();
+      }
+    } catch {
+      // ignore transient network failure
+    }
+  }
+
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    if (!draft.trim()) return;
+    if (!draft.trim() && photos.length === 0) return;
     setSending(true);
     setError(null);
     try {
@@ -118,6 +179,7 @@ export default function FamilyMessages({
           channelType,
           recipientId: channelType === "DIRECT" ? selectedPeerId : null,
           body: draft,
+          photos,
         }),
       });
       const json = await res.json();
@@ -128,6 +190,7 @@ export default function FamilyMessages({
       }
       playSound("messageSend");
       setDraft("");
+      setPhotos([]);
       await fetchThread();
     } catch {
       setError("Network error sending message");
@@ -359,6 +422,8 @@ export default function FamilyMessages({
           ) : (
             messages.map((m) => {
               const mine = m.sender_id === currentProfile.id;
+              const msgPhotos = parseQuestPhotos(m.photos_json);
+              const reactions = m.reactions || [];
               return (
                 <div
                   key={m.id}
@@ -384,8 +449,71 @@ export default function FamilyMessages({
                         : "bg-slate-800/90 border border-white/10 text-slate-100 rounded-bl-sm"
                     }`}
                   >
-                    {m.body}
+                    {m.body && <div>{m.body}</div>}
+                    {msgPhotos.length > 0 && (
+                      <PhotoAttachments
+                        photos={msgPhotos}
+                        label={
+                          mine
+                            ? "Photo from You"
+                            : `Photo from ${m.sender_name}`
+                        }
+                        compact
+                      />
+                    )}
                   </div>
+
+                  {/* Reactions + Picker */}
+                  <div
+                    className={`mt-1 flex flex-wrap items-center gap-1 ${
+                      mine ? "justify-end" : "justify-start"
+                    }`}
+                  >
+                    {reactions.map((rx) => (
+                      <button
+                        key={rx.emoji}
+                        type="button"
+                        onClick={() => handleToggleReaction(m.id, rx.emoji)}
+                        title={rx.reactorNames.join(", ")}
+                        className={`ui-press animate-badge-pop inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                          rx.reactedByMe
+                            ? "bg-indigo-500/30 border-indigo-400/60 text-indigo-100"
+                            : "bg-slate-900/80 border-white/15 text-slate-300 hover:border-white/30"
+                        }`}
+                      >
+                        <span>{rx.emoji}</span>
+                        <span>{rx.count}</span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound("tap");
+                        setOpenPickerForId((prev) =>
+                          prev === m.id ? null : m.id
+                        );
+                      }}
+                      aria-label={`React to message ${m.id}`}
+                      className="ui-press w-6 h-6 rounded-full bg-slate-900/70 hover:bg-slate-800 border border-white/10 text-slate-400 hover:text-amber-300 inline-flex items-center justify-center"
+                    >
+                      <Smile className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {openPickerForId === m.id && (
+                    <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-900 border border-white/15 px-2 py-1 shadow-xl animate-pop-in">
+                      {CHAT_REACTION_OPTIONS.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => handleToggleReaction(m.id, emoji)}
+                          className="ui-press w-7 h-7 rounded-full hover:bg-white/10 text-sm flex items-center justify-center"
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })
@@ -394,29 +522,101 @@ export default function FamilyMessages({
 
         <form
           onSubmit={handleSend}
-          className="p-3 border-t border-white/10 bg-slate-900/70 flex items-center gap-2"
+          className="p-3 border-t border-white/10 bg-slate-900/70 space-y-2"
         >
-          <input
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={
-              channelType === "GROUP"
-                ? "Message the whole family..."
-                : `Message ${activePeer?.name || ""}...`
-            }
-            maxLength={1000}
-            className="flex-1 rounded-2xl bg-slate-950 border border-white/15 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={sending || !draft.trim()}
-            aria-label="Send message"
-            className="min-h-[44px] min-w-[44px] px-4 py-2.5 rounded-2xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white text-sm font-bold flex items-center justify-center gap-1.5 transition shrink-0"
-          >
-            <Send className="w-4 h-4" />
-            <span className={isPhone ? "sr-only" : "hidden sm:inline"}>Send</span>
-          </button>
+          {photos.length > 0 && (
+            <div className="flex items-center gap-2">
+              {photos.map((src, idx) => (
+                <div
+                  key={`${idx}-${src.slice(0, 20)}`}
+                  className="relative w-14 h-14 rounded-xl overflow-hidden border border-white/15 bg-slate-950"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={src}
+                    alt={`Chat attachment ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound("modalClose");
+                      setPhotos((prev) => prev.filter((_, i) => i !== idx));
+                    }}
+                    aria-label={`Remove chat photo ${idx + 1}`}
+                    className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-slate-950/90 hover:bg-rose-500 text-white flex items-center justify-center"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2">
+            {photos.length < 2 && (
+              <>
+                {isPhone && (
+                  <label
+                    title="Take photo"
+                    aria-label="Take chat photo"
+                    className="ui-press min-h-[44px] min-w-[44px] rounded-2xl bg-slate-950 border border-white/15 hover:border-amber-400/50 text-amber-300 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      disabled={compressingPhotos || sending}
+                      onChange={handleSelectPhotos}
+                      className="sr-only"
+                    />
+                  </label>
+                )}
+                <label
+                  title="Attach photo"
+                  aria-label="Attach chat photo"
+                  className="ui-press min-h-[44px] min-w-[44px] rounded-2xl bg-slate-950 border border-white/15 hover:border-indigo-400/50 text-indigo-300 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={compressingPhotos || sending}
+                    onChange={handleSelectPhotos}
+                    className="sr-only"
+                  />
+                </label>
+              </>
+            )}
+
+            <input
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={
+                channelType === "GROUP"
+                  ? "Message the whole family..."
+                  : `Message ${activePeer?.name || ""}...`
+              }
+              maxLength={1000}
+              className="flex-1 min-w-0 rounded-2xl bg-slate-950 border border-white/15 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={
+                sending || compressingPhotos || (!draft.trim() && photos.length === 0)
+              }
+              aria-label="Send message"
+              className="ui-press min-h-[44px] min-w-[44px] px-4 py-2.5 rounded-2xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white text-sm font-bold flex items-center justify-center gap-1.5 shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              <span className={isPhone ? "sr-only" : "hidden sm:inline"}>
+                Send
+              </span>
+            </button>
+          </div>
         </form>
       </div>
     </div>

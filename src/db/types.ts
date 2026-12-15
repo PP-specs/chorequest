@@ -64,6 +64,7 @@ export interface PublicProfile {
   avatar_emoji: string;
   color_theme: string;
   has_pin: boolean;
+  has_passkey?: boolean;
   bonus_muted_until: string | null;
 }
 
@@ -156,7 +157,35 @@ export interface FamilyMessage {
   channel_type: MessageChannelType;
   recipient_id: number | null;
   body: string;
+  photos_json: string;
   created_at: string;
+}
+
+export interface MessageReactionSummary {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+  reactorNames: string[];
+}
+
+export interface KidReminder {
+  id: number;
+  household_id: number;
+  kid_id: number;
+  parent_id: number;
+  parent_name: string;
+  parent_avatar: string;
+  message: string;
+  remaining_count: number;
+  created_at: string;
+}
+
+export interface PasskeyCredentialSummary {
+  id: string;
+  profile_id: number;
+  device_label: string;
+  created_at: string;
+  last_used_at: string | null;
 }
 
 export interface Reward {
