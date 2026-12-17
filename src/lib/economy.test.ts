@@ -867,4 +867,60 @@ describe("ChoreQuest Economy & Escrow", () => {
     const sv2 = await getSessionVersionStamp(db, household, kid1.id, kid1.id);
     expect(sv2).not.toBe(sv1);
   });
+
+  it("supports awarding partial credits on parent-reviewed quests and revokes exact partial amount", async () => {
+    const checkInQuest = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE household_id = ? AND verification_mode = 'PARENT_APPROVAL' LIMIT 1",
+      household.id
+    ))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+    const startWallet = await getKidWallet(db, kid1.id, household);
+
+    const { log } = await logQuestCompletion(
+      db,
+      household,
+      kid1.id,
+      checkInQuest.id,
+      "Did half of it",
+      new Date(),
+      [SAMPLE_PHOTO]
+    );
+    expect(log.status).toBe("PENDING_APPROVAL");
+
+    await expect(
+      reviewQuestLog(db, household, log.id, parentId, "APPROVE", 0)
+    ).rejects.toThrow(/between 1 and/i);
+    await expect(
+      reviewQuestLog(
+        db,
+        household,
+        log.id,
+        parentId,
+        "APPROVE",
+        checkInQuest.credit_reward + 5
+      )
+    ).rejects.toThrow(/between 1 and/i);
+
+    const partialAward = Math.max(1, Math.floor(checkInQuest.credit_reward / 2));
+    const reviewed = await reviewQuestLog(
+      db,
+      household,
+      log.id,
+      parentId,
+      "APPROVE",
+      partialAward
+    );
+    expect(reviewed.status).toBe("CREDITED");
+    expect(reviewed.credits_awarded).toBe(partialAward);
+
+    const afterPartial = await getKidWallet(db, kid1.id, household);
+    expect(afterPartial.available_credits).toBe(
+      startWallet.available_credits + partialAward
+    );
+
+    const revoked = await reviewQuestLog(db, household, log.id, parentId, "REVOKE");
+    expect(revoked.status).toBe("REVOKED");
+    const afterRevoke = await getKidWallet(db, kid1.id, household);
+    expect(afterRevoke.available_credits).toBe(startWallet.available_credits);
+  });
 });

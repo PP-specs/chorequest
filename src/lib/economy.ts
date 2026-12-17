@@ -456,7 +456,8 @@ export async function reviewQuestLog(
   household: Household,
   logId: number,
   parentId: number,
-  action: "APPROVE" | "REJECT" | "REVOKE"
+  action: "APPROVE" | "REJECT" | "REVOKE",
+  awardedCredits?: number
 ): Promise<QuestLog> {
   return withTransaction(db, async (tx) => {
     const parent = await getProfileById(tx, household.id, parentId);
@@ -485,11 +486,29 @@ export async function reviewQuestLog(
       if (log.status !== "PENDING_APPROVAL") {
         throw new EconomyError("Only pending quests can be approved", 409);
       }
+
+      let finalAward = quest.credit_reward;
+      if (awardedCredits !== undefined) {
+        if (
+          !Number.isInteger(awardedCredits) ||
+          awardedCredits < 1 ||
+          awardedCredits > quest.credit_reward
+        ) {
+          throw new EconomyError(
+            `Reward must be between 1 and ${quest.credit_reward} credits`,
+            400
+          );
+        }
+        finalAward = awardedCredits;
+      }
+
+      const isPartial = finalAward < quest.credit_reward;
+
       await tx.run(
         `UPDATE quest_logs
          SET status = 'CREDITED', credits_awarded = ?, reviewed_at = ?, reviewed_by = ?
          WHERE id = ?`,
-        quest.credit_reward,
+        finalAward,
         nowIso,
         parentId,
         log.id
@@ -502,9 +521,11 @@ export async function reviewQuestLog(
         ) VALUES (?, ?, 'EARN', ?, 0, 'QUEST_LOG', ?, ?)`,
         household.id,
         log.kid_id,
-        quest.credit_reward,
+        finalAward,
         log.id,
-        `Approved quest: ${quest.title}`
+        isPartial
+          ? `Partial quest reward (${finalAward}/${quest.credit_reward}): ${quest.title}`
+          : `Approved quest: ${quest.title}`
       );
     } else if (action === "REJECT") {
       if (log.status !== "PENDING_APPROVAL") {

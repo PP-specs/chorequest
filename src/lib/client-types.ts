@@ -57,7 +57,11 @@ export interface KidDashboardData {
   messagePeers: PublicProfile[];
   unreadMessages: UnreadMessageSummary;
   reminders: KidReminder[];
-  recentLogs: (QuestLog & { quest_title: string; quest_icon: string })[];
+  recentLogs: (QuestLog & {
+    quest_title: string;
+    quest_icon: string;
+    quest_credit_reward?: number;
+  })[];
   ledger: LedgerEntry[];
 }
 
@@ -96,6 +100,7 @@ export interface ParentDashboardData {
   recentLogs: (QuestLog & {
     quest_title: string;
     quest_icon: string;
+    quest_credit_reward?: number;
     kid_name: string;
     kid_avatar: string;
   })[];

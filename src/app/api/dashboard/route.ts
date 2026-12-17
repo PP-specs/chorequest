@@ -96,7 +96,7 @@ export async function GET(req: Request) {
           profile.id
         ),
         db.all<{ id: number; photos_json: string } & Record<string, unknown>>(
-          `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon
+          `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon, q.credit_reward AS quest_credit_reward
            FROM quest_logs ql
            JOIN quests q ON q.id = ql.quest_id
            WHERE ql.household_id = ? AND ql.kid_id = ?
@@ -237,7 +237,7 @@ export async function GET(req: Request) {
         household.id
       ),
       db.all<{ id: number; photos_json: string } & Record<string, unknown>>(
-        `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon,
+        `SELECT ql.*, q.title AS quest_title, q.icon AS quest_icon, q.credit_reward AS quest_credit_reward,
                 p.name AS kid_name, p.avatar_emoji AS kid_avatar
          FROM quest_logs ql
          JOIN quests q ON q.id = ql.quest_id

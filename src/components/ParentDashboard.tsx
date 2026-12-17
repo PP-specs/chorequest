@@ -182,6 +182,8 @@ export default function ParentDashboard() {
   const [editRewardStock, setEditRewardStock] = useState<string>("");
 
   const [bonusAwardMap, setBonusAwardMap] = useState<Record<number, number>>({});
+  const [partialLogId, setPartialLogId] = useState<number | null>(null);
+  const [partialCreditsInput, setPartialCreditsInput] = useState<string>("");
   const [suggestPriceMap, setSuggestPriceMap] = useState<Record<number, number>>(
     {}
   );
@@ -1283,81 +1285,208 @@ export default function ParentDashboard() {
                   <div className="space-y-3">
                     {pendingLogs.map((l, idx) => {
                       const photos = parseQuestPhotos(l.photos_json);
+                      const isPartialOpen = partialLogId === l.id;
+                      const parsedPartial = Math.trunc(Number(partialCreditsInput));
+                      const validPartial =
+                        Number.isFinite(parsedPartial) &&
+                        parsedPartial >= 1 &&
+                        parsedPartial <= l.quest_credit_reward;
+                      const partialPresets = [0.25, 0.5, 0.75]
+                        .map((pct) => ({
+                          label: `${Math.round(pct * 100)}%`,
+                          credits: Math.max(
+                            1,
+                            Math.min(
+                              l.quest_credit_reward - 1,
+                              Math.round(l.quest_credit_reward * pct)
+                            )
+                          ),
+                        }))
+                        .filter(
+                          (item, i, arr) =>
+                            item.credits >= 1 &&
+                            item.credits < l.quest_credit_reward &&
+                            arr.findIndex((x) => x.credits === item.credits) === i
+                        );
+
                       return (
                         <div
                           key={l.id}
                           style={{ "--stagger": idx } as React.CSSProperties}
-                          className="animate-card-enter rounded-2xl border border-white/10 hover:border-white/20 p-4 flex items-start justify-between gap-3 bg-slate-950/60 transition"
+                          className="animate-card-enter rounded-2xl border border-white/10 hover:border-white/20 p-4 space-y-3 bg-slate-950/60 transition"
                         >
-                          <div className="flex items-start gap-3 min-w-0">
-                            <span className="text-2xl shrink-0">
-                              {l.quest_icon}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="font-bold text-white truncate">
-                                {l.quest_title}
-                              </div>
-                              <div className="text-xs text-slate-300">
-                                {l.kid_avatar} {l.kid_name} •{" "}
-                                <strong className="text-amber-300">
-                                  +{l.quest_credit_reward} credits
-                                </strong>{" "}
-                                • {l.period_key}
-                              </div>
-                              <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200/90 bg-emerald-500/10 border border-emerald-400/20 px-2 py-0.5 rounded-full">
-                                <Clock className="w-3 h-3 text-emerald-300 shrink-0" />
-                                Completed{" "}
-                                {formatCompletedDateTime(
-                                  l.completed_at || l.logged_at,
-                                  household.timezone
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <span className="text-2xl shrink-0">
+                                {l.quest_icon}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="font-bold text-white truncate">
+                                  {l.quest_title}
+                                </div>
+                                <div className="text-xs text-slate-300">
+                                  {l.kid_avatar} {l.kid_name} •{" "}
+                                  <strong className="text-amber-300">
+                                    +{l.quest_credit_reward} credits
+                                  </strong>{" "}
+                                  • {l.period_key}
+                                </div>
+                                <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200/90 bg-emerald-500/10 border border-emerald-400/20 px-2 py-0.5 rounded-full">
+                                  <Clock className="w-3 h-3 text-emerald-300 shrink-0" />
+                                  Completed{" "}
+                                  {formatCompletedDateTime(
+                                    l.completed_at || l.logged_at,
+                                    household.timezone
+                                  )}
+                                </div>
+                                {l.note && (
+                                  <p className="mt-1.5 rounded-xl bg-slate-900/90 border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 italic break-words">
+                                    &ldquo;{l.note}&rdquo;
+                                  </p>
                                 )}
+                                <PhotoAttachments
+                                  photos={photos}
+                                  label={`${l.kid_name} — ${l.quest_title}`}
+                                />
                               </div>
-                              {l.note && (
-                                <p className="mt-1.5 rounded-xl bg-slate-900/90 border border-white/10 px-2.5 py-1.5 text-xs text-slate-200 italic break-words">
-                                  &ldquo;{l.note}&rdquo;
-                                </p>
+                            </div>
+                            <div className="flex flex-wrap justify-end gap-1.5 shrink-0">
+                              <button
+                                disabled={busy}
+                                onClick={() => {
+                                  setPartialLogId(null);
+                                  void runAction(
+                                    `/api/quest-logs/${l.id}/review`,
+                                    "POST",
+                                    { action: "APPROVE" },
+                                    `Approved "${l.quest_title}" (+${l.quest_credit_reward} credits)`
+                                  );
+                                }}
+                                className="ui-press min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition"
+                                title="Approve full reward"
+                                aria-label="Approve quest"
+                              >
+                                <Check className="w-4 h-4" />
+                              </button>
+                              {l.quest_credit_reward >= 2 && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    playSound("tap");
+                                    if (isPartialOpen) {
+                                      setPartialLogId(null);
+                                    } else {
+                                      setPartialLogId(l.id);
+                                      setPartialCreditsInput(
+                                        String(
+                                          Math.max(
+                                            1,
+                                            Math.round(l.quest_credit_reward / 2)
+                                          )
+                                        )
+                                      );
+                                    }
+                                  }}
+                                  className={`ui-press min-h-[40px] px-2.5 py-2 flex items-center justify-center rounded-xl text-xs font-extrabold border transition ${
+                                    isPartialOpen
+                                      ? "bg-amber-400 border-amber-300 text-slate-950"
+                                      : "bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/40 text-amber-200"
+                                  }`}
+                                  title="Give partial credit reward"
+                                  aria-label={`Partial reward for ${l.quest_title}`}
+                                >
+                                  Partial
+                                </button>
                               )}
-                              <PhotoAttachments
-                                photos={photos}
-                                label={`${l.kid_name} — ${l.quest_title}`}
-                              />
+                              <button
+                                disabled={busy}
+                                onClick={() => {
+                                  setPartialLogId(null);
+                                  void runAction(
+                                    `/api/quest-logs/${l.id}/review`,
+                                    "POST",
+                                    { action: "REJECT" },
+                                    `Rejected "${l.quest_title}"`
+                                  );
+                                }}
+                                className="ui-press min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 transition"
+                                title="Reject"
+                                aria-label="Reject quest"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
                             </div>
                           </div>
-                          <div className="flex gap-1.5 shrink-0">
-                          <button
-                            disabled={busy}
-                            onClick={() =>
-                              runAction(
-                                `/api/quest-logs/${l.id}/review`,
-                                "POST",
-                                { action: "APPROVE" },
-                                `Approved "${l.quest_title}" (+${l.quest_credit_reward} credits)`
-                              )
-                            }
-                            className="min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition"
-                            title="Approve"
-                            aria-label="Approve quest"
-                          >
-                            <Check className="w-4 h-4" />
-                          </button>
-                          <button
-                            disabled={busy}
-                            onClick={() =>
-                              runAction(
-                                `/api/quest-logs/${l.id}/review`,
-                                "POST",
-                                { action: "REJECT" },
-                                `Rejected "${l.quest_title}"`
-                              )
-                            }
-                            className="min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 transition"
-                            title="Reject"
-                            aria-label="Reject quest"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
+
+                          {isPartialOpen && (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                if (!validPartial) return;
+                                const ok = await runAction(
+                                  `/api/quest-logs/${l.id}/review`,
+                                  "POST",
+                                  {
+                                    action: "APPROVE",
+                                    creditsAwarded: parsedPartial,
+                                  },
+                                  `Gave partial reward for "${l.quest_title}" (+${parsedPartial}/${l.quest_credit_reward} credits)`
+                                );
+                                if (ok) {
+                                  setPartialLogId(null);
+                                  setPartialCreditsInput("");
+                                }
+                              }}
+                              className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2 animate-fade-slide-up"
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] font-bold text-amber-200 mr-1">
+                                  Partial credits:
+                                </span>
+                                {partialPresets.map((p) => (
+                                  <button
+                                    key={p.label}
+                                    type="button"
+                                    onClick={() => {
+                                      playSound("tap");
+                                      setPartialCreditsInput(String(p.credits));
+                                    }}
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition ${
+                                      parsedPartial === p.credits
+                                        ? "bg-amber-400 border-amber-300 text-slate-950"
+                                        : "bg-slate-950/80 border-white/15 text-slate-300 hover:border-amber-400/50"
+                                    }`}
+                                  >
+                                    {p.label} ({p.credits})
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={1}
+                                  max={l.quest_credit_reward}
+                                  required
+                                  aria-label={`Partial credits for ${l.quest_title}`}
+                                  value={partialCreditsInput}
+                                  onChange={(e) =>
+                                    setPartialCreditsInput(e.target.value)
+                                  }
+                                  className="w-20 rounded-xl border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white focus:ring-2 focus:ring-amber-400 focus:outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={busy || !validPartial}
+                                  className="ui-press px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-xs font-extrabold"
+                                >
+                                  Award +{validPartial ? parsedPartial : 0}
+                                </button>
+                              </div>
+                            </form>
+                          )}
                         </div>
-                      </div>
                       );
                     })}
                   </div>
@@ -2625,6 +2754,17 @@ export default function ParentDashboard() {
                             <div className="text-xs text-slate-400">
                               {l.kid_avatar} {l.kid_name} • {l.period_key} •{" "}
                               {l.status}
+                              {l.status === "CREDITED" && (
+                                <span className="text-amber-300 font-semibold">
+                                  {" "}
+                                  • +{l.credits_awarded}
+                                  {l.quest_credit_reward &&
+                                  l.credits_awarded < l.quest_credit_reward
+                                    ? `/${l.quest_credit_reward} (Partial)`
+                                    : ""}{" "}
+                                  cr
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-300/90 mt-0.5 flex items-center gap-1">
                               <Clock className="w-3 h-3 text-slate-400 shrink-0" />

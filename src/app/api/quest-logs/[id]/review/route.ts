@@ -15,6 +15,11 @@ export async function POST(
     const logId = Number(id);
     const body = await req.json();
     const action = body?.action;
+    const rawCreditsAwarded = body?.creditsAwarded;
+    const creditsAwarded =
+      rawCreditsAwarded !== undefined && rawCreditsAwarded !== null
+        ? Number(rawCreditsAwarded)
+        : undefined;
 
     if (action !== "APPROVE" && action !== "REJECT" && action !== "REVOKE") {
       throw new EconomyError("Invalid review action", 400);
@@ -26,18 +31,25 @@ export async function POST(
       ctx.household,
       logId,
       ctx.profile.id,
-      action
+      action,
+      creditsAwarded
     );
 
     if (action === "APPROVE" || action === "REJECT") {
       const quest = await db.get<Quest>(
-        "SELECT title FROM quests WHERE id = ?",
+        "SELECT title, credit_reward FROM quests WHERE id = ?",
         log.quest_id
       );
+      const isPartial =
+        action === "APPROVE" &&
+        quest !== undefined &&
+        log.credits_awarded < quest.credit_reward;
       await sendPushToKid(db, ctx.household.id, log.kid_id, {
         title:
           action === "APPROVE"
-            ? `✅ Quest Approved! +${log.credits_awarded} Credits`
+            ? isPartial
+              ? `🌗 Partial Reward! +${log.credits_awarded}/${quest.credit_reward} Credits`
+              : `✅ Quest Approved! +${log.credits_awarded} Credits`
             : `❌ Check-In Not Approved`,
         body: quest?.title || "Quest check-in reviewed by parent",
         url: "/kid",

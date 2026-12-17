@@ -297,8 +297,14 @@ export default function KidDashboard() {
           (l) => l.status === "CREDITED" && prev.pendingLogIds.has(l.id)
         );
         if (newlyCredited) {
+          const isPartial =
+            Boolean(newlyCredited.quest_credit_reward) &&
+            newlyCredited.credits_awarded <
+              (newlyCredited.quest_credit_reward ?? newlyCredited.credits_awarded);
           pushPopup({
-            title: `✅ Quest Approved! +${newlyCredited.credits_awarded} Credits`,
+            title: isPartial
+              ? `🌗 Partial Reward! +${newlyCredited.credits_awarded}/${newlyCredited.quest_credit_reward} Credits`
+              : `✅ Quest Approved! +${newlyCredited.credits_awarded} Credits`,
             body: `${newlyCredited.quest_icon} ${newlyCredited.quest_title}`,
           });
         }
@@ -1946,8 +1952,18 @@ export default function KidDashboard() {
                         </div>
                         <div className="shrink-0">
                           {l.status === "CREDITED" && (
-                            <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-1 rounded-full">
-                              +{l.credits_awarded}
+                            <span
+                              className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                                l.quest_credit_reward &&
+                                l.credits_awarded < l.quest_credit_reward
+                                  ? "text-amber-200 bg-amber-500/20 border border-amber-400/30"
+                                  : "text-emerald-300 bg-emerald-500/20"
+                              }`}
+                            >
+                              {l.quest_credit_reward &&
+                              l.credits_awarded < l.quest_credit_reward
+                                ? `Partial +${l.credits_awarded}/${l.quest_credit_reward}`
+                                : `+${l.credits_awarded}`}
                             </span>
                           )}
                           {l.status === "PENDING_APPROVAL" && (
