@@ -7,7 +7,6 @@ import {
   ImagePlus,
   MessageCircle,
   Send,
-  Smile,
   Trash2,
 } from "lucide-react";
 import PhotoAttachments from "@/components/PhotoAttachments";
@@ -48,6 +47,45 @@ export default function FamilyMessages({
   const listRef = useRef<HTMLDivElement | null>(null);
   const onUnreadChangeRef = useRef(onUnreadChange);
   const versionRef = useRef<string | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const cancelHoldTimer = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdStartRef.current = null;
+  }, []);
+
+  const startHoldTimer = useCallback(
+    (messageId: number, clientX: number, clientY: number) => {
+      cancelHoldTimer();
+      holdStartRef.current = { x: clientX, y: clientY };
+      holdTimerRef.current = window.setTimeout(() => {
+        holdTimerRef.current = null;
+        holdStartRef.current = null;
+        playSound("tap");
+        setOpenPickerForId((prev) => (prev === messageId ? null : messageId));
+      }, 400);
+    },
+    [cancelHoldTimer]
+  );
+
+  useEffect(() => cancelHoldTimer, [cancelHoldTimer]);
+
+  useEffect(() => {
+    if (openPickerForId === null) return;
+    function handleOutsidePointerDown(e: PointerEvent) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-reaction-picker="true"]')) return;
+      setOpenPickerForId(null);
+    }
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown);
+    };
+  }, [openPickerForId]);
 
   useEffect(() => {
     onUnreadChangeRef.current = onUnreadChange;
@@ -440,10 +478,10 @@ export default function FamilyMessages({
               </div>
               <div className="text-[11px] text-slate-400 truncate">
                 {channelType === "GROUP"
-                  ? "Everyone in the household can see & reply here"
+                  ? "Hold any message to react"
                   : activePeer?.role === "PARENT"
-                    ? "Private 1-on-1 message"
-                    : "Private chat with child"}
+                    ? "Private 1-on-1 · Hold message to react"
+                    : "Private chat · Hold message to react"}
               </div>
             </div>
           </div>
@@ -505,7 +543,33 @@ export default function FamilyMessages({
                     </div>
                   )}
                   <div
-                    className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-4 py-2 text-sm shadow-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                    data-msg-bubble={m.id}
+                    onPointerDown={(e) => {
+                      if (e.button === 0 || e.pointerType !== "mouse") {
+                        startHoldTimer(m.id, e.clientX, e.clientY);
+                      }
+                    }}
+                    onPointerMove={(e) => {
+                      if (!holdStartRef.current) return;
+                      if (
+                        Math.hypot(
+                          e.clientX - holdStartRef.current.x,
+                          e.clientY - holdStartRef.current.y
+                        ) > 10
+                      ) {
+                        cancelHoldTimer();
+                      }
+                    }}
+                    onPointerUp={cancelHoldTimer}
+                    onPointerCancel={cancelHoldTimer}
+                    onPointerLeave={cancelHoldTimer}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      cancelHoldTimer();
+                      playSound("tap");
+                      setOpenPickerForId(m.id);
+                    }}
+                    className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-4 py-2 text-sm shadow-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] select-none touch-manipulation [-webkit-touch-callout:none] ${
                       mine
                         ? `bg-indigo-600 text-white ${
                             isGroupedTop ? "rounded-tr-md" : ""
@@ -529,45 +593,36 @@ export default function FamilyMessages({
                     )}
                   </div>
 
-                  {/* Reactions + Picker */}
-                  <div
-                    className={`mt-1 flex flex-wrap items-center gap-1 ${
-                      mine ? "justify-end" : "justify-start"
-                    }`}
-                  >
-                    {reactions.map((rx) => (
-                      <button
-                        key={rx.emoji}
-                        type="button"
-                        onClick={() => handleToggleReaction(m.id, rx.emoji)}
-                        title={rx.reactorNames.join(", ")}
-                        className={`ui-press animate-badge-pop inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                          rx.reactedByMe
-                            ? "bg-indigo-500/30 border-indigo-400/60 text-indigo-100"
-                            : "bg-slate-900/80 border-white/15 text-slate-300 hover:border-white/30"
-                        }`}
-                      >
-                        <span>{rx.emoji}</span>
-                        <span>{rx.count}</span>
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playSound("tap");
-                        setOpenPickerForId((prev) =>
-                          prev === m.id ? null : m.id
-                        );
-                      }}
-                      aria-label={`React to message ${m.id}`}
-                      className="ui-press w-6 h-6 rounded-full bg-slate-900/70 hover:bg-slate-800 border border-white/10 text-slate-400 hover:text-amber-300 inline-flex items-center justify-center"
+                  {reactions.length > 0 && (
+                    <div
+                      className={`mt-1 flex flex-wrap items-center gap-1 ${
+                        mine ? "justify-end" : "justify-start"
+                      }`}
                     >
-                      <Smile className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                      {reactions.map((rx) => (
+                        <button
+                          key={rx.emoji}
+                          type="button"
+                          onClick={() => handleToggleReaction(m.id, rx.emoji)}
+                          title={rx.reactorNames.join(", ")}
+                          className={`ui-press animate-badge-pop inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                            rx.reactedByMe
+                              ? "bg-indigo-500/30 border-indigo-400/60 text-indigo-100"
+                              : "bg-slate-900/80 border-white/15 text-slate-300 hover:border-white/30"
+                          }`}
+                        >
+                          <span>{rx.emoji}</span>
+                          <span>{rx.count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {openPickerForId === m.id && (
-                    <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-900 border border-white/15 px-2 py-1 shadow-xl animate-pop-in">
+                    <div
+                      data-reaction-picker="true"
+                      className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-900 border border-white/15 px-2 py-1 shadow-xl animate-pop-in"
+                    >
                       {CHAT_REACTION_OPTIONS.map((emoji) => (
                         <button
                           key={emoji}
