@@ -1052,4 +1052,77 @@ describe("ChoreQuest Economy & Escrow", () => {
     await dismissKidReminder(db, household.id, parent, classRem.id, baseNow);
     expect(await getHouseholdReminders(db, household.id)).toHaveLength(0);
   });
+
+  it("cleanly migrates a pre-reminder-upgrade database without failing on missing columns", async () => {
+    const fs = await import("node:fs");
+    const { createClient } = await import("@libsql/client");
+    const tmpPath = `/tmp/chorequest-legacy-mig-${Date.now()}.db`;
+    try {
+      const legacyClient = createClient({ url: `file:${tmpPath}` });
+      await legacyClient.executeMultiple(`
+        CREATE TABLE households (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          icon TEXT NOT NULL DEFAULT '🏆',
+          family_code TEXT NOT NULL UNIQUE,
+          currency_code TEXT NOT NULL DEFAULT 'INR',
+          currency_symbol TEXT NOT NULL DEFAULT '₹',
+          rate_credits INTEGER NOT NULL DEFAULT 100,
+          rate_money_minor INTEGER NOT NULL DEFAULT 5000,
+          min_cashout_credits INTEGER NOT NULL DEFAULT 100,
+          timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE profiles (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          household_id INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          role TEXT NOT NULL,
+          pin_hash TEXT,
+          avatar_emoji TEXT NOT NULL DEFAULT '⭐',
+          color_theme TEXT,
+          bonus_muted_until TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE kid_reminders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          household_id INTEGER NOT NULL,
+          kid_id INTEGER NOT NULL,
+          parent_id INTEGER NOT NULL,
+          message TEXT NOT NULL,
+          remaining_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO households (id, name, family_code) VALUES (1, 'Legacy Home', 'CQ-LEG1-TEST');
+        INSERT INTO profiles (id, household_id, name, role) VALUES (1, 1, 'Mom', 'PARENT'), (2, 1, 'Kid', 'KID');
+        INSERT INTO kid_reminders (id, household_id, kid_id, parent_id, message, remaining_count)
+          VALUES (1, 1, 2, 1, 'Legacy 1-tap reminder', 2);
+      `);
+      legacyClient.close();
+
+      const upgraded = await createDatabase(tmpPath);
+      try {
+        const legacyHousehold = (await getHousehold(upgraded))!;
+        const legacyKid = (await getProfileById(upgraded, legacyHousehold.id, 2))!;
+        const list = await getKidReminders(upgraded, legacyHousehold.id, legacyKid.id);
+        expect(list).toHaveLength(1);
+        expect(list[0].message).toBe("Legacy 1-tap reminder");
+        expect(list[0].push_sent_at).not.toBeNull();
+        expect(list[0].dismissed_at).toBeNull();
+        // Ensure due claim skips legacy 1-tap reminders cleanly
+        const due = await claimDueRemindersForPush(upgraded, legacyHousehold.id);
+        expect(due).toHaveLength(0);
+      } finally {
+        upgraded.close();
+      }
+    } finally {
+      for (const suffix of ["", "-wal", "-shm"]) {
+        try {
+          fs.unlinkSync(`${tmpPath}${suffix}`);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  });
 });

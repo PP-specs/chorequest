@@ -204,7 +204,6 @@ CREATE TABLE IF NOT EXISTS kid_reminders (
 );
 
 CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_kid_reminders_due ON kid_reminders(household_id, dismissed_at, remind_at);
 
 CREATE TABLE IF NOT EXISTS passkey_credentials (
   id TEXT PRIMARY KEY,
@@ -419,7 +418,6 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
-    CREATE INDEX IF NOT EXISTS idx_kid_reminders_due ON kid_reminders(household_id, dismissed_at, remind_at);
     CREATE TABLE IF NOT EXISTS passkey_credentials (
       id TEXT PRIMARY KEY,
       household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
@@ -606,7 +604,14 @@ export async function getDb(): Promise<DbClient> {
         });
     }
     globalForDb.__chorequestDbKey = cacheKey;
-    globalForDb.__chorequestDbPromise = createDatabase(targetUrl, authToken);
+    globalForDb.__chorequestDbPromise = createDatabase(targetUrl, authToken).catch(
+      (err) => {
+        if (globalForDb.__chorequestDbKey === cacheKey) {
+          globalForDb.__chorequestDbPromise = undefined;
+        }
+        throw err;
+      }
+    );
   }
 
   return globalForDb.__chorequestDbPromise;
