@@ -19,6 +19,8 @@ html {
   background-color: #060914;
   color: #f1f5f9;
   max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -30,6 +32,8 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
   max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 button,
@@ -39,12 +43,18 @@ a,
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Prevent iOS Safari & Android Chrome auto-zoom on form field focus */
+/* Prevent iOS Safari & Android Chrome auto-zoom on form field focus,
+   and avoid expensive per-card backdrop-filter thrashing over fixed bars on mobile */
 @media (max-width: 767px), (pointer: coarse) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not(.sr-only),
   select,
   textarea {
     font-size: 16px !important;
+  }
+  .backdrop-blur-md,
+  .backdrop-blur-xl {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 }
 

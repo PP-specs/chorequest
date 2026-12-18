@@ -960,7 +960,7 @@ export default function ParentDashboard() {
 
   return (
     <div
-      className={`min-h-screen ${
+      className={`min-h-screen overflow-x-clip ${
         isPhone
           ? "pt-[calc(4.1rem+env(safe-area-inset-top))] pb-28"
           : "pb-20"
@@ -969,7 +969,7 @@ export default function ParentDashboard() {
       <header
         className={`${
           isPhone
-            ? "fixed top-0 inset-x-0 bg-[#070b18]/96 [transform:translate3d(0,0,0)]"
+            ? "fixed top-0 inset-x-0 bg-[#070b18] [backface-visibility:hidden]"
             : "sticky top-0 bg-slate-950/85 backdrop-blur-xl"
         } z-30 text-white border-b border-white/10 pt-[env(safe-area-inset-top)]`}
       >
@@ -2409,7 +2409,7 @@ export default function ParentDashboard() {
 
         {/* Tab 4: Messages */}
         {tab === "messages" && (
-          <div className="animate-fade-slide-up">
+          <div className="min-w-0 w-full">
             <FamilyMessages
               currentProfile={profile}
               peers={messagePeers}
@@ -3400,7 +3400,7 @@ export default function ParentDashboard() {
       {isPhone && (
         <nav
           aria-label="Parent navigation"
-          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18]/96 [transform:translate3d(0,0,0)] border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18] [backface-visibility:hidden] border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
         >
           {(
             [

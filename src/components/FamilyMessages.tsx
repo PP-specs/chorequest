@@ -167,7 +167,10 @@ export default function FamilyMessages({
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    const raf = window.requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [messages, channelType, selectedPeerId]);
 
   async function handleSelectPhotos(e: React.ChangeEvent<HTMLInputElement>) {
@@ -258,7 +261,7 @@ export default function FamilyMessages({
 
   return (
     <div
-      className={`bg-slate-900/75 backdrop-blur-xl rounded-3xl border border-white/10 shadow-2xl overflow-hidden grid grid-cols-1 ${
+      className={`bg-slate-900/90 md:bg-slate-900/75 backdrop-blur-xl rounded-3xl border border-white/10 shadow-2xl overflow-hidden grid grid-cols-1 min-w-0 w-full max-w-full ${
         isPhone ? "" : "md:grid-cols-12"
       }`}
     >
@@ -268,10 +271,10 @@ export default function FamilyMessages({
           isPhone
             ? "border-b border-white/10 p-3"
             : "md:col-span-4 lg:col-span-3 border-b md:border-b-0 md:border-r border-white/10 p-3 sm:p-3.5 space-y-3 md:space-y-4"
-        } bg-slate-950/50`}
+        } bg-slate-950/50 min-w-0 w-full max-w-full overflow-hidden`}
       >
         <div
-          className={`flex gap-2 overflow-x-auto no-scrollbar ${
+          className={`flex gap-2 overflow-x-auto no-scrollbar max-w-full ${
             isPhone ? "pb-0.5" : "md:block pb-1 md:pb-0"
           }`}
         >
@@ -419,21 +422,23 @@ export default function FamilyMessages({
       {/* Active Conversation */}
       <div
         className={`${
-          isPhone ? "h-[54dvh] min-h-[300px]" : "md:col-span-8 lg:col-span-9 h-[380px] sm:h-[480px]"
-        } flex flex-col`}
+          isPhone
+            ? "h-[430px] max-h-[58svh] min-h-[320px]"
+            : "md:col-span-8 lg:col-span-9 h-[380px] sm:h-[480px]"
+        } flex flex-col min-w-0 w-full max-w-full`}
       >
-        <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 bg-slate-900/60">
-          <div className="flex items-center gap-2.5">
-            <span className="text-2xl">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 bg-slate-900/60 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <span className="text-2xl shrink-0">
               {channelType === "GROUP" ? "🏠" : activePeer?.avatar_emoji || "💬"}
             </span>
-            <div>
-              <div className="font-bold text-slate-100 text-sm">
+            <div className="min-w-0 flex-1">
+              <div className="font-bold text-slate-100 text-sm truncate">
                 {channelType === "GROUP"
                   ? "Family Group Chat"
                   : `Direct Chat with ${activePeer?.name ?? ""}`}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="text-[11px] text-slate-400 truncate">
                 {channelType === "GROUP"
                   ? "Everyone in the household can see & reply here"
                   : activePeer?.role === "PARENT"
@@ -442,7 +447,7 @@ export default function FamilyMessages({
               </div>
             </div>
           </div>
-          <MessageCircle className="w-4 h-4 text-slate-400" />
+          <MessageCircle className="w-4 h-4 text-slate-400 shrink-0" />
         </div>
 
         {error && (
@@ -453,7 +458,7 @@ export default function FamilyMessages({
 
         <div
           ref={listRef}
-          className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-950/30"
+          className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-3.5 sm:p-4 space-y-3 bg-slate-950/30"
         >
           {loading ? (
             <p className="text-xs text-slate-400 text-center py-8">
@@ -477,7 +482,7 @@ export default function FamilyMessages({
               return (
                 <div
                   key={m.id}
-                  className={`flex flex-col animate-pop-in ${
+                  className={`flex flex-col min-w-0 max-w-full ${
                     mine ? "items-end" : "items-start"
                   }`}
                 >
@@ -493,7 +498,7 @@ export default function FamilyMessages({
                     )}
                   </div>
                   <div
-                    className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 text-sm shadow-sm whitespace-pre-wrap break-words ${
+                    className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 text-sm shadow-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
                       mine
                         ? "bg-indigo-600 text-white rounded-br-sm"
                         : "bg-slate-800/90 border border-white/10 text-slate-100 rounded-bl-sm"
@@ -575,7 +580,7 @@ export default function FamilyMessages({
           className="p-3 border-t border-white/10 bg-slate-900/70 space-y-2"
         >
           {photos.length > 0 && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 w-full">
               {photos.map((src, idx) => (
                 <div
                   key={`${idx}-${src.slice(0, 20)}`}
@@ -603,7 +608,7 @@ export default function FamilyMessages({
             </div>
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 w-full">
             {photos.length < 2 && (
               <>
                 {isPhone && (

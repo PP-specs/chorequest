@@ -360,9 +360,6 @@ export default function PiggyBank({
         9,
         Math.max(5, Math.ceil((droppedAmount || 10) / 10))
       );
-      if (stateRef.current.isVault) {
-        stateRef.current.autoOpenTimer = 2.4;
-      }
       spawnDropRef.current?.(coinCount);
     }
   }, [dropTrigger, droppedAmount]);
@@ -1079,7 +1076,6 @@ export default function PiggyBank({
     interface FallingCoin {
       mesh: THREE.Mesh;
       parentGroup: THREE.Group;
-      isVaultCoin: boolean;
       age: number;
       delay: number;
       duration: number;
@@ -1091,10 +1087,85 @@ export default function PiggyBank({
     }
     const fallingCoins: FallingCoin[] = [];
 
+    const VAULT_DROP_OPEN_END = 0.45;
+    const VAULT_DROP_CLOSE_START = 1.62;
+    const VAULT_DROP_CLOSE_END = 2.15;
+    const VAULT_DROP_RIGHT_START = 1.82;
+    const VAULT_DROP_RIGHT_END = 2.45;
+    const VAULT_DROP_TOTAL_SEC = 2.68;
+
+    interface VaultDropCoin {
+      mesh: THREE.Mesh;
+      delay: number;
+      duration: number;
+      x0: number;
+      y0: number;
+      z0: number;
+      x1: number;
+      y1: number;
+      z1: number;
+      spinSpeed: number;
+      caught: boolean;
+    }
+    const vaultDropCoins: VaultDropCoin[] = [];
+    let activeVaultDrop: {
+      elapsed: number;
+      startRx: number;
+      startRy: number;
+      startY: number;
+      startDoor: number;
+      startWheel: number;
+      shineTriggered: boolean;
+    } | null = null;
+
+    const clearVaultDropEntities = () => {
+      for (const vc of vaultDropCoins) scene.remove(vc.mesh);
+      vaultDropCoins.length = 0;
+    };
+
     spawnDropRef.current = (count: number) => {
       const inVault = stateRef.current.isVault;
       const fillRatio = Math.min(1, Math.max(0, stateRef.current.credits / VAULT_THRESHOLD));
       const pileTopY = Math.min(0.28, -0.7 + fillRatio * 0.95);
+
+      if (inVault) {
+        if (activeUpgrade || activeBreak) return;
+        clearVaultDropEntities();
+        activeVaultDrop = {
+          elapsed: 0,
+          startRx: vaultGroup.rotation.x,
+          startRy: vaultGroup.rotation.y,
+          startY: vaultGroup.position.y,
+          startDoor: doorPivot.rotation.y,
+          startWheel: wheelGroup.rotation.z,
+          shineTriggered: false,
+        };
+        for (let i = 0; i < count; i++) {
+          const m = new THREE.Mesh(
+            coinGeo,
+            coinMultiMats[i % coinMultiMats.length]
+          );
+          m.visible = false;
+          m.renderOrder = 5;
+          scene.add(m);
+          const targetX = (Math.random() - 0.5) * 0.78;
+          const targetZ = -0.04 + Math.random() * 0.34;
+          vaultDropCoins.push({
+            mesh: m,
+            delay: 0.36 + i * 0.085,
+            duration: 0.58 + Math.random() * 0.1,
+            x0: targetX * 0.7 + (Math.random() - 0.5) * 0.18,
+            y0: 2.15,
+            z0: targetZ + (Math.random() - 0.5) * 0.08,
+            x1: targetX,
+            y1: -0.12,
+            z1: targetZ,
+            spinSpeed: 8.5 + Math.random() * 3.5,
+            caught: false,
+          });
+        }
+        return;
+      }
 
       for (let i = 0; i < count; i++) {
         const m = new THREE.Mesh(
@@ -1104,46 +1175,24 @@ export default function PiggyBank({
         m.renderOrder = 3;
         m.visible = false;
 
-        if (inVault) {
-          const rx = (Math.random() - 0.5) * 0.65;
-          const startZ = 1.45 + Math.random() * 0.2;
-          m.position.set(rx, 1.98, startZ);
-          m.rotation.set(Math.PI / 2, 0, Math.random() * Math.PI);
-          vaultGroup.add(m);
-          fallingCoins.push({
-            mesh: m,
-            parentGroup: vaultGroup,
-            isVaultCoin: true,
-            age: 0,
-            delay: 0.2 + i * 0.12,
-            duration: 0.72,
-            startY: 1.98,
-            targetY: -0.45,
-            startZ,
-            targetZ: 0.42,
-            spinSpeed: 6.5,
-          });
-        } else {
-          // Spawn centered directly over the top coin slot, edge-on
-          const rx = (Math.random() - 0.5) * 0.34;
-          const rz = (Math.random() - 0.5) * 0.04;
-          m.position.set(rx, 2.02, rz);
-          m.rotation.set(0, 0, Math.PI / 2);
-          piggyGroup.add(m);
-          fallingCoins.push({
-            mesh: m,
-            parentGroup: piggyGroup,
-            isVaultCoin: false,
-            age: 0,
-            delay: i * 0.125,
-            duration: 0.78,
-            startY: 2.02,
-            targetY: pileTopY,
-            startZ: rz,
-            targetZ: rz,
-            spinSpeed: 5.5,
-          });
-        }
+        // Spawn centered directly over the top coin slot, edge-on
+        const rx = (Math.random() - 0.5) * 0.34;
+        const rz = (Math.random() - 0.5) * 0.04;
+        m.position.set(rx, 2.02, rz);
+        m.rotation.set(0, 0, Math.PI / 2);
+        piggyGroup.add(m);
+        fallingCoins.push({
+          mesh: m,
+          parentGroup: piggyGroup,
+          age: 0,
+          delay: i * 0.125,
+          duration: 0.78,
+          startY: 2.02,
+          targetY: pileTopY,
+          startZ: rz,
+          targetZ: rz,
+          spinSpeed: 5.5,
+        });
       }
     };
 
@@ -1340,8 +1389,10 @@ export default function PiggyBank({
       }
       clearBreakShards();
       clearUpgradeEntities();
+      clearVaultDropEntities();
       resetPiggyPiecesToRest();
       activeUpgrade = null;
+      activeVaultDrop = null;
       grandShineAge = -1;
       piggyCatchBounce = 0;
       activeBreak = {
@@ -1458,8 +1509,10 @@ export default function PiggyBank({
     startUpgradeRef.current = () => {
       clearBreakShards();
       clearUpgradeEntities();
+      clearVaultDropEntities();
       resetPiggyPiecesToRest();
       activeBreak = null;
+      activeVaultDrop = null;
       grandShineAge = -1;
       vaultCatchBounce = 0;
       piggyCatchBounce = 0;
@@ -1726,6 +1779,87 @@ export default function PiggyBank({
             else piggyCatchBounce = 0.45;
           }
         }
+      } else if (activeVaultDrop) {
+        activeVaultDrop.elapsed += wallDt;
+        const vt = activeVaultDrop.elapsed;
+        showVault = true;
+
+        if (vt < VAULT_DROP_TOTAL_SEC) {
+          const openP = Math.min(1, vt / VAULT_DROP_OPEN_END);
+          const closeP = Math.max(
+            0,
+            Math.min(
+              1,
+              (vt - VAULT_DROP_CLOSE_START) /
+                (VAULT_DROP_CLOSE_END - VAULT_DROP_CLOSE_START)
+            )
+          );
+          const rightP = Math.max(
+            0,
+            Math.min(
+              1,
+              (vt - VAULT_DROP_RIGHT_START) /
+                (VAULT_DROP_RIGHT_END - VAULT_DROP_RIGHT_START)
+            )
+          );
+
+          const eOpen = easeInOutCubic(openP);
+          const eClose = easeInOutCubic(closeP);
+          const eRight = easeInOutCubic(rightP);
+
+          const openRx =
+            activeVaultDrop.startRx + (-1.16 - activeVaultDrop.startRx) * eOpen;
+          const openRy =
+            activeVaultDrop.startRy + (-0.14 - activeVaultDrop.startRy) * eOpen;
+          const openY =
+            activeVaultDrop.startY + (-0.26 - activeVaultDrop.startY) * eOpen;
+          const openDoor =
+            activeVaultDrop.startDoor +
+            (-1.64 - activeVaultDrop.startDoor) * eOpen;
+          const openWheel =
+            activeVaultDrop.startWheel +
+            (2.4 - activeVaultDrop.startWheel) * eOpen;
+
+          customDoorAngle = openDoor * (1 - eClose);
+          customWheelSpin = openWheel * (1 - eClose);
+          customVaultRx = openRx + (0.11 - openRx) * eRight;
+          customVaultRy = openRy + (-0.34 - openRy) * eRight;
+          customVaultY = openY * (1 - eRight);
+
+          if (
+            !activeVaultDrop.shineTriggered &&
+            vt >= VAULT_DROP_RIGHT_END - 0.12
+          ) {
+            activeVaultDrop.shineTriggered = true;
+            grandShineAge = 0;
+          }
+        } else {
+          clearVaultDropEntities();
+          activeVaultDrop = null;
+        }
+
+        for (const vc of vaultDropCoins) {
+          if (vc.caught) continue;
+          const flyAge = vt - vc.delay;
+          if (flyAge < 0) continue;
+          vc.mesh.visible = true;
+          const u = Math.min(1, flyAge / vc.duration);
+          const easeY = u * u * 0.7 + u * 0.3;
+          vc.mesh.position.x = vc.x0 + (vc.x1 - vc.x0) * u;
+          vc.mesh.position.z = vc.z0 + (vc.z1 - vc.z0) * u;
+          vc.mesh.position.y = vc.y0 + (vc.y1 - vc.y0) * easeY;
+          vc.mesh.rotation.x += vc.spinSpeed * wallDt;
+          vc.mesh.rotation.y += vc.spinSpeed * 0.7 * wallDt;
+          const fadeIn = Math.min(1, u / 0.16);
+          const fadeOut = u > 0.84 ? Math.max(0.14, (1 - u) / 0.16) : 1;
+          vc.mesh.scale.setScalar((0.35 + 0.65 * fadeIn) * fadeOut);
+
+          if (u >= 1) {
+            vc.caught = true;
+            scene.remove(vc.mesh);
+            vaultCatchBounce = 0.52;
+          }
+        }
       }
 
       // Grand Yellow Shine aura after object finishes transforming!
@@ -1913,9 +2047,10 @@ export default function PiggyBank({
         if (st.autoOpenTimer > 0) {
           st.autoOpenTimer = Math.max(0, st.autoOpenTimer - wallDt);
         }
-        const openNow = activeUpgrade
-          ? (customDoorAngle ?? 0) < -0.1
-          : st.vaultOpen || st.autoOpenTimer > 0;
+        const openNow =
+          activeUpgrade || activeVaultDrop
+            ? (customDoorAngle ?? 0) < -0.1
+            : st.vaultOpen || st.autoOpenTimer > 0;
         if (customDoorAngle !== null && customWheelSpin !== null) {
           doorPivot.rotation.y = customDoorAngle;
           wheelGroup.rotation.z = customWheelSpin;
@@ -1982,15 +2117,9 @@ export default function PiggyBank({
 
         fc.mesh.visible = true;
         const p = Math.min(1, fallTime / fc.duration);
-        // Accelerate smoothly downward into slot/vault
+        // Accelerate smoothly downward into piggy slot
         const easeY = p * p * 0.65 + p * 0.35;
         fc.mesh.position.y = fc.startY + (fc.targetY - fc.startY) * easeY;
-
-        if (fc.isVaultCoin) {
-          // Curve inward past the open vault door threshold into the pile
-          const easeZ = Math.min(1, p * 1.15);
-          fc.mesh.position.z = fc.startZ + (fc.targetZ - fc.startZ) * easeZ;
-        }
         fc.mesh.rotation.y += fc.spinSpeed * wallDt;
 
         // Smooth scale fade-in at top, tuck shrink onto pile at landing
@@ -2023,6 +2152,7 @@ export default function PiggyBank({
       for (const fc of fallingCoins) fc.parentGroup.remove(fc.mesh);
       clearBreakShards();
       clearUpgradeEntities();
+      clearVaultDropEntities();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       for (const t of textures) t.dispose();
