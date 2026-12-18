@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
+import type { ReminderRepeatRule } from "@/db/types";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import { createScheduledKidReminder, EconomyError } from "@/lib/economy";
 import { dispatchDueRemindersForHousehold } from "@/lib/reminders";
@@ -20,6 +21,14 @@ export async function POST(req: Request) {
       body?.leadMinutes !== undefined && body?.leadMinutes !== null
         ? Number(body.leadMinutes)
         : 0;
+    const repeatRule =
+      typeof body?.repeatRule === "string"
+        ? (body.repeatRule as ReminderRepeatRule)
+        : "NONE";
+    const repeatDays =
+      Array.isArray(body?.repeatDays) || typeof body?.repeatDays === "string"
+        ? (body.repeatDays as string | number[])
+        : "";
     const note = typeof body?.note === "string" ? body.note : undefined;
 
     if (!Number.isInteger(kidIdRaw) || kidIdRaw <= 0) {
@@ -36,6 +45,8 @@ export async function POST(req: Request) {
         title,
         eventAtIso,
         leadMinutes,
+        repeatRule,
+        repeatDays,
         note,
       }
     );

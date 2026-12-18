@@ -1,8 +1,10 @@
 import type {
   BonusRequest,
   FamilyMessage,
+  FamilyWeeklyDigest,
   KidReminder,
   KidWallet,
+  KidWeeklyDigest,
   LedgerEntry,
   MessageReactionSummary,
   PasskeyCredentialSummary,
@@ -47,6 +49,12 @@ export interface KidDashboardData {
   profile: PublicProfile;
   primaryProfile: PublicProfile | null;
   isBonusMuted: boolean;
+  dailyStreakBonus?: {
+    credits: number;
+    streakDays: number;
+    dayKey: string;
+  } | null;
+  weeklyDigest?: KidWeeklyDigest;
   wallet: KidWallet;
   quests: QuestWithProgress[];
   rewards: Reward[];
@@ -97,6 +105,7 @@ export interface ParentDashboardData {
   messagePeers: PublicProfile[];
   unreadMessages: UnreadMessageSummary;
   reminders: KidReminder[];
+  weeklyDigest?: FamilyWeeklyDigest;
   passkeys: PasskeyCredentialSummary[];
   recentLogs: (QuestLog & {
     quest_title: string;

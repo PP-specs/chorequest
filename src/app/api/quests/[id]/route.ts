@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireParent } from "@/lib/api-helpers";
-import { EconomyError, getProfileById } from "@/lib/economy";
+import { EconomyError, getProfileById, parseEarlyBirdConfig } from "@/lib/economy";
 import type { Quest } from "@/db/types";
 
 export async function PATCH(
@@ -79,10 +79,26 @@ export async function PATCH(
       }
     }
 
+    const earlyBird =
+      body.early_bird_cutoff !== undefined || body.early_bird_bonus !== undefined
+        ? parseEarlyBirdConfig(
+            body.early_bird_cutoff !== undefined
+              ? body.early_bird_cutoff
+              : existing.early_bird_cutoff,
+            body.early_bird_bonus !== undefined
+              ? body.early_bird_bonus
+              : existing.early_bird_bonus
+          )
+        : {
+            early_bird_cutoff: existing.early_bird_cutoff ?? null,
+            early_bird_bonus: existing.early_bird_bonus ?? 0,
+          };
+
     await db.run(
       `UPDATE quests
        SET title = ?, description = ?, icon = ?, category = ?, credit_reward = ?,
-           verification_mode = ?, scope = ?, cadence = ?, max_per_period = ?, assigned_kid_id = ?
+           verification_mode = ?, scope = ?, cadence = ?, max_per_period = ?, assigned_kid_id = ?,
+           early_bird_cutoff = ?, early_bird_bonus = ?
        WHERE id = ? AND household_id = ?`,
       title,
       description,
@@ -94,6 +110,8 @@ export async function PATCH(
       cadence,
       maxPerPeriod,
       assignedKidId,
+      earlyBird.early_bird_cutoff,
+      earlyBird.early_bird_bonus,
       questId,
       ctx.household.id
     );

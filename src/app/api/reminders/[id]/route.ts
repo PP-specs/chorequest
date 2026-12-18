@@ -4,7 +4,7 @@ import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import { dismissKidReminder, EconomyError } from "@/lib/economy";
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -15,10 +15,21 @@ export async function DELETE(
       throw new EconomyError("Invalid reminder ID", 400);
     }
 
-    const db = await getDb();
-    await dismissKidReminder(db, ctx.household.id, ctx.profile, reminderId);
+    const modeParam = new URL(req.url).searchParams.get("mode");
+    const mode = modeParam === "next" ? "next" : "dismiss";
 
-    return NextResponse.json({ ok: true });
+    const db = await getDb();
+    const result = await dismissKidReminder(
+      db,
+      ctx.household.id,
+      ctx.profile,
+      reminderId,
+      new Date(),
+      mode,
+      ctx.household.timezone
+    );
+
+    return NextResponse.json({ ok: true, rolledNext: result.rolledNext });
   } catch (err) {
     return handleApiError(err);
   }

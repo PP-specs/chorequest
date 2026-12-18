@@ -29,6 +29,7 @@ import {
   Shield,
   ShieldCheck,
   Smartphone,
+  Sunrise,
   Trash2,
   Users,
   Volume2,
@@ -47,6 +48,7 @@ import {
   ReminderComposerForm,
 } from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
+import { ParentWeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
   clearClientCaches,
   readCachedDashboard,
@@ -171,6 +173,8 @@ export default function ParentDashboard() {
   );
   const [qMax, setQMax] = useState("1");
   const [qAssignedKid, setQAssignedKid] = useState<string>("");
+  const [qEarlyCutoff, setQEarlyCutoff] = useState("");
+  const [qEarlyBonus, setQEarlyBonus] = useState("");
 
   const [editingQuest, setEditingQuest] = useState<Quest | null>(null);
 
@@ -654,11 +658,15 @@ export default function ParentDashboard() {
     }
   }
 
-  async function handleDismissReminder(remId: number) {
+  async function handleDismissReminder(
+    remId: number,
+    mode: "dismiss" | "next" = "dismiss"
+  ) {
     playSound("tap");
     setDismissingRemId(remId);
     try {
-      const res = await fetch(`/api/reminders/${remId}`, {
+      const qs = mode === "next" ? "?mode=next" : "";
+      const res = await fetch(`/api/reminders/${remId}${qs}`, {
         method: "DELETE",
       });
       if (!res.ok) {
@@ -670,7 +678,13 @@ export default function ParentDashboard() {
         });
         return;
       }
-      setBanner({ type: "success", text: "Reminder removed" });
+      setBanner({
+        type: "success",
+        text:
+          mode === "next"
+            ? "Skipped to next recurring date"
+            : "Reminder removed",
+      });
       await loadDashboard();
     } catch {
       setBanner({ type: "error", text: "Network error removing reminder" });
@@ -755,12 +769,16 @@ export default function ParentDashboard() {
         cadence: qCadence,
         max_per_period: Number(qMax),
         assigned_kid_id: qAssignedKid ? Number(qAssignedKid) : null,
+        early_bird_cutoff: qEarlyCutoff.trim() || null,
+        early_bird_bonus: qEarlyBonus.trim() ? Number(qEarlyBonus) : 0,
       },
       `Created quest "${qTitle}"`
     );
     if (ok) {
       setQTitle("");
       setQDesc("");
+      setQEarlyCutoff("");
+      setQEarlyBonus("");
     }
   }
 
@@ -781,6 +799,8 @@ export default function ParentDashboard() {
         cadence: editingQuest.cadence,
         max_per_period: Number(editingQuest.max_per_period),
         assigned_kid_id: editingQuest.assigned_kid_id,
+        early_bird_cutoff: editingQuest.early_bird_cutoff || null,
+        early_bird_bonus: editingQuest.early_bird_bonus || 0,
       },
       `Updated quest "${editingQuest.title}"`
     );
@@ -1317,27 +1337,29 @@ export default function ParentDashboard() {
                   <div className="space-y-3">
                     {pendingLogs.map((l, idx) => {
                       const photos = parseQuestPhotos(l.photos_json);
+                      const earlyBonus = l.early_bird_awarded || 0;
+                      const maxAward = l.quest_credit_reward + earlyBonus;
                       const isPartialOpen = partialLogId === l.id;
                       const parsedPartial = Math.trunc(Number(partialCreditsInput));
                       const validPartial =
                         Number.isFinite(parsedPartial) &&
                         parsedPartial >= 1 &&
-                        parsedPartial <= l.quest_credit_reward;
+                        parsedPartial <= maxAward;
                       const partialPresets = [0.25, 0.5, 0.75]
                         .map((pct) => ({
                           label: `${Math.round(pct * 100)}%`,
                           credits: Math.max(
                             1,
                             Math.min(
-                              l.quest_credit_reward - 1,
-                              Math.round(l.quest_credit_reward * pct)
+                              maxAward - 1,
+                              Math.round(maxAward * pct)
                             )
                           ),
                         }))
                         .filter(
                           (item, i, arr) =>
                             item.credits >= 1 &&
-                            item.credits < l.quest_credit_reward &&
+                            item.credits < maxAward &&
                             arr.findIndex((x) => x.credits === item.credits) === i
                         );
 
@@ -1359,8 +1381,14 @@ export default function ParentDashboard() {
                                 <div className="text-xs text-slate-300">
                                   {l.kid_avatar} {l.kid_name} •{" "}
                                   <strong className="text-amber-300">
-                                    +{l.quest_credit_reward} credits
-                                  </strong>{" "}
+                                    +{maxAward} credits
+                                  </strong>
+                                  {earlyBonus > 0 && (
+                                    <span className="text-sky-300 font-semibold">
+                                      {" "}
+                                      (🌅 +{earlyBonus} Early Bird)
+                                    </span>
+                                  )}{" "}
                                   • {l.period_key}
                                 </div>
                                 <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200/90 bg-emerald-500/10 border border-emerald-400/20 px-2 py-0.5 rounded-full">
@@ -1391,7 +1419,7 @@ export default function ParentDashboard() {
                                     `/api/quest-logs/${l.id}/review`,
                                     "POST",
                                     { action: "APPROVE" },
-                                    `Approved "${l.quest_title}" (+${l.quest_credit_reward} credits)`
+                                    `Approved "${l.quest_title}" (+${maxAward} credits)`
                                   );
                                 }}
                                 className="ui-press min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition"
@@ -1400,7 +1428,7 @@ export default function ParentDashboard() {
                               >
                                 <Check className="w-4 h-4" />
                               </button>
-                              {l.quest_credit_reward >= 2 && (
+                              {maxAward >= 2 && (
                                 <button
                                   type="button"
                                   disabled={busy}
@@ -1414,7 +1442,7 @@ export default function ParentDashboard() {
                                         String(
                                           Math.max(
                                             1,
-                                            Math.round(l.quest_credit_reward / 2)
+                                            Math.round(maxAward / 2)
                                           )
                                         )
                                       );
@@ -1463,7 +1491,7 @@ export default function ParentDashboard() {
                                     action: "APPROVE",
                                     creditsAwarded: parsedPartial,
                                   },
-                                  `Gave partial reward for "${l.quest_title}" (+${parsedPartial}/${l.quest_credit_reward} credits)`
+                                  `Gave partial reward for "${l.quest_title}" (+${parsedPartial}/${maxAward} credits)`
                                 );
                                 if (ok) {
                                   setPartialLogId(null);
@@ -1499,7 +1527,7 @@ export default function ParentDashboard() {
                                   type="number"
                                   inputMode="numeric"
                                   min={1}
-                                  max={l.quest_credit_reward}
+                                  max={maxAward}
                                   required
                                   aria-label={`Partial credits for ${l.quest_title}`}
                                   value={partialCreditsInput}
@@ -1901,6 +1929,10 @@ export default function ParentDashboard() {
                 </div>
               )}
             </section>
+
+            {data.weeklyDigest && (
+              <ParentWeeklyDigestCard digest={data.weeklyDigest} />
+            )}
           </div>
         )}
 
@@ -2061,6 +2093,42 @@ export default function ParentDashboard() {
                 </select>
               </div>
 
+              <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-2">
+                <div className="text-[11px] font-bold text-sky-200 flex items-center gap-1.5">
+                  <Sunrise className="w-3.5 h-3.5 text-amber-300" />
+                  Early Bird Bonus (Optional)
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">
+                      Before time
+                    </label>
+                    <input
+                      type="time"
+                      aria-label="Early Bird cutoff time"
+                      value={qEarlyCutoff}
+                      onChange={(e) => setQEarlyCutoff(e.target.value)}
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">
+                      Extra credits
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      placeholder="e.g. 5"
+                      aria-label="Early Bird extra credits"
+                      value={qEarlyBonus}
+                      onChange={(e) => setQEarlyBonus(e.target.value)}
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                </div>
+              </div>
+
               <button
                 type="submit"
                 disabled={busy}
@@ -2094,6 +2162,9 @@ export default function ParentDashboard() {
                             : "Parent Approval"}{" "}
                           • {q.scope === "HOUSEHOLD_SHARED" ? "Shared" : "Personal"}
                           {q.assigned_kid_name ? ` • Only ${q.assigned_kid_name}` : ""}
+                          {q.early_bird_cutoff && q.early_bird_bonus > 0
+                            ? ` • 🌅 +${q.early_bird_bonus} before ${q.early_bird_cutoff}`
+                            : ""}
                         </div>
                       </div>
                     </div>
@@ -3168,6 +3239,49 @@ export default function ParentDashboard() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-2">
+              <div className="text-[11px] font-bold text-sky-200 flex items-center gap-1.5">
+                <Sunrise className="w-3.5 h-3.5 text-amber-300" />
+                Early Bird Bonus (Optional)
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Before time
+                  </label>
+                  <input
+                    type="time"
+                    value={editingQuest.early_bird_cutoff ?? ""}
+                    onChange={(e) =>
+                      setEditingQuest({
+                        ...editingQuest,
+                        early_bird_cutoff: e.target.value || null,
+                      })
+                    }
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">
+                    Extra credits
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={500}
+                    value={editingQuest.early_bird_bonus || ""}
+                    onChange={(e) =>
+                      setEditingQuest({
+                        ...editingQuest,
+                        early_bird_bonus: Number(e.target.value || 0),
+                      })
+                    }
+                    className={INPUT_CLS}
+                  />
+                </div>
+              </div>
             </div>
 
             <div className="flex gap-2 pt-2">

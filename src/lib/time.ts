@@ -1,4 +1,4 @@
-import type { QuestCadence } from "@/db/types";
+import type { QuestCadence, ReminderRepeatRule } from "@/db/types";
 
 export function getLocalDateKey(timezone: string, date: Date = new Date()): string {
   try {
@@ -61,4 +61,163 @@ export function computeStreak(completedDateKeys: string[], todayKey: string): nu
     cursor = shiftDateKey(cursor, -1);
   }
   return streak;
+}
+
+export function isValidClockHHMM(value: string): boolean {
+  return /^([01]\d|2[0-3]):([0-5]\d)$/.test(value.trim());
+}
+
+/**
+ * Returns local 24-hour clock `"HH:MM"` in `timezone`.
+ */
+export function getLocalClockHHMM(
+  timezone: string,
+  date: Date = new Date()
+): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(date);
+    let hh = parts.find((p) => p.type === "hour")?.value ?? "00";
+    const mm = parts.find((p) => p.type === "minute")?.value ?? "00";
+    if (hh === "24") hh = "00";
+    return `${hh.padStart(2, "0")}:${mm.padStart(2, "0")}`;
+  } catch {
+    return `${String(date.getUTCHours()).padStart(2, "0")}:${String(
+      date.getUTCMinutes()
+    ).padStart(2, "0")}`;
+  }
+}
+
+/**
+ * Returns local weekday `0..6` (Sunday = 0, Monday = 1, ..., Saturday = 6).
+ */
+export function getLocalWeekday(
+  timezone: string,
+  date: Date = new Date()
+): number {
+  const key = getLocalDateKey(timezone, date);
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+export function isBeforeLocalCutoff(
+  timezone: string,
+  date: Date,
+  cutoffHHMM: string | null | undefined
+): boolean {
+  if (!cutoffHHMM || !isValidClockHHMM(cutoffHHMM)) return false;
+  return getLocalClockHHMM(timezone, date) <= cutoffHHMM.trim();
+}
+
+/**
+ * Converts a local `(YYYY-MM-DD, HH:MM)` pair in `timezone` into a UTC `Date`.
+ */
+export function zonedDateTimeToDate(
+  timezone: string,
+  dateKey: string,
+  timeHHMM: string
+): Date {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const [hh, mm] = timeHHMM.split(":").map(Number);
+  let guessMs = Date.UTC(y, m - 1, d, hh, mm, 0);
+
+  for (let pass = 0; pass < 2; pass++) {
+    const guessDate = new Date(guessMs);
+    const localKey = getLocalDateKey(timezone, guessDate);
+    const localClock = getLocalClockHHMM(timezone, guessDate);
+    const [ly, lm, ld] = localKey.split("-").map(Number);
+    const [lhh, lmm] = localClock.split(":").map(Number);
+    const localAsUtc = Date.UTC(ly, lm - 1, ld, lhh, lmm, 0);
+    const desiredAsUtc = Date.UTC(y, m - 1, d, hh, mm, 0);
+    const diff = desiredAsUtc - localAsUtc;
+    if (diff === 0) break;
+    guessMs += diff;
+  }
+
+  return new Date(guessMs);
+}
+
+export function normalizeRepeatDays(raw: string | number[]): string {
+  const items = Array.isArray(raw)
+    ? raw.map(Number)
+    : String(raw)
+        .split(",")
+        .map((s) => Number(s.trim()));
+  const unique = Array.from(
+    new Set(items.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))
+  ).sort((a, b) => a - b);
+  return unique.join(",");
+}
+
+export function matchesRepeatWeekday(
+  weekday: number,
+  repeatRule: ReminderRepeatRule,
+  repeatDays: string
+): boolean {
+  if (repeatRule === "DAILY") return true;
+  if (repeatRule === "WEEKDAYS") return weekday >= 1 && weekday <= 5;
+  if (repeatRule === "WEEKENDS") return weekday === 0 || weekday === 6;
+  if (repeatRule === "CUSTOM") {
+    const allowed = normalizeRepeatDays(repeatDays)
+      .split(",")
+      .filter(Boolean)
+      .map(Number);
+    return allowed.includes(weekday);
+  }
+  return false;
+}
+
+/**
+ * Computes the next occurrence strictly after `afterDate` in `timezone` for a
+ * repeating reminder, preserving local wall-clock time across DST shifts.
+ */
+export function computeNextRecurrence(input: {
+  timezone: string;
+  currentEventIso: string;
+  repeatRule: ReminderRepeatRule;
+  repeatDays: string;
+  eventTimeHHMM?: string | null;
+  leadMinutes: number;
+  afterDate?: Date;
+}): { eventAtIso: string; remindAtIso: string } | null {
+  if (input.repeatRule === "NONE") return null;
+
+  const afterDate = input.afterDate ?? new Date();
+  const baseDate = new Date(Date.parse(input.currentEventIso) || afterDate.getTime());
+  const clockHHMM =
+    input.eventTimeHHMM && isValidClockHHMM(input.eventTimeHHMM)
+      ? input.eventTimeHHMM
+      : getLocalClockHHMM(input.timezone, baseDate);
+
+  const startKey = getLocalDateKey(
+    input.timezone,
+    baseDate.getTime() > afterDate.getTime() ? baseDate : afterDate
+  );
+
+  for (let offset = 0; offset <= 14; offset++) {
+    const candKey = shiftDateKey(startKey, offset);
+    const [cy, cm, cd] = candKey.split("-").map(Number);
+    const weekday = new Date(Date.UTC(cy, cm - 1, cd)).getUTCDay();
+    if (!matchesRepeatWeekday(weekday, input.repeatRule, input.repeatDays)) {
+      continue;
+    }
+
+    const candEvent = zonedDateTimeToDate(input.timezone, candKey, clockHHMM);
+    const candRemind = new Date(candEvent.getTime() - input.leadMinutes * 60_000);
+    if (
+      candEvent.getTime() > baseDate.getTime() + 60_000 &&
+      candRemind.getTime() > afterDate.getTime()
+    ) {
+      return {
+        eventAtIso: candEvent.toISOString(),
+        remindAtIso: candRemind.toISOString(),
+      };
+    }
+  }
+
+  return null;
 }

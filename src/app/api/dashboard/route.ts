@@ -9,7 +9,9 @@ import {
   sanitizeHousehold,
 } from "@/lib/api-helpers";
 import {
+  awardDailyStreakBonusIfEligible,
   getDashboardVersionStamp,
+  getFamilyWeeklyDigest,
   getHouseholdReminders,
   getKidReminders,
   getKidWallet,
@@ -17,6 +19,7 @@ import {
   getQuestsForKid,
   getUnreadMessageSummary,
   isKidBonusMuted,
+  rollExpiredRecurringReminders,
   toPhotoUrlReferences,
   toPublicProfile,
 } from "@/lib/economy";
@@ -50,17 +53,6 @@ export async function GET(req: Request) {
       return new NextResponse(null, { status: 204 });
     }
 
-    const dispatched = await dispatchDueRemindersForHousehold(db, household.id);
-    const effectiveVersion =
-      dispatched.length > 0
-        ? await getDashboardVersionStamp(
-            db,
-            household,
-            profile,
-            primaryProfileId
-          )
-        : version;
-
     const [rewards, allProfiles, unreadMessages] = await Promise.all([
       db.all<Reward>(
         `SELECT * FROM rewards
@@ -71,6 +63,40 @@ export async function GET(req: Request) {
       getProfiles(db, household.id),
       getUnreadMessageSummary(db, household.id, profile),
     ]);
+
+    const kidProfiles = allProfiles.filter((p) => p.role === "KID");
+    const rolledCount = await rollExpiredRecurringReminders(db, household);
+    const dispatched = await dispatchDueRemindersForHousehold(db, household.id);
+
+    let dailyStreakBonus: {
+      credits: number;
+      streakDays: number;
+      dayKey: string;
+    } | null = null;
+    let anyStreakAwarded = false;
+    if (profile.role === "KID") {
+      dailyStreakBonus = await awardDailyStreakBonusIfEligible(
+        db,
+        household,
+        profile.id
+      );
+      anyStreakAwarded = Boolean(dailyStreakBonus);
+    } else {
+      for (const k of kidProfiles) {
+        const awarded = await awardDailyStreakBonusIfEligible(db, household, k.id);
+        if (awarded) anyStreakAwarded = true;
+      }
+    }
+
+    const effectiveVersion =
+      rolledCount > 0 || dispatched.length > 0 || anyStreakAwarded
+        ? await getDashboardVersionStamp(
+            db,
+            household,
+            profile,
+            primaryProfileId
+          )
+        : version;
 
     const primaryRaw =
       primaryProfileId !== null
@@ -152,6 +178,9 @@ export async function GET(req: Request) {
         ),
         getKidReminders(db, household.id, profile.id),
       ]);
+      const weeklyDigest = (
+        await getFamilyWeeklyDigest(db, household, [profile])
+      ).kids[0];
 
       return NextResponse.json({
         role: "KID",
@@ -160,6 +189,8 @@ export async function GET(req: Request) {
         profile: toPublicProfile(profile),
         primaryProfile,
         isBonusMuted: isKidBonusMuted(profile),
+        dailyStreakBonus,
+        weeklyDigest,
         wallet,
         quests,
         rewards,
@@ -182,8 +213,6 @@ export async function GET(req: Request) {
     const parents = allProfiles
       .filter((p) => p.role === "PARENT")
       .map(toPublicProfile);
-
-    const kidProfiles = allProfiles.filter((p) => p.role === "KID");
 
     const [
       kids,
@@ -282,6 +311,11 @@ export async function GET(req: Request) {
       getHouseholdReminders(db, household.id),
       getPasskeysForProfile(db, household.id, profile.id),
     ]);
+    const weeklyDigest = await getFamilyWeeklyDigest(
+      db,
+      household,
+      kidProfiles
+    );
 
     return NextResponse.json({
       role: "PARENT",
@@ -302,6 +336,7 @@ export async function GET(req: Request) {
       messagePeers,
       unreadMessages,
       reminders,
+      weeklyDigest,
       passkeys,
       recentLogs: recentLogs.map((row) => ({
         ...row,

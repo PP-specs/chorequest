@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireParent } from "@/lib/api-helpers";
-import { EconomyError, getProfileById } from "@/lib/economy";
+import { EconomyError, getProfileById, parseEarlyBirdConfig } from "@/lib/economy";
 import type { Quest } from "@/db/types";
 
 export async function POST(req: Request) {
@@ -45,11 +45,17 @@ export async function POST(req: Request) {
       }
     }
 
+    const earlyBird = parseEarlyBirdConfig(
+      body.early_bird_cutoff,
+      body.early_bird_bonus
+    );
+
     const res = await db.run(
       `INSERT INTO quests (
         household_id, title, description, icon, category, credit_reward,
-        verification_mode, scope, cadence, max_per_period, assigned_kid_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        verification_mode, scope, cadence, max_per_period, assigned_kid_id,
+        early_bird_cutoff, early_bird_bonus
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ctx.household.id,
       title,
       description,
@@ -60,7 +66,9 @@ export async function POST(req: Request) {
       scope,
       cadence,
       maxPerPeriod,
-      assignedKidId
+      assignedKidId,
+      earlyBird.early_bird_cutoff,
+      earlyBird.early_bird_bonus
     );
 
     const quest = (await db.get<Quest>(

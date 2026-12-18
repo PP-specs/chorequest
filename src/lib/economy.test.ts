@@ -3,6 +3,7 @@ import { createDatabase, generateFamilyCode, type DbClient } from "@/db";
 import { hashPin } from "@/lib/auth";
 import {
   adjustCreditsManually,
+  awardDailyStreakBonusIfEligible,
   claimDueRemindersForPush,
   createBonusRequest,
   createKidReminder,
@@ -12,6 +13,7 @@ import {
   dismissKidReminder,
   EconomyError,
   getDashboardVersionStamp,
+  getFamilyWeeklyDigest,
   getHousehold,
   getHouseholdByCode,
   getHouseholdReminders,
@@ -26,16 +28,19 @@ import {
   isKidBonusMuted,
   logQuestCompletion,
   markThreadAsRead,
+  parseEarlyBirdConfig,
   purchaseReward,
   reviewBonusRequest,
   reviewQuestLog,
   reviewQuestRequest,
   reviewRewardRequest,
+  rollExpiredRecurringReminders,
   sendFamilyMessage,
   setKidBonusMute,
   toggleMessageReaction,
   toPhotoUrlReferences,
   transitionRedemption,
+  updateLockedSavings,
 } from "@/lib/economy";
 import {
   getOrCreateVapidKeys,
@@ -1124,5 +1129,182 @@ describe("ChoreQuest Economy & Escrow", () => {
         }
       }
     }
+  });
+
+  it("automatically awards free daily streak credits (capped at 30/day) once per local day", async () => {
+    const autoHabit = (await db.get<Quest>(
+      "SELECT * FROM quests WHERE household_id = ? AND cadence = 'DAILY' AND verification_mode = 'AUTO_TRUST' LIMIT 1",
+      household.id
+    ))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+
+    // No streak yet -> null
+    expect(
+      await awardDailyStreakBonusIfEligible(db, household, kid1.id, new Date("2026-12-18T10:00:00Z"))
+    ).toBeNull();
+
+    // Complete 3 consecutive days (Dec 16, 17, 18) -> 3-day streak
+    for (const day of ["2026-12-16", "2026-12-17", "2026-12-18"]) {
+      await logQuestCompletion(db, household, kid1.id, autoHabit.id, undefined, new Date(`${day}T06:00:00Z`));
+    }
+    const beforeClaim = await getKidWallet(db, kid1.id, household, new Date("2026-12-18T10:00:00Z"));
+    expect(beforeClaim.streak_days).toBe(3);
+
+    const claim1 = await awardDailyStreakBonusIfEligible(
+      db,
+      household,
+      kid1.id,
+      new Date("2026-12-18T10:00:00Z")
+    );
+    expect(claim1).toEqual({ credits: 3, streakDays: 3, dayKey: "2026-12-18" });
+
+    // Second check on same local day does not double-award
+    const claim2 = await awardDailyStreakBonusIfEligible(
+      db,
+      household,
+      kid1.id,
+      new Date("2026-12-18T14:00:00Z")
+    );
+    expect(claim2).toBeNull();
+
+    const afterClaim = await getKidWallet(db, kid1.id, household, new Date("2026-12-18T10:00:00Z"));
+    expect(afterClaim.available_credits).toBe(beforeClaim.available_credits + 3);
+
+    // Build a 35-day streak for kid2 -> capped at 30/day!
+    const kid2 = (await getProfileById(db, household.id, kid2Id))!;
+    for (let i = 0; i < 35; i++) {
+      const d = new Date(Date.UTC(2026, 11, 18 - i, 6, 0, 0));
+      const dk = d.toISOString().slice(0, 10);
+      await db.run(
+        `INSERT INTO quest_logs (household_id, quest_id, kid_id, period_key, status, credits_awarded)
+         VALUES (?, ?, ?, ?, 'CREDITED', 10)`,
+        household.id,
+        autoHabit.id,
+        kid2.id,
+        dk
+      );
+    }
+    const capped = await awardDailyStreakBonusIfEligible(
+      db,
+      household,
+      kid2.id,
+      new Date("2026-12-18T10:00:00Z")
+    );
+    expect(capped?.streakDays).toBe(35);
+    expect(capped?.credits).toBe(30);
+  });
+
+  it("lets kids lock savings away from shop spending and unlock cleanly without inflating lifetime_earned", async () => {
+    await adjustCreditsManually(db, household, kid1Id, parentId, 120, "Gift");
+    const locked = await updateLockedSavings(db, household, kid1Id, "LOCK", 80);
+    expect(locked.available_credits).toBe(40);
+    expect(locked.locked_credits).toBe(80);
+    expect(locked.saved_credits).toBe(120);
+    expect(locked.lifetime_earned).toBe(120);
+
+    // Cannot lock more than unlocked spendable balance
+    await expect(
+      updateLockedSavings(db, household, kid1Id, "LOCK", 50)
+    ).rejects.toThrow(/only have 40/i);
+
+    // Cannot spend locked credits in Reward Shop
+    const rRes = await db.run(
+      `INSERT INTO rewards (household_id, title, description, icon, type, credit_cost)
+       VALUES (?, 'Board Game', 'Fun', '🎲', 'ITEM_OR_PRIVILEGE', 75)`,
+      household.id
+    );
+    await expect(
+      purchaseReward(db, household, kid1Id, rRes.lastInsertRowid)
+    ).rejects.toThrow(/not enough/i);
+
+    // Unlock restores full spendable balance without inflating lifetime_earned
+    const unlocked = await updateLockedSavings(db, household, kid1Id, "UNLOCK");
+    expect(unlocked.available_credits).toBe(120);
+    expect(unlocked.locked_credits).toBe(0);
+    expect(unlocked.saved_credits).toBe(120);
+    expect(unlocked.lifetime_earned).toBe(120);
+  });
+
+  it("awards Early Bird bonus credits only before cutoff and supports recurring reminders + weekly digest", async () => {
+    const parent = (await getProfileById(db, household.id, parentId))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+
+    const ebCfg = parseEarlyBirdConfig("09:00", 5);
+    expect(ebCfg).toEqual({ early_bird_cutoff: "09:00", early_bird_bonus: 5 });
+
+    const ebAuto = await db.run(
+      `INSERT INTO quests (household_id, title, description, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period, early_bird_cutoff, early_bird_bonus)
+       VALUES (?, 'Morning Stretch', '', '🌅', 'HABIT', 10, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 2, '09:00', 5)`,
+      household.id
+    );
+    const ebCheckIn = await db.run(
+      `INSERT INTO quests (household_id, title, description, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period, early_bird_cutoff, early_bird_bonus)
+       VALUES (?, 'Pack School Bag', '', '🎒', 'CHORE', 20, 'PARENT_APPROVAL', 'PERSONAL', 'DAILY', 1, '09:00', 8)`,
+      household.id
+    );
+
+    // 08:30 AM Asia/Kolkata = 03:00:00Z -> gets +5 Early Bird
+    const morning = new Date("2026-12-18T03:00:00.000Z");
+    const earlyRun = await logQuestCompletion(db, household, kid1.id, ebAuto.lastInsertRowid, undefined, morning);
+    expect(earlyRun.log.credits_awarded).toBe(15);
+    expect(earlyRun.log.early_bird_awarded).toBe(5);
+
+    // 09:30 AM Asia/Kolkata = 04:00:00Z -> base 10 only
+    const late = new Date("2026-12-18T04:00:00.000Z");
+    const lateRun = await logQuestCompletion(db, household, kid1.id, ebAuto.lastInsertRowid, undefined, late);
+    expect(lateRun.log.credits_awarded).toBe(10);
+    expect(lateRun.log.early_bird_awarded).toBe(0);
+
+    // Parent check-in submitted at 08:30 -> full approve awards 20 + 8 = 28
+    const ciRun = await logQuestCompletion(db, household, kid1.id, ebCheckIn.lastInsertRowid, "Done early", morning, [SAMPLE_PHOTO]);
+    expect(ciRun.log.early_bird_awarded).toBe(8);
+    const approvedCi = await reviewQuestLog(db, household, ciRun.log.id, parent.id, "APPROVE");
+    expect(approvedCi.credits_awarded).toBe(28);
+
+    // Weekday recurring reminder on Friday -> "next" jumps to Monday preserving local clock
+    // Friday Dec 18, 2026 16:00 Asia/Kolkata = 10:30:00Z
+    const friEvent = new Date("2026-12-18T10:30:00.000Z");
+    const { reminder: recRem } = await createScheduledKidReminder(db, household, parent, {
+      kidId: kid1.id,
+      title: "Coding Class",
+      eventAtIso: friEvent.toISOString(),
+      leadMinutes: 20,
+      repeatRule: "WEEKDAYS",
+      now: new Date("2026-12-18T09:00:00.000Z"),
+    });
+    expect(recRem.repeat_rule).toBe("WEEKDAYS");
+
+    const rolled = await dismissKidReminder(
+      db,
+      household.id,
+      kid1,
+      recRem.id,
+      new Date("2026-12-18T10:15:00.000Z"),
+      "next",
+      household.timezone
+    );
+    expect(rolled.rolledNext).toBe(true);
+    const updatedList = await getKidReminders(db, household.id, kid1.id);
+    expect(updatedList).toHaveLength(1);
+    // Monday Dec 21, 2026 16:00 Asia/Kolkata = 10:30:00Z; remind_at = 10:10:00Z
+    expect(updatedList[0].event_at).toBe("2026-12-21T10:30:00.000Z");
+    expect(updatedList[0].remind_at).toBe("2026-12-21T10:10:00.000Z");
+
+    // Auto-roll expired recurring reminders when event_at + 2h has elapsed
+    const rolledAuto = await rollExpiredRecurringReminders(
+      db,
+      household,
+      new Date("2026-12-21T13:00:00.000Z")
+    );
+    expect(rolledAuto).toBe(1);
+    const afterAutoRoll = await getKidReminders(db, household.id, kid1.id);
+    expect(afterAutoRoll[0].event_at).toBe("2026-12-22T10:30:00.000Z");
+
+    // Weekly digest summarizes earned & early birds cleanly
+    const kid2 = (await getProfileById(db, household.id, kid2Id))!;
+    const digest = await getFamilyWeeklyDigest(db, household, [kid1, kid2], new Date("2026-12-18T11:00:00Z"));
+    expect(digest.total_quests_7d).toBeGreaterThanOrEqual(3);
+    expect(digest.total_early_birds_7d).toBe(2);
+    expect(digest.kids[0].earned_7d).toBeGreaterThanOrEqual(15 + 10 + 28);
   });
 });

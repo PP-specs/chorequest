@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   color_theme TEXT NOT NULL DEFAULT 'indigo',
   pin_hash TEXT,
   bonus_muted_until TEXT,
+  locked_credits INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -99,6 +100,8 @@ CREATE TABLE IF NOT EXISTS quests (
   cadence TEXT NOT NULL CHECK (cadence IN ('DAILY', 'WEEKLY', 'ONE_TIME')),
   max_per_period INTEGER NOT NULL DEFAULT 1 CHECK (max_per_period > 0),
   assigned_kid_id INTEGER REFERENCES profiles(id) ON DELETE SET NULL,
+  early_bird_cutoff TEXT,
+  early_bird_bonus INTEGER NOT NULL DEFAULT 0,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -111,6 +114,7 @@ CREATE TABLE IF NOT EXISTS quest_logs (
   period_key TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('CREDITED', 'PENDING_APPROVAL', 'REJECTED', 'REVOKED')),
   credits_awarded INTEGER NOT NULL DEFAULT 0,
+  early_bird_awarded INTEGER NOT NULL DEFAULT 0,
   note TEXT,
   photos_json TEXT NOT NULL DEFAULT '[]',
   logged_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -198,9 +202,22 @@ CREATE TABLE IF NOT EXISTS kid_reminders (
   event_at TEXT,
   lead_minutes INTEGER NOT NULL DEFAULT 0,
   remind_at TEXT NOT NULL DEFAULT '',
+  repeat_rule TEXT NOT NULL DEFAULT 'NONE',
+  repeat_days TEXT NOT NULL DEFAULT '',
+  event_time TEXT,
   push_sent_at TEXT,
   dismissed_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS streak_bonus_claims (
+  kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  day_key TEXT NOT NULL,
+  streak_days INTEGER NOT NULL,
+  credits_awarded INTEGER NOT NULL,
+  claimed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (kid_id, day_key)
 );
 
 CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
@@ -354,10 +371,25 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
   if (!cols.some((c) => c.name === "bonus_muted_until")) {
     await db.exec("ALTER TABLE profiles ADD COLUMN bonus_muted_until TEXT;");
   }
+  if (!cols.some((c) => c.name === "locked_credits")) {
+    await db.exec(
+      "ALTER TABLE profiles ADD COLUMN locked_credits INTEGER NOT NULL DEFAULT 0;"
+    );
+  }
   // Unified Family PIN policy: clear any legacy per-profile PIN hashes
   await db.exec(
     "UPDATE profiles SET pin_hash = NULL WHERE pin_hash IS NOT NULL;"
   );
+
+  const questCols = await db.all<{ name: string }>("PRAGMA table_info(quests)");
+  if (!questCols.some((c) => c.name === "early_bird_cutoff")) {
+    await db.exec("ALTER TABLE quests ADD COLUMN early_bird_cutoff TEXT;");
+  }
+  if (!questCols.some((c) => c.name === "early_bird_bonus")) {
+    await db.exec(
+      "ALTER TABLE quests ADD COLUMN early_bird_bonus INTEGER NOT NULL DEFAULT 0;"
+    );
+  }
 
   const logCols = await db.all<{ name: string }>(
     "PRAGMA table_info(quest_logs)"
@@ -369,6 +401,11 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
   }
   if (!logCols.some((c) => c.name === "completed_at")) {
     await db.exec("ALTER TABLE quest_logs ADD COLUMN completed_at TEXT;");
+  }
+  if (!logCols.some((c) => c.name === "early_bird_awarded")) {
+    await db.exec(
+      "ALTER TABLE quest_logs ADD COLUMN early_bird_awarded INTEGER NOT NULL DEFAULT 0;"
+    );
   }
   await db.exec(
     `UPDATE quest_logs
@@ -413,9 +450,21 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       event_at TEXT,
       lead_minutes INTEGER NOT NULL DEFAULT 0,
       remind_at TEXT NOT NULL DEFAULT '',
+      repeat_rule TEXT NOT NULL DEFAULT 'NONE',
+      repeat_days TEXT NOT NULL DEFAULT '',
+      event_time TEXT,
       push_sent_at TEXT,
       dismissed_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS streak_bonus_claims (
+      kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      day_key TEXT NOT NULL,
+      streak_days INTEGER NOT NULL,
+      credits_awarded INTEGER NOT NULL,
+      claimed_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (kid_id, day_key)
     );
     CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
     CREATE TABLE IF NOT EXISTS passkey_credentials (
@@ -482,6 +531,19 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
   }
   if (!remCols.some((c) => c.name === "dismissed_at")) {
     await db.exec("ALTER TABLE kid_reminders ADD COLUMN dismissed_at TEXT;");
+  }
+  if (!remCols.some((c) => c.name === "repeat_rule")) {
+    await db.exec(
+      "ALTER TABLE kid_reminders ADD COLUMN repeat_rule TEXT NOT NULL DEFAULT 'NONE';"
+    );
+  }
+  if (!remCols.some((c) => c.name === "repeat_days")) {
+    await db.exec(
+      "ALTER TABLE kid_reminders ADD COLUMN repeat_days TEXT NOT NULL DEFAULT '';"
+    );
+  }
+  if (!remCols.some((c) => c.name === "event_time")) {
+    await db.exec("ALTER TABLE kid_reminders ADD COLUMN event_time TEXT;");
   }
   await db.exec(
     `UPDATE kid_reminders

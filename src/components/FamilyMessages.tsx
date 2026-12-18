@@ -458,7 +458,7 @@ export default function FamilyMessages({
 
         <div
           ref={listRef}
-          className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-3.5 sm:p-4 space-y-3 bg-slate-950/30"
+          className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-3.5 sm:p-4 flex flex-col bg-slate-950/30"
         >
           {loading ? (
             <p className="text-xs text-slate-400 text-center py-8">
@@ -475,33 +475,44 @@ export default function FamilyMessages({
               </p>
             </div>
           ) : (
-            messages.map((m) => {
+            messages.map((m, idx) => {
               const mine = m.sender_id === currentProfile.id;
+              const prevMsg = idx > 0 ? messages[idx - 1] : null;
+              const nextMsg = idx < messages.length - 1 ? messages[idx + 1] : null;
+              const isGroupedTop = Boolean(prevMsg && prevMsg.sender_id === m.sender_id);
+              const isGroupedBottom = Boolean(nextMsg && nextMsg.sender_id === m.sender_id);
               const msgPhotos = parseQuestPhotos(m.photos_json);
               const reactions = m.reactions || [];
               return (
                 <div
                   key={m.id}
+                  data-msg-grouped={isGroupedTop ? "true" : "false"}
                   className={`flex flex-col min-w-0 max-w-full ${
-                    mine ? "items-end" : "items-start"
-                  }`}
+                    isGroupedTop ? "mt-1" : idx > 0 ? "mt-3.5" : ""
+                  } ${mine ? "items-end" : "items-start"}`}
                 >
-                  <div className="text-[11px] text-slate-400 mb-1 px-1 flex items-center gap-1">
-                    <span>{m.sender_avatar}</span>
-                    <span className="font-semibold">
-                      {mine ? "You" : m.sender_name}
-                    </span>
-                    {m.sender_role === "PARENT" && !mine && (
-                      <span className="text-[10px] bg-amber-400/20 text-amber-300 px-1.5 rounded-full">
-                        Parent
+                  {!isGroupedTop && (
+                    <div className="text-[11px] text-slate-400 mb-1 px-1 flex items-center gap-1">
+                      <span>{m.sender_avatar}</span>
+                      <span className="font-semibold">
+                        {mine ? "You" : m.sender_name}
                       </span>
-                    )}
-                  </div>
+                      {m.sender_role === "PARENT" && !mine && (
+                        <span className="text-[10px] bg-amber-400/20 text-amber-300 px-1.5 rounded-full">
+                          Parent
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div
-                    className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 text-sm shadow-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                    className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-4 py-2 text-sm shadow-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
                       mine
-                        ? "bg-indigo-600 text-white rounded-br-sm"
-                        : "bg-slate-800/90 border border-white/10 text-slate-100 rounded-bl-sm"
+                        ? `bg-indigo-600 text-white ${
+                            isGroupedTop ? "rounded-tr-md" : ""
+                          } ${isGroupedBottom ? "rounded-br-md" : "rounded-br-sm"}`
+                        : `bg-slate-800/90 border border-white/10 text-slate-100 ${
+                            isGroupedTop ? "rounded-tl-md" : ""
+                          } ${isGroupedBottom ? "rounded-bl-md" : "rounded-bl-sm"}`
                     }`}
                   >
                     {m.body && <div>{m.body}</div>}

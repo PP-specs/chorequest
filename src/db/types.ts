@@ -53,6 +53,7 @@ export interface Profile {
   color_theme: string;
   pin_hash: string | null;
   bonus_muted_until: string | null;
+  locked_credits: number;
   created_at: string;
 }
 
@@ -81,6 +82,8 @@ export interface Quest {
   cadence: QuestCadence;
   max_per_period: number;
   assigned_kid_id: number | null;
+  early_bird_cutoff: string | null;
+  early_bird_bonus: number;
   is_active: number;
   created_at: string;
 }
@@ -93,6 +96,7 @@ export interface QuestLog {
   period_key: string;
   status: QuestLogStatus;
   credits_awarded: number;
+  early_bird_awarded: number;
   note: string | null;
   photos_json: string;
   logged_at: string;
@@ -168,6 +172,13 @@ export interface MessageReactionSummary {
   reactorNames: string[];
 }
 
+export type ReminderRepeatRule =
+  | "NONE"
+  | "DAILY"
+  | "WEEKDAYS"
+  | "WEEKENDS"
+  | "CUSTOM";
+
 export interface KidReminder {
   id: number;
   household_id: number;
@@ -184,6 +195,9 @@ export interface KidReminder {
   event_at: string | null;
   lead_minutes: number;
   remind_at: string;
+  repeat_rule: ReminderRepeatRule;
+  repeat_days: string;
+  event_time: string | null;
   push_sent_at: string | null;
   dismissed_at: string | null;
   created_at: string;
@@ -244,11 +258,37 @@ export interface LedgerEntry {
 export interface KidWallet {
   kid_id: number;
   available_credits: number;
+  locked_credits: number;
+  saved_credits: number;
   escrow_credits: number;
   lifetime_earned: number;
   available_money_minor: number;
+  saved_money_minor: number;
   escrow_money_minor: number;
   streak_days: number;
+}
+
+export interface KidWeeklyDigest {
+  kid_id: number;
+  kid_name: string;
+  kid_avatar: string;
+  earned_7d: number;
+  spent_7d: number;
+  quests_7d: number;
+  early_birds_7d: number;
+  streak_bonus_7d: number;
+  streak_days: number;
+}
+
+export interface FamilyWeeklyDigest {
+  start_day_key: string;
+  end_day_key: string;
+  total_earned_7d: number;
+  total_spent_7d: number;
+  total_quests_7d: number;
+  total_early_birds_7d: number;
+  total_streak_bonus_7d: number;
+  kids: KidWeeklyDigest[];
 }
 
 export interface QuestWithProgress extends Quest {

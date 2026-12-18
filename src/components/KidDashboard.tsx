@@ -25,6 +25,7 @@ import {
   ShoppingBag,
   Smartphone,
   Sparkles,
+  Sunrise,
   Trash2,
   VolumeX,
   XCircle,
@@ -37,12 +38,14 @@ import NotificationManager, {
 } from "@/components/NotificationManager";
 import PhotoAttachments from "@/components/PhotoAttachments";
 import PiggyBank from "@/components/PiggyBank";
+import SavingsLockControl from "@/components/SavingsLockControl";
 import {
   ActiveRemindersList,
   ReminderComposerForm,
   formatReminderDateTime,
 } from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
+import { KidWeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
   clearClientCaches,
   readCachedDashboard,
@@ -338,6 +341,14 @@ export default function KidDashboard() {
             }
           }
         }
+        if (typed.dailyStreakBonus && typed.dailyStreakBonus.credits > 0) {
+          pushPopup({
+            title: `🔥 ${typed.dailyStreakBonus.streakDays}-Day Streak Bonus!`,
+            body: `+${typed.dailyStreakBonus.credits} free credits dropped into your savings!`,
+            actionLabel: "Awesome!",
+            onAction: () => window.scrollTo({ top: 0, behavior: "smooth" }),
+          });
+        }
         const newlyDelivered = typed.redemptions.find(
           (r) => r.status === "PARENT_DELIVERED" && !prev.deliveredIds.has(r.id)
         );
@@ -408,7 +419,10 @@ export default function KidDashboard() {
         writeCachedDashboard("KID", typed);
         setData(typed);
         setCustomIcon(typed.profile.avatar_emoji);
-        syncCreditsState(typed.profile.id, typed.wallet.available_credits);
+        syncCreditsState(
+          typed.profile.id,
+          typed.wallet.saved_credits ?? typed.wallet.available_credits
+        );
         applyDashboardSnapshot(typed);
       } catch (err) {
         if ((err as { name?: string })?.name === "AbortError") return;
@@ -421,11 +435,12 @@ export default function KidDashboard() {
   );
 
   const handleDismissReminder = useCallback(
-    async (remId: number) => {
+    async (remId: number, mode: "dismiss" | "next" = "dismiss") => {
       playSound("tap");
       setDismissingRemId(remId);
       try {
-        const res = await fetch(`/api/reminders/${remId}`, {
+        const qs = mode === "next" ? "?mode=next" : "";
+        const res = await fetch(`/api/reminders/${remId}${qs}`, {
           method: "DELETE",
         });
         if (!res.ok) {
@@ -437,7 +452,11 @@ export default function KidDashboard() {
           });
           return;
         }
-        firedReminderIdsRef.current.add(remId);
+        if (mode === "next") {
+          firedReminderIdsRef.current.delete(remId);
+        } else {
+          firedReminderIdsRef.current.add(remId);
+        }
         await loadDashboard();
       } catch {
         setBanner({ type: "error", text: "Network error dismissing reminder" });
@@ -467,9 +486,13 @@ export default function KidDashboard() {
       pushPopup({
         title: `⏰ ${rem.title || "Reminder"}`,
         body: rem.message,
-        actionLabel: "Got it",
+        actionLabel:
+          rem.repeat_rule && rem.repeat_rule !== "NONE" ? "Next Repeat" : "Got it",
         onAction: () => {
-          void handleDismissReminder(rem.id);
+          void handleDismissReminder(
+            rem.id,
+            rem.repeat_rule && rem.repeat_rule !== "NONE" ? "next" : "dismiss"
+          );
         },
       });
 
@@ -529,7 +552,10 @@ export default function KidDashboard() {
         if (ctrl.signal.aborted) return;
         setData(cached.data);
         setCustomIcon(cached.data.profile.avatar_emoji);
-        syncCreditsState(cached.data.profile.id, cached.data.wallet.available_credits);
+        syncCreditsState(
+          cached.data.profile.id,
+          cached.data.wallet.saved_credits ?? cached.data.wallet.available_credits
+        );
         applyDashboardSnapshot(cached.data);
         setLoading(false);
       });
@@ -562,7 +588,10 @@ export default function KidDashboard() {
         writeCachedDashboard("KID", typed);
         setData(typed);
         setCustomIcon(typed.profile.avatar_emoji);
-        syncCreditsState(typed.profile.id, typed.wallet.available_credits);
+        syncCreditsState(
+          typed.profile.id,
+          typed.wallet.saved_credits ?? typed.wallet.available_credits
+        );
         applyDashboardSnapshot(typed);
       })
       .catch((err) => {
@@ -627,7 +656,7 @@ export default function KidDashboard() {
       return;
     }
 
-    const target = data.wallet.available_credits;
+    const target = data.wallet.saved_credits ?? data.wallet.available_credits;
     const start = displayedCreditsRef.current ?? target - pendingDrop;
     const delta = target - start;
     if (delta <= 0) return;
@@ -723,7 +752,7 @@ export default function KidDashboard() {
       return;
     }
 
-    const target = data.wallet.available_credits;
+    const target = data.wallet.saved_credits ?? data.wallet.available_credits;
     const start = displayedCreditsRef.current ?? target + pendingSpend;
     const diff = start - target;
     if (diff <= 0) return;
@@ -1177,7 +1206,9 @@ export default function KidDashboard() {
   } = data;
 
   const shownCredits =
-    displayedCredits !== null ? displayedCredits : wallet.available_credits;
+    displayedCredits !== null
+      ? displayedCredits
+      : (wallet.saved_credits ?? wallet.available_credits);
   const shownMoneyMinor = previewCashMinor(
     Math.max(0, shownCredits),
     household.rate_credits,
@@ -1368,7 +1399,7 @@ export default function KidDashboard() {
                   }`}
                 >
                   <Coins className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-yellow-300 shrink-0" />
-                  Available Credits
+                  {wallet.locked_credits > 0 ? "Total Saved Credits" : "Available Credits"}
                 </div>
                 <div
                   className={`${
@@ -1377,6 +1408,11 @@ export default function KidDashboard() {
                 >
                   {shownCredits}
                 </div>
+                {wallet.locked_credits > 0 && (
+                  <div className="text-[11px] sm:text-xs font-semibold text-indigo-200 tabular-nums">
+                    Spendable: <strong className="text-white">{wallet.available_credits} cr</strong>
+                  </div>
+                )}
                 <div className="text-xs sm:text-sm text-slate-300 tabular-nums">
                   Worth{" "}
                   <strong className="text-white inline-block min-w-[3.5rem] sm:min-w-[4.5rem] tabular-nums">
@@ -1403,10 +1439,10 @@ export default function KidDashboard() {
                     )}
                   </div>
                 )}
-                {wallet.available_credits < 0 && (
+                {(wallet.saved_credits ?? wallet.available_credits) < 0 && (
                   <div className="inline-flex items-center gap-1.5 mt-1.5 bg-rose-500/20 border border-rose-400/35 rounded-xl px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-rose-200">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    Credit Debt: Earn {Math.abs(wallet.available_credits)} credits back!
+                    Credit Debt: Earn {Math.abs(wallet.saved_credits ?? wallet.available_credits)} credits back!
                   </div>
                 )}
               </div>
@@ -1511,6 +1547,15 @@ export default function KidDashboard() {
                 />
               </div>
             )}
+          </div>
+          <div className="mt-4">
+            <SavingsLockControl
+              spendableCredits={wallet.available_credits}
+              lockedCredits={wallet.locked_credits}
+              onUpdated={loadDashboard}
+              onSuccess={(text) => setBanner({ type: "success", text })}
+              onError={(text) => setBanner({ type: "error", text })}
+            />
           </div>
         </section>
 
@@ -1801,12 +1846,26 @@ export default function KidDashboard() {
               busyId={busyId}
               onComplete={openCheckInModal}
             />
+            {data.weeklyDigest && (
+              <KidWeeklyDigestCard digest={data.weeklyDigest} />
+            )}
           </div>
         )}
 
         {/* Tab 2: Reward Shop */}
         {tab === "shop" && (
           <div className="space-y-4 animate-fade-slide-up">
+            {wallet.locked_credits > 0 && (
+              <div className="rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  🔒 <strong>{wallet.locked_credits} cr</strong> locked in savings ·{" "}
+                  <strong>{wallet.available_credits} cr</strong> spendable here
+                </span>
+                <span className="text-[11px] text-amber-200/80">
+                  Tap 🔒 5× on top card to unlock
+                </span>
+              </div>
+            )}
             <div className="rounded-3xl border border-indigo-400/25 bg-indigo-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
@@ -2857,6 +2916,12 @@ function QuestSection({
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/25">
                         +{q.credit_reward} Credits
                       </span>
+                      {q.early_bird_cutoff && q.early_bird_bonus > 0 && (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/30 inline-flex items-center gap-1">
+                          <Sunrise className="w-3 h-3 text-amber-300" />
+                          +{q.early_bird_bonus} Early Bird (by {q.early_bird_cutoff})
+                        </span>
+                      )}
                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
                         {totalUsed}/{q.max_per_period} {q.cadence.toLowerCase()}
                       </span>

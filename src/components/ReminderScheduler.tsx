@@ -1,9 +1,41 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { AlarmClock, BellRing, Check, Clock, Trash2 } from "lucide-react";
-import type { KidReminder, PublicProfile } from "@/db/types";
+import { AlarmClock, BellRing, Check, Clock, Repeat, SkipForward, Trash2 } from "lucide-react";
+import type { KidReminder, PublicProfile, ReminderRepeatRule } from "@/db/types";
 import { playSound } from "@/lib/sounds";
+
+const REPEAT_OPTIONS: { value: ReminderRepeatRule; label: string }[] = [
+  { value: "NONE", label: "One-time" },
+  { value: "DAILY", label: "Daily" },
+  { value: "WEEKDAYS", label: "Weekdays" },
+  { value: "WEEKENDS", label: "Weekends" },
+  { value: "CUSTOM", label: "Custom" },
+];
+
+const WEEKDAY_LABELS = [
+  { idx: 0, short: "Su" },
+  { idx: 1, short: "Mo" },
+  { idx: 2, short: "Tu" },
+  { idx: 3, short: "We" },
+  { idx: 4, short: "Th" },
+  { idx: 5, short: "Fr" },
+  { idx: 6, short: "Sa" },
+];
+
+function formatRepeatLabel(rule: ReminderRepeatRule, daysStr: string): string | null {
+  if (rule === "NONE") return null;
+  if (rule === "DAILY") return "Daily";
+  if (rule === "WEEKDAYS") return "Weekdays";
+  if (rule === "WEEKENDS") return "Weekends";
+  const names = daysStr
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+    .map((n) => WEEKDAY_LABELS[n]?.short)
+    .filter(Boolean);
+  return names.length > 0 ? names.join(", ") : "Custom";
+}
 
 const TITLE_PRESETS = [
   { label: "Class", icon: "📚" },
@@ -97,6 +129,8 @@ export function ReminderComposerForm({
   );
   const [leadMinutes, setLeadMinutes] = useState<number>(20);
   const [customLead, setCustomLead] = useState<string>("20");
+  const [repeatRule, setRepeatRule] = useState<ReminderRepeatRule>("NONE");
+  const [customDays, setCustomDays] = useState<number[]>([1, 3, 5]);
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -186,6 +220,8 @@ export function ReminderComposerForm({
           title,
           eventAtIso: new Date(eventMs).toISOString(),
           leadMinutes,
+          repeatRule,
+          repeatDays: repeatRule === "CUSTOM" ? customDays : "",
           note: note.trim() || undefined,
         }),
       });
@@ -362,6 +398,61 @@ export function ReminderComposerForm({
 
       <div>
         <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block mb-1">
+          Repeat Schedule
+        </label>
+        <div className="flex flex-wrap gap-1.5">
+          {REPEAT_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => {
+                playSound("tap");
+                setRepeatRule(opt.value);
+              }}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition ${
+                repeatRule === opt.value
+                  ? "bg-indigo-500 border-indigo-400 text-white"
+                  : "bg-slate-950/80 border-white/10 text-slate-300 hover:bg-white/5"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        {repeatRule === "CUSTOM" && (
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {WEEKDAY_LABELS.map((wd) => {
+              const selected = customDays.includes(wd.idx);
+              return (
+                <button
+                  key={wd.idx}
+                  type="button"
+                  onClick={() => {
+                    playSound("tap");
+                    setCustomDays((prev) =>
+                      prev.includes(wd.idx)
+                        ? prev.length > 1
+                          ? prev.filter((d) => d !== wd.idx)
+                          : prev
+                        : [...prev, wd.idx].sort((a, b) => a - b)
+                    );
+                  }}
+                  className={`w-8 h-8 rounded-xl text-[11px] font-bold border transition ${
+                    selected
+                      ? "bg-amber-400 border-amber-300 text-slate-950"
+                      : "bg-slate-950 border-white/10 text-slate-300"
+                  }`}
+                >
+                  {wd.short}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div>
+        <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider block mb-1">
           Note (Optional)
         </label>
         <input
@@ -417,7 +508,7 @@ export function ReminderComposerForm({
 interface ActiveRemindersListProps {
   reminders: KidReminder[];
   showKidBadge?: boolean;
-  onDismiss: (id: number) => Promise<void> | void;
+  onDismiss: (id: number, mode?: "dismiss" | "next") => Promise<void> | void;
   busyId?: string | number | null;
   emptyText?: string;
 }
@@ -447,6 +538,10 @@ export function ActiveRemindersList({
         const remindMs = Date.parse(rem.remind_at || rem.created_at);
         const isDue = isScheduled && Number.isFinite(remindMs) && remindMs <= nowMs;
         const isSelf = rem.parent_id === rem.kid_id;
+        const repeatLabel = formatRepeatLabel(
+          rem.repeat_rule || "NONE",
+          rem.repeat_days || ""
+        );
 
         return (
           <div
@@ -462,6 +557,12 @@ export function ActiveRemindersList({
                 <span className="text-sm font-bold text-white">
                   {isScheduled ? `⏰ ${rem.title || "Reminder"}` : "🔔 Quest Nudge"}
                 </span>
+                {repeatLabel && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 inline-flex items-center gap-1">
+                    <Repeat className="w-2.5 h-2.5" />
+                    {repeatLabel}
+                  </span>
+                )}
                 {showKidBadge && rem.kid_name && (
                   <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-slate-200">
                     For {rem.kid_avatar} {rem.kid_name}
@@ -497,16 +598,34 @@ export function ActiveRemindersList({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onDismiss(rem.id)}
-              disabled={busyId === rem.id}
-              aria-label={`Dismiss reminder ${rem.title || rem.id}`}
-              title="Dismiss reminder"
-              className="shrink-0 p-2 rounded-xl border border-white/10 text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/15 hover:border-emerald-400/30 transition"
-            >
-              {isDue ? <Check className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {repeatLabel && (
+                <button
+                  type="button"
+                  onClick={() => onDismiss(rem.id, "next")}
+                  disabled={busyId === rem.id}
+                  aria-label={`Advance recurring reminder ${rem.title || rem.id} to next occurrence`}
+                  title="Skip / advance to next repeat"
+                  className="p-2 rounded-xl border border-indigo-400/25 text-indigo-300 hover:bg-indigo-500/20 transition"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onDismiss(rem.id, "dismiss")}
+                disabled={busyId === rem.id}
+                aria-label={`Dismiss reminder ${rem.title || rem.id}`}
+                title={repeatLabel ? "Stop repeating reminder" : "Dismiss reminder"}
+                className="p-2 rounded-xl border border-white/10 text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/15 hover:border-emerald-400/30 transition"
+              >
+                {isDue && !repeatLabel ? (
+                  <Check className="w-4 h-4" />
+                ) : (
+                  <Trash2 className="w-4 h-4" />
+                )}
+              </button>
+            </div>
           </div>
         );
       })}

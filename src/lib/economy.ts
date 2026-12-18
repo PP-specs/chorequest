@@ -3,9 +3,11 @@ import { withTransaction, type DbExecutor } from "@/db";
 import type {
   BonusRequest,
   FamilyMessage,
+  FamilyWeeklyDigest,
   Household,
   KidReminder,
   KidWallet,
+  KidWeeklyDigest,
   LedgerEntry,
   MessageChannelType,
   MessageReactionSummary,
@@ -19,13 +21,25 @@ import type {
   QuestScope,
   QuestWithProgress,
   Redemption,
+  ReminderRepeatRule,
   Reward,
   RewardRequest,
   UnreadMessageSummary,
   VerificationMode,
 } from "@/db/types";
 import { creditsToMoneyMinor } from "@/lib/currency";
-import { computeStreak, getLocalDateKey, getPeriodKey } from "@/lib/time";
+import {
+  computeNextRecurrence,
+  computeStreak,
+  getLocalClockHHMM,
+  getLocalDateKey,
+  getPeriodKey,
+  isBeforeLocalCutoff,
+  isValidClockHHMM,
+  normalizeRepeatDays,
+  shiftDateKey,
+  zonedDateTimeToDate,
+} from "@/lib/time";
 
 export class EconomyError extends Error {
   status: number;
@@ -33,6 +47,37 @@ export class EconomyError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+export function parseEarlyBirdConfig(
+  cutoffRaw: unknown,
+  bonusRaw: unknown
+): { early_bird_cutoff: string | null; early_bird_bonus: number } {
+  const cutoffStr = typeof cutoffRaw === "string" ? cutoffRaw.trim() : "";
+  const bonusNum =
+    bonusRaw === undefined || bonusRaw === null || bonusRaw === ""
+      ? 0
+      : Math.trunc(Number(bonusRaw));
+
+  if (!cutoffStr && bonusNum <= 0) {
+    return { early_bird_cutoff: null, early_bird_bonus: 0 };
+  }
+  if (!cutoffStr && bonusNum > 0) {
+    throw new EconomyError(
+      "Choose an Early Bird cutoff time when setting an Early Bird bonus",
+      400
+    );
+  }
+  if (!isValidClockHHMM(cutoffStr)) {
+    throw new EconomyError("Early Bird cutoff time must be in HH:MM format", 400);
+  }
+  if (!Number.isInteger(bonusNum) || bonusNum <= 0 || bonusNum > 500) {
+    throw new EconomyError(
+      "Early Bird bonus must be between 1 and 500 credits",
+      400
+    );
+  }
+  return { early_bird_cutoff: cutoffStr, early_bird_bonus: bonusNum };
 }
 
 export function toPublicProfile(p: Profile): PublicProfile {
@@ -106,20 +151,29 @@ export async function getKidWallet(
   household: Household,
   now: Date = new Date()
 ): Promise<KidWallet> {
-  const totals = (await db.get<{
-    available_credits: number;
-    escrow_credits: number;
-    lifetime_earned: number;
-  }>(
-    `SELECT
-      COALESCE(SUM(available_delta), 0) AS available_credits,
-      COALESCE(SUM(escrow_delta), 0) AS escrow_credits,
-      COALESCE(SUM(CASE WHEN entry_type IN ('EARN', 'REVOKE') OR (entry_type = 'MANUAL_ADJUST' AND available_delta > 0) THEN available_delta ELSE 0 END), 0) AS lifetime_earned
-    FROM credit_ledger
-    WHERE kid_id = ? AND household_id = ?`,
-    kidId,
-    household.id
-  )) ?? {
+  const [totalsRow, lockRow] = await Promise.all([
+    db.get<{
+      available_credits: number;
+      escrow_credits: number;
+      lifetime_earned: number;
+    }>(
+      `SELECT
+        COALESCE(SUM(available_delta), 0) AS available_credits,
+        COALESCE(SUM(escrow_delta), 0) AS escrow_credits,
+        COALESCE(SUM(CASE WHEN entry_type IN ('EARN', 'REVOKE') OR (entry_type = 'MANUAL_ADJUST' AND available_delta > 0) THEN available_delta ELSE 0 END), 0) AS lifetime_earned
+      FROM credit_ledger
+      WHERE kid_id = ? AND household_id = ?`,
+      kidId,
+      household.id
+    ),
+    db.get<{ locked_credits: number }>(
+      "SELECT COALESCE(locked_credits, 0) AS locked_credits FROM profiles WHERE id = ? AND household_id = ?",
+      kidId,
+      household.id
+    ),
+  ]);
+
+  const totals = totalsRow ?? {
     available_credits: 0,
     escrow_credits: 0,
     lifetime_earned: 0,
@@ -143,13 +197,27 @@ export async function getKidWallet(
     todayKey
   );
 
+  const saved_credits = totals.available_credits;
+  const locked_credits =
+    saved_credits > 0
+      ? Math.min(saved_credits, Math.max(0, lockRow?.locked_credits ?? 0))
+      : 0;
+  const spendable_credits = saved_credits - locked_credits;
+
   return {
     kid_id: kidId,
-    available_credits: totals.available_credits,
+    available_credits: spendable_credits,
+    locked_credits,
+    saved_credits,
     escrow_credits: totals.escrow_credits,
     lifetime_earned: Math.max(0, totals.lifetime_earned),
     available_money_minor: creditsToMoneyMinor(
-      Math.max(0, totals.available_credits),
+      Math.max(0, spendable_credits),
+      household.rate_credits,
+      household.rate_money_minor
+    ),
+    saved_money_minor: creditsToMoneyMinor(
+      Math.max(0, saved_credits),
       household.rate_credits,
       household.rate_money_minor
     ),
@@ -160,6 +228,102 @@ export async function getKidWallet(
     ),
     streak_days,
   };
+}
+
+/**
+ * Automatically grants `min(streak_days, 30)` free credits once per local day
+ * when a kid has an active daily streak (`streak_days >= 1`).
+ */
+export async function awardDailyStreakBonusIfEligible(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  now: Date = new Date()
+): Promise<{ credits: number; streakDays: number; dayKey: string } | null> {
+  const wallet = await getKidWallet(db, kidId, household, now);
+  if (wallet.streak_days <= 0) return null;
+
+  const dayKey = getLocalDateKey(household.timezone, now);
+  const bonusCredits = Math.min(wallet.streak_days, 30);
+
+  return withTransaction(db, async (tx) => {
+    const claim = await tx.run(
+      `INSERT OR IGNORE INTO streak_bonus_claims
+        (kid_id, household_id, day_key, streak_days, credits_awarded)
+       VALUES (?, ?, ?, ?, ?)`,
+      kidId,
+      household.id,
+      dayKey,
+      wallet.streak_days,
+      bonusCredits
+    );
+    if (claim.rowsAffected !== 1) return null;
+
+    await tx.run(
+      `INSERT INTO credit_ledger (
+         household_id, kid_id, entry_type, available_delta, escrow_delta,
+         reference_type, reference_id, description
+       ) VALUES (?, ?, 'EARN', ?, 0, 'STREAK_BONUS', ?, ?)`,
+      household.id,
+      kidId,
+      bonusCredits,
+      wallet.streak_days,
+      `🔥 Free ${wallet.streak_days}-day streak bonus (+${bonusCredits} cr)`
+    );
+
+    return {
+      credits: bonusCredits,
+      streakDays: wallet.streak_days,
+      dayKey,
+    };
+  });
+}
+
+/**
+ * Locks a portion of unlocked spendable credits inside the kid's account, or
+ * unlocks all locked credits (triggered client-side after 5 taps on the lock icon).
+ */
+export async function updateLockedSavings(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  action: "LOCK" | "UNLOCK",
+  amount?: number
+): Promise<KidWallet> {
+  return withTransaction(db, async (tx) => {
+    const kid = await getProfileById(tx, household.id, kidId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+
+    if (action === "UNLOCK") {
+      await tx.run(
+        "UPDATE profiles SET locked_credits = 0 WHERE id = ? AND household_id = ?",
+        kidId,
+        household.id
+      );
+    } else {
+      const lockAmt = Math.trunc(Number(amount));
+      if (!Number.isFinite(lockAmt) || lockAmt <= 0) {
+        throw new EconomyError("Enter a positive credit amount to lock", 400);
+      }
+      const currentWallet = await getKidWallet(tx, kidId, household);
+      if (lockAmt > currentWallet.available_credits) {
+        throw new EconomyError(
+          `You only have ${currentWallet.available_credits} unlocked spendable credits available`,
+          400
+        );
+      }
+      await tx.run(
+        "UPDATE profiles SET locked_credits = ? WHERE id = ? AND household_id = ?",
+        currentWallet.locked_credits + lockAmt,
+        kidId,
+        household.id
+      );
+    }
+
+    return getKidWallet(tx, kidId, household);
+  });
 }
 
 export async function getQuestsForKid(
@@ -405,19 +569,25 @@ export async function logQuestCompletion(
 
     const isAuto = quest.verification_mode === "AUTO_TRUST";
     const status = isAuto ? "CREDITED" : "PENDING_APPROVAL";
-    const creditsAwarded = isAuto ? quest.credit_reward : 0;
+    const earlyBirdBonus =
+      (quest.early_bird_bonus || 0) > 0 &&
+      isBeforeLocalCutoff(household.timezone, now, quest.early_bird_cutoff)
+        ? quest.early_bird_bonus
+        : 0;
+    const creditsAwarded = isAuto ? quest.credit_reward + earlyBirdBonus : 0;
     const completedIso = now.toISOString();
 
     const insertRes = await tx.run(
       `INSERT INTO quest_logs (
-        household_id, quest_id, kid_id, period_key, status, credits_awarded, note, photos_json, logged_at, completed_at, reviewed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        household_id, quest_id, kid_id, period_key, status, credits_awarded, early_bird_awarded, note, photos_json, logged_at, completed_at, reviewed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       household.id,
       quest.id,
       kidId,
       periodKey,
       status,
       creditsAwarded,
+      earlyBirdBonus,
       trimmedNote,
       JSON.stringify(sanitizedPhotos),
       completedIso,
@@ -435,9 +605,11 @@ export async function logQuestCompletion(
         ) VALUES (?, ?, 'EARN', ?, 0, 'QUEST_LOG', ?, ?)`,
         household.id,
         kidId,
-        quest.credit_reward,
+        creditsAwarded,
         logId,
-        `Completed quest: ${quest.title}`
+        earlyBirdBonus > 0
+          ? `Completed quest: ${quest.title} (🌅 +${earlyBirdBonus} Early Bird)`
+          : `Completed quest: ${quest.title}`
       );
     }
 
@@ -487,22 +659,24 @@ export async function reviewQuestLog(
         throw new EconomyError("Only pending quests can be approved", 409);
       }
 
-      let finalAward = quest.credit_reward;
+      const earlyBirdExtra = log.early_bird_awarded || 0;
+      const maxPossibleAward = quest.credit_reward + earlyBirdExtra;
+      let finalAward = maxPossibleAward;
       if (awardedCredits !== undefined) {
         if (
           !Number.isInteger(awardedCredits) ||
           awardedCredits < 1 ||
-          awardedCredits > quest.credit_reward
+          awardedCredits > maxPossibleAward
         ) {
           throw new EconomyError(
-            `Reward must be between 1 and ${quest.credit_reward} credits`,
+            `Reward must be between 1 and ${maxPossibleAward} credits`,
             400
           );
         }
         finalAward = awardedCredits;
       }
 
-      const isPartial = finalAward < quest.credit_reward;
+      const isPartial = finalAward < maxPossibleAward;
 
       await tx.run(
         `UPDATE quest_logs
@@ -524,8 +698,10 @@ export async function reviewQuestLog(
         finalAward,
         log.id,
         isPartial
-          ? `Partial quest reward (${finalAward}/${quest.credit_reward}): ${quest.title}`
-          : `Approved quest: ${quest.title}`
+          ? `Partial quest reward (${finalAward}/${maxPossibleAward}): ${quest.title}`
+          : earlyBirdExtra > 0
+            ? `Approved quest: ${quest.title} (🌅 +${earlyBirdExtra} Early Bird)`
+            : `Approved quest: ${quest.title}`
       );
     } else if (action === "REJECT") {
       if (log.status !== "PENDING_APPROVAL") {
@@ -1863,6 +2039,8 @@ export async function createScheduledKidReminder(
     title: string;
     eventAtIso: string;
     leadMinutes: number;
+    repeatRule?: ReminderRepeatRule;
+    repeatDays?: string | number[];
     note?: string;
     now?: Date;
   }
@@ -1902,6 +2080,21 @@ export async function createScheduledKidReminder(
     throw new EconomyError("Lead time must be between 0 and 1440 minutes", 400);
   }
 
+  const repeatRule: ReminderRepeatRule =
+    input.repeatRule === "DAILY" ||
+    input.repeatRule === "WEEKDAYS" ||
+    input.repeatRule === "WEEKENDS" ||
+    input.repeatRule === "CUSTOM"
+      ? input.repeatRule
+      : "NONE";
+  const normalizedDays =
+    repeatRule === "CUSTOM"
+      ? normalizeRepeatDays(input.repeatDays ?? "")
+      : "";
+  if (repeatRule === "CUSTOM" && !normalizedDays) {
+    throw new EconomyError("Please pick at least one repeat weekday", 400);
+  }
+
   const rawRemindMs = eventMs - leadMinutes * 60_000;
   if (rawRemindMs < now.getTime() - 5 * 60_000) {
     throw new EconomyError(
@@ -1910,11 +2103,13 @@ export async function createScheduledKidReminder(
     );
   }
 
-  const effectiveEventIso = new Date(eventMs).toISOString();
+  const eventDate = new Date(eventMs);
+  const effectiveEventIso = eventDate.toISOString();
   const effectiveRemindIso = new Date(
     Math.max(rawRemindMs, now.getTime())
   ).toISOString();
-  const eventClock = formatReminderClock(household.timezone, new Date(eventMs));
+  const eventTimeHHMM = getLocalClockHHMM(household.timezone, eventDate);
+  const eventClock = formatReminderClock(household.timezone, eventDate);
   const leadLabel = formatLeadMinutesLabel(leadMinutes);
   const cleanNote = input.note?.trim().slice(0, 140) ?? "";
 
@@ -1927,9 +2122,9 @@ export async function createScheduledKidReminder(
   const res = await db.run(
     `INSERT INTO kid_reminders (
        household_id, kid_id, parent_id, title, message, remaining_count,
-       event_at, lead_minutes, remind_at, push_sent_at
+       event_at, lead_minutes, remind_at, repeat_rule, repeat_days, event_time, push_sent_at
      )
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, NULL)`,
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, NULL)`,
     household.id,
     kid.id,
     actor.id,
@@ -1937,7 +2132,10 @@ export async function createScheduledKidReminder(
     message.slice(0, 220),
     effectiveEventIso,
     leadMinutes,
-    effectiveRemindIso
+    effectiveRemindIso,
+    repeatRule,
+    normalizedDays,
+    eventTimeHHMM
   );
 
   const reminder = (await db.get<KidReminder>(
@@ -1993,18 +2191,63 @@ export async function getHouseholdReminders(
   );
 }
 
+export async function rollExpiredRecurringReminders(
+  db: DbExecutor,
+  household: Household,
+  now: Date = new Date()
+): Promise<number> {
+  const cutoffIso = new Date(now.getTime() - 2 * 3600_000).toISOString();
+  const rows = await db.all<KidReminder>(
+    `SELECT * FROM kid_reminders
+     WHERE household_id = ?
+       AND dismissed_at IS NULL
+       AND repeat_rule != 'NONE'
+       AND event_at IS NOT NULL
+       AND event_at <= ?`,
+    household.id,
+    cutoffIso
+  );
+
+  let rolled = 0;
+  for (const row of rows) {
+    if (!row.event_at) continue;
+    const next = computeNextRecurrence({
+      timezone: household.timezone,
+      currentEventIso: row.event_at,
+      repeatRule: row.repeat_rule || "NONE",
+      repeatDays: row.repeat_days || "",
+      eventTimeHHMM: row.event_time,
+      leadMinutes: row.lead_minutes,
+      afterDate: now,
+    });
+    if (!next) continue;
+    await db.run(
+      `UPDATE kid_reminders
+       SET event_at = ?, remind_at = ?, push_sent_at = NULL
+       WHERE id = ?`,
+      next.eventAtIso,
+      next.remindAtIso,
+      row.id
+    );
+    rolled += 1;
+  }
+  return rolled;
+}
+
 export async function dismissKidReminder(
   db: DbExecutor,
   householdId: number,
   actor: Profile,
   reminderId: number,
-  now: Date = new Date()
-): Promise<void> {
+  now: Date = new Date(),
+  mode: "dismiss" | "next" = "dismiss",
+  timezone = "Asia/Kolkata"
+): Promise<{ rolledNext: boolean }> {
   if (actor.household_id !== householdId) {
     throw new EconomyError("Forbidden", 403);
   }
-  const existing = await db.get<{ id: number; kid_id: number }>(
-    "SELECT id, kid_id FROM kid_reminders WHERE id = ? AND household_id = ?",
+  const existing = await db.get<KidReminder>(
+    "SELECT * FROM kid_reminders WHERE id = ? AND household_id = ?",
     reminderId,
     householdId
   );
@@ -2014,11 +2257,130 @@ export async function dismissKidReminder(
   if (actor.role === "KID" && existing.kid_id !== actor.id) {
     throw new EconomyError("Kids can only dismiss their own reminders", 403);
   }
+
+  if (mode === "next" && existing.repeat_rule !== "NONE" && existing.event_at) {
+    const next = computeNextRecurrence({
+      timezone,
+      currentEventIso: existing.event_at,
+      repeatRule: existing.repeat_rule,
+      repeatDays: existing.repeat_days || "",
+      eventTimeHHMM: existing.event_time,
+      leadMinutes: existing.lead_minutes,
+      afterDate: now,
+    });
+    if (next) {
+      await db.run(
+        `UPDATE kid_reminders
+         SET event_at = ?, remind_at = ?, push_sent_at = NULL, dismissed_at = NULL
+         WHERE id = ?`,
+        next.eventAtIso,
+        next.remindAtIso,
+        reminderId
+      );
+      return { rolledNext: true };
+    }
+  }
+
   await db.run(
     "UPDATE kid_reminders SET dismissed_at = ? WHERE id = ?",
     now.toISOString(),
     reminderId
   );
+  return { rolledNext: false };
+}
+
+/**
+ * Computes a crisp 7-day rolling digest across the household and each kid.
+ */
+export async function getFamilyWeeklyDigest(
+  db: DbExecutor,
+  household: Household,
+  kidProfiles: Profile[],
+  now: Date = new Date()
+): Promise<FamilyWeeklyDigest> {
+  const endDayKey = getLocalDateKey(household.timezone, now);
+  const startDayKey = shiftDateKey(endDayKey, -6);
+  const windowStartIso = zonedDateTimeToDate(
+    household.timezone,
+    startDayKey,
+    "00:00"
+  ).toISOString();
+  const cutoffSql = windowStartIso.slice(0, 19).replace("T", " ");
+
+  const [ledgerRows, questRows] = await Promise.all([
+    db.all<{
+      kid_id: number;
+      earned_7d: number;
+      spent_7d: number;
+      streak_bonus_7d: number;
+    }>(
+      `SELECT
+         kid_id,
+         COALESCE(SUM(CASE
+           WHEN entry_type IN ('EARN', 'REVOKE') OR (entry_type = 'MANUAL_ADJUST' AND available_delta > 0)
+           THEN available_delta ELSE 0 END), 0) AS earned_7d,
+         COALESCE(SUM(CASE
+           WHEN entry_type = 'ESCROW_SETTLE' THEN ABS(escrow_delta) ELSE 0 END), 0) AS spent_7d,
+         COALESCE(SUM(CASE
+           WHEN entry_type = 'EARN' AND reference_type = 'STREAK_BONUS' THEN available_delta ELSE 0 END), 0) AS streak_bonus_7d
+       FROM credit_ledger
+       WHERE household_id = ?
+         AND substr(replace(created_at, 'T', ' '), 1, 19) >= ?
+       GROUP BY kid_id`,
+      household.id,
+      cutoffSql
+    ),
+    db.all<{
+      kid_id: number;
+      quests_7d: number;
+      early_birds_7d: number;
+    }>(
+      `SELECT
+         kid_id,
+         COUNT(*) AS quests_7d,
+         COALESCE(SUM(CASE WHEN early_bird_awarded > 0 THEN 1 ELSE 0 END), 0) AS early_birds_7d
+       FROM quest_logs
+       WHERE household_id = ?
+         AND status = 'CREDITED'
+         AND substr(replace(COALESCE(completed_at, logged_at), 'T', ' '), 1, 19) >= ?
+       GROUP BY kid_id`,
+      household.id,
+      cutoffSql
+    ),
+  ]);
+
+  const ledgerByKid = new Map(ledgerRows.map((r) => [r.kid_id, r]));
+  const questByKid = new Map(questRows.map((r) => [r.kid_id, r]));
+
+  const kids: KidWeeklyDigest[] = await Promise.all(
+    kidProfiles.map(async (k) => {
+      const wallet = await getKidWallet(db, k.id, household, now);
+      const l = ledgerByKid.get(k.id);
+      const q = questByKid.get(k.id);
+      return {
+        kid_id: k.id,
+        kid_name: k.name,
+        kid_avatar: k.avatar_emoji,
+        earned_7d: Math.max(0, l?.earned_7d ?? 0),
+        spent_7d: Math.max(0, l?.spent_7d ?? 0),
+        quests_7d: q?.quests_7d ?? 0,
+        early_birds_7d: q?.early_birds_7d ?? 0,
+        streak_bonus_7d: Math.max(0, l?.streak_bonus_7d ?? 0),
+        streak_days: wallet.streak_days,
+      };
+    })
+  );
+
+  return {
+    start_day_key: startDayKey,
+    end_day_key: endDayKey,
+    total_earned_7d: kids.reduce((sum, k) => sum + k.earned_7d, 0),
+    total_spent_7d: kids.reduce((sum, k) => sum + k.spent_7d, 0),
+    total_quests_7d: kids.reduce((sum, k) => sum + k.quests_7d, 0),
+    total_early_birds_7d: kids.reduce((sum, k) => sum + k.early_birds_7d, 0),
+    total_streak_bonus_7d: kids.reduce((sum, k) => sum + k.streak_bonus_7d, 0),
+    kids,
+  };
 }
 
 /**
@@ -2117,11 +2479,12 @@ export async function getDashboardVersionStamp(
     msg_sig: string;
     reads_sig: number;
     rem_sig: string;
+    streak_sig: number;
     pk_sig: string;
   }>(
     `SELECT
-      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(bonus_muted_until,'')), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
-      (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_reward || ':' || is_active || ':' || max_per_period || ':' || verification_mode || ':' || COALESCE(assigned_kid_id,0)), '') FROM quests WHERE household_id = ?) AS quests_sig,
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(bonus_muted_until,'') || ':' || COALESCE(locked_credits,0)), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_reward || ':' || is_active || ':' || max_per_period || ':' || verification_mode || ':' || COALESCE(assigned_kid_id,0) || ':' || COALESCE(early_bird_cutoff,'') || ':' || COALESCE(early_bird_bonus,0)), '') FROM quests WHERE household_id = ?) AS quests_sig,
       (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_cost || ':' || is_active || ':' || COALESCE(stock,-1)), '') FROM rewards WHERE household_id = ?) AS rewards_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'PENDING_APPROVAL' THEN 1 WHEN 'CREDITED' THEN 100 WHEN 'REJECTED' THEN 10000 WHEN 'REVOKED' THEN 1000000 ELSE 0 END), 0) FROM quest_logs WHERE household_id = ?) AS logs_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'REQUESTED' THEN 1 WHEN 'PARENT_DELIVERED' THEN 100 WHEN 'KID_CONFIRMED' THEN 10000 WHEN 'CANCELLED' THEN 1000000 ELSE 0 END), 0) FROM redemptions WHERE household_id = ?) AS red_sig,
@@ -2131,7 +2494,8 @@ export async function getDashboardVersionStamp(
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM credit_ledger WHERE household_id = ?) AS ledger_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM messages WHERE household_id = ?) AS msg_sig,
       (SELECT COALESCE(SUM(last_read_message_id),0) FROM message_reads WHERE profile_id = ?) AS reads_sig,
-      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(dismissed_at),'') || ':' || COALESCE(MAX(push_sent_at),'') || ':' || COALESCE(SUM(CASE WHEN dismissed_at IS NULL AND push_sent_at IS NULL AND remind_at != '' AND remind_at <= ? THEN 1 ELSE 0 END), 0) FROM kid_reminders WHERE household_id = ?) AS rem_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(remind_at),'') || ':' || COALESCE(MAX(dismissed_at),'') || ':' || COALESCE(MAX(push_sent_at),'') || ':' || COALESCE(SUM(CASE WHEN dismissed_at IS NULL AND push_sent_at IS NULL AND remind_at != '' AND remind_at <= ? THEN 1 ELSE 0 END), 0) || ':' || COALESCE(SUM(CASE WHEN dismissed_at IS NULL AND repeat_rule != 'NONE' AND event_at IS NOT NULL AND event_at <= ? THEN 1 ELSE 0 END), 0) FROM kid_reminders WHERE household_id = ?) AS rem_sig,
+      (SELECT COUNT(*) FROM streak_bonus_claims WHERE household_id = ? AND day_key = ?) AS streak_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(last_used_at), '') FROM passkey_credentials WHERE household_id = ? AND profile_id = ?) AS pk_sig`,
     household.id,
     household.id,
@@ -2145,7 +2509,10 @@ export async function getDashboardVersionStamp(
     household.id,
     profile.id,
     now.toISOString(),
+    new Date(now.getTime() - 2 * 3600_000).toISOString(),
     household.id,
+    household.id,
+    dayKey,
     household.id,
     profile.id
   );
@@ -2176,6 +2543,7 @@ export async function getDashboardVersionStamp(
     agg?.msg_sig ?? "",
     agg?.reads_sig ?? 0,
     agg?.rem_sig ?? "",
+    agg?.streak_sig ?? 0,
     agg?.pk_sig ?? "",
   ].join("|");
 
