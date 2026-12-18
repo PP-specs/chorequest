@@ -3,9 +3,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlarmClock,
   AlertTriangle,
   ArrowLeftRight,
   ArrowUp,
+  BellRing,
   Camera,
   CheckCircle2,
   Clock,
@@ -35,6 +37,11 @@ import NotificationManager, {
 } from "@/components/NotificationManager";
 import PhotoAttachments from "@/components/PhotoAttachments";
 import PiggyBank from "@/components/PiggyBank";
+import {
+  ActiveRemindersList,
+  ReminderComposerForm,
+  formatReminderDateTime,
+} from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
 import {
   clearClientCaches,
@@ -53,6 +60,7 @@ import { playCoinCascade, playSound } from "@/lib/sounds";
 import { useDeviceProfile } from "@/lib/device";
 import { useAdaptivePoll } from "@/lib/use-adaptive-poll";
 import type {
+  KidReminder,
   QuestWithProgress,
   Reward,
   UnreadMessageSummary,
@@ -81,6 +89,7 @@ export default function KidDashboard() {
     directByPeerId: {},
   });
   const [popups, setPopups] = useState<InAppPopupAlert[]>([]);
+  const firedReminderIdsRef = useRef<Set<number>>(new Set());
   const tabRef = useRef<Tab>(tab);
   const prevSnapshotRef = useRef<{
     unreadTotal: number;
@@ -175,6 +184,10 @@ export default function KidDashboard() {
   const [rewardReqIcon, setRewardReqIcon] = useState("🎁");
   const [rewardReqCredits, setRewardReqCredits] = useState("");
 
+  // Timed reminder modal (self-reminders for classes, practice, etc.)
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
+  const [dismissingRemId, setDismissingRemId] = useState<number | null>(null);
+
   // Quest check-in modal (optional comment for all quests, compulsory photo for parent check-in)
   const [checkInQuest, setCheckInQuest] = useState<QuestWithProgress | null>(
     null
@@ -262,6 +275,32 @@ export default function KidDashboard() {
       const nextReminderIds = new Set((typed.reminders || []).map((r) => r.id));
 
       const prev = prevSnapshotRef.current;
+      const nowMs = Date.now();
+      if (!prev) {
+        let sessionFired: number[] = [];
+        try {
+          const raw = sessionStorage.getItem(
+            `chorequest_fired_rems_${typed.profile.id}`
+          );
+          if (raw) sessionFired = JSON.parse(raw) as number[];
+        } catch {
+          sessionFired = [];
+        }
+        const sessionSet = new Set(sessionFired);
+        for (const rem of typed.reminders || []) {
+          if (!rem.event_at) {
+            firedReminderIdsRef.current.add(rem.id);
+            continue;
+          }
+          const remMs = Date.parse(rem.remind_at);
+          if (
+            sessionSet.has(rem.id) ||
+            (Number.isFinite(remMs) && nowMs - remMs > 5 * 60_000)
+          ) {
+            firedReminderIdsRef.current.add(rem.id);
+          }
+        }
+      }
       if (prev) {
         if (nextUnread.total > prev.unreadTotal && tabRef.current !== "messages") {
           pushPopup({
@@ -275,12 +314,29 @@ export default function KidDashboard() {
           (rem) => !prev.reminderIds.has(rem.id)
         );
         if (newReminder) {
-          pushPopup({
-            title: `⏰ Reminder from ${newReminder.parent_name}`,
-            body: newReminder.message,
-            actionLabel: "View Quests",
-            onAction: () => setTab("quests"),
-          });
+          if (!newReminder.event_at) {
+            firedReminderIdsRef.current.add(newReminder.id);
+            pushPopup({
+              title: `⏰ Reminder from ${newReminder.parent_name}`,
+              body: newReminder.message,
+              actionLabel: "View Quests",
+              onAction: () => setTab("quests"),
+            });
+          } else {
+            const remMs = Date.parse(newReminder.remind_at);
+            if (
+              Number.isFinite(remMs) &&
+              remMs > nowMs + 5000 &&
+              newReminder.parent_id !== typed.profile.id
+            ) {
+              pushPopup({
+                title: `📅 Reminder Scheduled by ${newReminder.parent_name}`,
+                body: `${newReminder.title} — alert at ${formatReminderDateTime(newReminder.remind_at)}`,
+                actionLabel: "View",
+                onAction: () => setTab("quests"),
+              });
+            }
+          }
         }
         const newlyDelivered = typed.redemptions.find(
           (r) => r.status === "PARENT_DELIVERED" && !prev.deliveredIds.has(r.id)
@@ -363,6 +419,106 @@ export default function KidDashboard() {
     },
     [router, syncCreditsState, applyDashboardSnapshot]
   );
+
+  const handleDismissReminder = useCallback(
+    async (remId: number) => {
+      playSound("tap");
+      setDismissingRemId(remId);
+      try {
+        const res = await fetch(`/api/reminders/${remId}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          const json = await res.json().catch(() => ({}));
+          playSound("pinError");
+          setBanner({
+            type: "error",
+            text: json.error || "Could not dismiss reminder",
+          });
+          return;
+        }
+        firedReminderIdsRef.current.add(remId);
+        await loadDashboard();
+      } catch {
+        setBanner({ type: "error", text: "Network error dismissing reminder" });
+      } finally {
+        setDismissingRemId(null);
+      }
+    },
+    [loadDashboard]
+  );
+
+  const triggerScheduledReminderAlert = useCallback(
+    (rem: KidReminder) => {
+      if (firedReminderIdsRef.current.has(rem.id)) return;
+      firedReminderIdsRef.current.add(rem.id);
+      try {
+        const key = `chorequest_fired_rems_${rem.kid_id}`;
+        const existing = sessionStorage.getItem(key);
+        const list = existing ? (JSON.parse(existing) as number[]) : [];
+        if (!list.includes(rem.id)) {
+          list.push(rem.id);
+          sessionStorage.setItem(key, JSON.stringify(list.slice(-50)));
+        }
+      } catch {
+        // ignore storage restrictions
+      }
+
+      pushPopup({
+        title: `⏰ ${rem.title || "Reminder"}`,
+        body: rem.message,
+        actionLabel: "Got it",
+        onAction: () => {
+          void handleDismissReminder(rem.id);
+        },
+      });
+
+      if (
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        Notification.permission === "granted" &&
+        "serviceWorker" in navigator
+      ) {
+        navigator.serviceWorker.ready
+          .then((reg) =>
+            reg.showNotification(`⏰ ${rem.title || "Reminder"}`, {
+              body: rem.message,
+              icon: "/icon-192.png",
+              badge: "/icon-192.png",
+              tag: `kid-reminder-${rem.id}`,
+              data: { url: "/kid" },
+            })
+          )
+          .catch(() => {});
+      }
+    },
+    [pushPopup, handleDismissReminder]
+  );
+
+  // Arm live client-side timers so scheduled alerts fire right on time even between polls
+  useEffect(() => {
+    if (!data?.reminders || data.reminders.length === 0) return;
+    const timers: number[] = [];
+    const nowMs = Date.now();
+    const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+    for (const rem of data.reminders) {
+      if (!rem.event_at || firedReminderIdsRef.current.has(rem.id)) continue;
+      const remindMs = Date.parse(rem.remind_at);
+      if (!Number.isFinite(remindMs)) continue;
+      const delay = remindMs - nowMs;
+      if (delay > MAX_TIMEOUT_MS) continue;
+      const timerId = window.setTimeout(
+        () => triggerScheduledReminderAlert(rem),
+        Math.max(25, delay)
+      );
+      timers.push(timerId);
+    }
+
+    return () => {
+      for (const timerId of timers) window.clearTimeout(timerId);
+    };
+  }, [data?.reminders, triggerScheduledReminderAlert]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -1095,6 +1251,19 @@ export default function KidDashboard() {
               <>
                 <button
                   type="button"
+                  onClick={() => {
+                    playSound("tap");
+                    setReminderModalOpen(true);
+                  }}
+                  aria-label="Set a reminder"
+                  title="Set a reminder (e.g. 20 mins before class)"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-xs font-bold text-amber-200 transition"
+                >
+                  <AlarmClock className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Set Reminder</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSuggestOpen(true)}
                   aria-label="Suggest a habit or chore"
                   title="Suggest a habit or chore"
@@ -1537,7 +1706,22 @@ export default function KidDashboard() {
             </div>
           )}
 
-          <div className={`${isPhone ? "grid grid-cols-2 sm:grid-cols-3 w-full" : "flex flex-wrap w-full sm:w-auto"} gap-2`}>
+          <div className={`${isPhone ? "grid grid-cols-2 sm:grid-cols-4 w-full" : "flex flex-wrap w-full sm:w-auto"} gap-2`}>
+            <button
+              onClick={() => {
+                playSound("tap");
+                setReminderModalOpen(true);
+              }}
+              className="min-h-[42px] px-3 py-2 rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
+            >
+              <AlarmClock className="w-3.5 h-3.5 shrink-0" />
+              <span>Set Reminder</span>
+              {(data.reminders || []).filter((r) => Boolean(r.event_at)).length > 0 && (
+                <span className="bg-slate-950/80 text-amber-300 text-[10px] px-1.5 py-0.5 rounded-full">
+                  {(data.reminders || []).filter((r) => Boolean(r.event_at)).length}
+                </span>
+              )}
+            </button>
             <button
               onClick={() => setSuggestOpen(true)}
               className="min-h-[42px] px-3 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
@@ -1560,7 +1744,7 @@ export default function KidDashboard() {
             {!isBonusMuted && (
               <button
                 onClick={() => setBonusOpen(true)}
-                className={`${isPhone ? "col-span-2 sm:col-span-1" : ""} min-h-[42px] px-3.5 py-2 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5`}
+                className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
               >
                 <HandHeart className="w-3.5 h-3.5 shrink-0" />
                 <span>Ask Bonus</span>
@@ -1577,6 +1761,32 @@ export default function KidDashboard() {
         {/* Tab 1: Quests & Habits */}
         {tab === "quests" && (
           <div className="space-y-8 animate-fade-slide-up">
+            {(data.reminders || []).length > 0 && (
+              <section className="rounded-3xl border border-amber-400/25 bg-slate-900/75 backdrop-blur-md p-4 sm:p-5 space-y-3 shadow-lg">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                    <BellRing className="w-4 h-4 text-amber-300" />
+                    My Upcoming Reminders ({(data.reminders || []).length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound("tap");
+                      setReminderModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 text-xs font-bold text-amber-200 transition"
+                  >
+                    <AlarmClock className="w-3.5 h-3.5" />
+                    + Add Reminder
+                  </button>
+                </div>
+                <ActiveRemindersList
+                  reminders={data.reminders || []}
+                  busyId={dismissingRemId}
+                  onDismiss={handleDismissReminder}
+                />
+              </section>
+            )}
             <QuestSection
               title="Daily Habits"
               subtitle="Personal routines you do every day"
@@ -2096,6 +2306,37 @@ export default function KidDashboard() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Timed Event Reminder Modal */}
+      <Modal
+        open={reminderModalOpen}
+        onClose={() => setReminderModalOpen(false)}
+        title={
+          <>
+            <AlarmClock className="w-5 h-5 text-amber-400" />
+            Set a Reminder
+          </>
+        }
+      >
+        <p className="text-xs text-slate-400">
+          Schedule a reminder ahead of class, practice, or anything important so you get alerted right on time.
+        </p>
+        {reminderModalOpen && (
+          <ReminderComposerForm
+            fixedKidId={profile.id}
+            onCancel={() => setReminderModalOpen(false)}
+            onCreated={async (rem) => {
+              setReminderModalOpen(false);
+              setTab("quests");
+              setBanner({
+                type: "success",
+                text: `⏰ Reminder set for "${rem.title}" at ${formatReminderDateTime(rem.remind_at)}!`,
+              });
+              await loadDashboard();
+            }}
+          />
+        )}
       </Modal>
 
       {/* Suggest New Habit / Chore Modal */}

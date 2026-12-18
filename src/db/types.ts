@@ -175,8 +175,17 @@ export interface KidReminder {
   parent_id: number;
   parent_name: string;
   parent_avatar: string;
+  creator_role?: Role;
+  kid_name?: string;
+  kid_avatar?: string;
+  title: string;
   message: string;
   remaining_count: number;
+  event_at: string | null;
+  lead_minutes: number;
+  remind_at: string;
+  push_sent_at: string | null;
+  dismissed_at: string | null;
   created_at: string;
 }
 

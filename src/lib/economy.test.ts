@@ -3,14 +3,18 @@ import { createDatabase, generateFamilyCode, type DbClient } from "@/db";
 import { hashPin } from "@/lib/auth";
 import {
   adjustCreditsManually,
+  claimDueRemindersForPush,
   createBonusRequest,
   createKidReminder,
   createQuestRequest,
   createRewardRequest,
+  createScheduledKidReminder,
+  dismissKidReminder,
   EconomyError,
   getDashboardVersionStamp,
   getHousehold,
   getHouseholdByCode,
+  getHouseholdReminders,
   getKidReminders,
   getKidWallet,
   getMessagesVersionStamp,
@@ -922,5 +926,130 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(revoked.status).toBe("REVOKED");
     const afterRevoke = await getKidWallet(db, kid1.id, household);
     expect(afterRevoke.available_credits).toBe(startWallet.available_credits);
+  });
+
+  it("lets parents and kids schedule timed reminders (e.g. 20 mins before class), claims pushes atomically, and enforces kid ownership", async () => {
+    const parent = (await getProfileById(db, household.id, parentId))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+    const kid2 = (await getProfileById(db, household.id, kid2Id))!;
+
+    const baseNow = new Date("2026-12-18T09:00:00.000Z");
+    const classEvent = new Date("2026-12-18T10:30:00.000Z"); // alert at 10:10:00Z
+
+    const vBefore = await getDashboardVersionStamp(db, household, kid1, null, baseNow);
+
+    // Parent creates reminder 20 mins before class
+    const { reminder: classRem } = await createScheduledKidReminder(
+      db,
+      household,
+      parent,
+      {
+        kidId: kid1.id,
+        title: "Math Class",
+        eventAtIso: classEvent.toISOString(),
+        leadMinutes: 20,
+        note: "Pack geometry set and leave on time",
+        now: baseNow,
+      }
+    );
+    expect(classRem.title).toBe("Math Class");
+    expect(classRem.lead_minutes).toBe(20);
+    expect(classRem.remind_at).toBe("2026-12-18T10:10:00.000Z");
+    expect(classRem.push_sent_at).toBeNull();
+    expect(classRem.creator_role).toBe("PARENT");
+
+    // Kid sets self-reminder 15 mins before practice
+    const practiceEvent = new Date("2026-12-18T12:00:00.000Z");
+    const { reminder: selfRem } = await createScheduledKidReminder(
+      db,
+      household,
+      kid1,
+      {
+        kidId: kid1.id,
+        title: "Piano Practice",
+        eventAtIso: practiceEvent.toISOString(),
+        leadMinutes: 15,
+        now: baseNow,
+      }
+    );
+    expect(selfRem.remind_at).toBe("2026-12-18T11:45:00.000Z");
+    expect(selfRem.creator_role).toBe("KID");
+
+    // Kid cannot set reminder for sibling
+    await expect(
+      createScheduledKidReminder(db, household, kid1, {
+        kidId: kid2.id,
+        title: "Forbidden",
+        eventAtIso: practiceEvent.toISOString(),
+        leadMinutes: 10,
+        now: baseNow,
+      })
+    ).rejects.toThrow(/only set reminders for themselves/i);
+
+    // Past reminder trigger is rejected
+    await expect(
+      createScheduledKidReminder(db, household, parent, {
+        kidId: kid1.id,
+        title: "Missed Bus",
+        eventAtIso: new Date("2026-12-18T08:00:00.000Z").toISOString(),
+        leadMinutes: 10,
+        now: baseNow,
+      })
+    ).rejects.toThrow(/already in the past/i);
+
+    const vAfterCreate = await getDashboardVersionStamp(db, household, kid1, null, baseNow);
+    expect(vAfterCreate).not.toBe(vBefore);
+
+    // Nothing due yet at 10:05
+    const dueEarly = await claimDueRemindersForPush(
+      db,
+      household.id,
+      new Date("2026-12-18T10:05:00.000Z")
+    );
+    expect(dueEarly).toHaveLength(0);
+
+    // Version stamp flips at 10:10 before push claim
+    const vDuePending = await getDashboardVersionStamp(
+      db,
+      household,
+      kid1,
+      null,
+      new Date("2026-12-18T10:10:00.000Z")
+    );
+    expect(vDuePending).not.toBe(vAfterCreate);
+
+    // Claimed once atomically at 10:10
+    const dueFirst = await claimDueRemindersForPush(
+      db,
+      household.id,
+      new Date("2026-12-18T10:10:00.000Z")
+    );
+    expect(dueFirst).toHaveLength(1);
+    expect(dueFirst[0].id).toBe(classRem.id);
+
+    const dueSecond = await claimDueRemindersForPush(
+      db,
+      household.id,
+      new Date("2026-12-18T10:11:00.000Z")
+    );
+    expect(dueSecond).toHaveLength(0);
+
+    // Both kid and household queries return both active reminders ordered soonest first
+    const kidList = await getKidReminders(db, household.id, kid1.id);
+    expect(kidList.map((r) => r.id)).toEqual([classRem.id, selfRem.id]);
+    const houseList = await getHouseholdReminders(db, household.id);
+    expect(houseList.map((r) => r.id)).toEqual([classRem.id, selfRem.id]);
+
+    // Sibling cannot dismiss kid1's reminder
+    await expect(
+      dismissKidReminder(db, household.id, kid2, selfRem.id, baseNow)
+    ).rejects.toThrow(/only dismiss their own/i);
+
+    // Kid1 dismisses selfRem; parent dismisses classRem
+    await dismissKidReminder(db, household.id, kid1, selfRem.id, baseNow);
+    const afterOneDismiss = await getKidReminders(db, household.id, kid1.id);
+    expect(afterOneDismiss.map((r) => r.id)).toEqual([classRem.id]);
+    await dismissKidReminder(db, household.id, parent, classRem.id, baseNow);
+    expect(await getHouseholdReminders(db, household.id)).toHaveLength(0);
   });
 });

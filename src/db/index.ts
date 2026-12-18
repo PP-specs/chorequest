@@ -192,12 +192,19 @@ CREATE TABLE IF NOT EXISTS kid_reminders (
   household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
   kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
   parent_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  title TEXT NOT NULL DEFAULT '',
   message TEXT NOT NULL,
   remaining_count INTEGER NOT NULL DEFAULT 0,
+  event_at TEXT,
+  lead_minutes INTEGER NOT NULL DEFAULT 0,
+  remind_at TEXT NOT NULL DEFAULT '',
+  push_sent_at TEXT,
+  dismissed_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_kid_reminders_due ON kid_reminders(household_id, dismissed_at, remind_at);
 
 CREATE TABLE IF NOT EXISTS passkey_credentials (
   id TEXT PRIMARY KEY,
@@ -401,11 +408,18 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
       kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
       parent_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL DEFAULT '',
       message TEXT NOT NULL,
       remaining_count INTEGER NOT NULL DEFAULT 0,
+      event_at TEXT,
+      lead_minutes INTEGER NOT NULL DEFAULT 0,
+      remind_at TEXT NOT NULL DEFAULT '',
+      push_sent_at TEXT,
+      dismissed_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_kid_reminders_due ON kid_reminders(household_id, dismissed_at, remind_at);
     CREATE TABLE IF NOT EXISTS passkey_credentials (
       id TEXT PRIMARY KEY,
       household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
@@ -442,6 +456,52 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       value TEXT NOT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );`
+  );
+
+  const remCols = await db.all<{ name: string }>(
+    "PRAGMA table_info(kid_reminders)"
+  );
+  if (!remCols.some((c) => c.name === "title")) {
+    await db.exec(
+      "ALTER TABLE kid_reminders ADD COLUMN title TEXT NOT NULL DEFAULT '';"
+    );
+  }
+  if (!remCols.some((c) => c.name === "event_at")) {
+    await db.exec("ALTER TABLE kid_reminders ADD COLUMN event_at TEXT;");
+  }
+  if (!remCols.some((c) => c.name === "lead_minutes")) {
+    await db.exec(
+      "ALTER TABLE kid_reminders ADD COLUMN lead_minutes INTEGER NOT NULL DEFAULT 0;"
+    );
+  }
+  if (!remCols.some((c) => c.name === "remind_at")) {
+    await db.exec(
+      "ALTER TABLE kid_reminders ADD COLUMN remind_at TEXT NOT NULL DEFAULT '';"
+    );
+  }
+  if (!remCols.some((c) => c.name === "push_sent_at")) {
+    await db.exec("ALTER TABLE kid_reminders ADD COLUMN push_sent_at TEXT;");
+  }
+  if (!remCols.some((c) => c.name === "dismissed_at")) {
+    await db.exec("ALTER TABLE kid_reminders ADD COLUMN dismissed_at TEXT;");
+  }
+  await db.exec(
+    `UPDATE kid_reminders
+     SET remind_at = CASE
+           WHEN instr(created_at, 'T') > 0 THEN created_at
+           ELSE replace(created_at, ' ', 'T') || 'Z'
+         END,
+         push_sent_at = COALESCE(
+           push_sent_at,
+           CASE
+             WHEN instr(created_at, 'T') > 0 THEN created_at
+             ELSE replace(created_at, ' ', 'T') || 'Z'
+           END
+         )
+     WHERE remind_at = '' AND created_at IS NOT NULL;`
+  );
+  await db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_kid_reminders_due ON kid_reminders(household_id, dismissed_at, remind_at);"
   );
 }
 

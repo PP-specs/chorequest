@@ -10,6 +10,7 @@ import {
 } from "@/lib/api-helpers";
 import {
   getDashboardVersionStamp,
+  getHouseholdReminders,
   getKidReminders,
   getKidWallet,
   getProfiles,
@@ -19,6 +20,7 @@ import {
   toPhotoUrlReferences,
   toPublicProfile,
 } from "@/lib/economy";
+import { dispatchDueRemindersForHousehold } from "@/lib/reminders";
 import { getPasskeysForProfile } from "@/lib/webauthn";
 import type {
   BonusRequest,
@@ -47,6 +49,17 @@ export async function GET(req: Request) {
     if (reqVersion && reqVersion === version) {
       return new NextResponse(null, { status: 204 });
     }
+
+    const dispatched = await dispatchDueRemindersForHousehold(db, household.id);
+    const effectiveVersion =
+      dispatched.length > 0
+        ? await getDashboardVersionStamp(
+            db,
+            household,
+            profile,
+            primaryProfileId
+          )
+        : version;
 
     const [rewards, allProfiles, unreadMessages] = await Promise.all([
       db.all<Reward>(
@@ -142,7 +155,7 @@ export async function GET(req: Request) {
 
       return NextResponse.json({
         role: "KID",
-        version,
+        version: effectiveVersion,
         household: sanitizeHousehold(household),
         profile: toPublicProfile(profile),
         primaryProfile,
@@ -182,6 +195,7 @@ export async function GET(req: Request) {
       recentLogs,
       redemptions,
       ledger,
+      reminders,
       passkeys,
     ] = await Promise.all([
       Promise.all(
@@ -265,12 +279,13 @@ export async function GET(req: Request) {
          LIMIT 15`,
         household.id
       ),
+      getHouseholdReminders(db, household.id),
       getPasskeysForProfile(db, household.id, profile.id),
     ]);
 
     return NextResponse.json({
       role: "PARENT",
-      version,
+      version: effectiveVersion,
       household: sanitizeHousehold(household),
       profile: toPublicProfile(profile),
       primaryProfile,
@@ -286,6 +301,7 @@ export async function GET(req: Request) {
       rewardRequests,
       messagePeers,
       unreadMessages,
+      reminders,
       passkeys,
       recentLogs: recentLogs.map((row) => ({
         ...row,

@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlarmClock,
   ArrowLeftRight,
   BellRing,
   Check,
@@ -41,6 +42,10 @@ import NotificationManager, {
   type InAppPopupAlert,
 } from "@/components/NotificationManager";
 import PhotoAttachments from "@/components/PhotoAttachments";
+import {
+  ActiveRemindersList,
+  ReminderComposerForm,
+} from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
 import {
   clearClientCaches,
@@ -218,6 +223,8 @@ export default function ParentDashboard() {
   const [adjKidId, setAdjKidId] = useState<number>(0);
   const [adjDelta, setAdjDelta] = useState<string>("10");
   const [adjReason, setAdjReason] = useState("");
+  const [scheduleKidId, setScheduleKidId] = useState<number | null>(null);
+  const [dismissingRemId, setDismissingRemId] = useState<number | null>(null);
   const [faceIdVerified, setFaceIdVerified] = useState(false);
   const isClient = useSyncExternalStore(
     emptySubscribe,
@@ -644,6 +651,31 @@ export default function ParentDashboard() {
       setBanner({ type: "error", text: "Network error sending reminder" });
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleDismissReminder(remId: number) {
+    playSound("tap");
+    setDismissingRemId(remId);
+    try {
+      const res = await fetch(`/api/reminders/${remId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        playSound("pinError");
+        setBanner({
+          type: "error",
+          text: json.error || "Could not remove reminder",
+        });
+        return;
+      }
+      setBanner({ type: "success", text: "Reminder removed" });
+      await loadDashboard();
+    } catch {
+      setBanner({ type: "error", text: "Network error removing reminder" });
+    } finally {
+      setDismissingRemId(null);
     }
   }
 
@@ -2611,6 +2643,19 @@ export default function ParentDashboard() {
                         Remind
                       </button>
                       <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          playSound("tap");
+                          setScheduleKidId(k.id);
+                        }}
+                        className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/30 text-amber-100"
+                        title={`Schedule timed reminder (e.g. before class) for ${k.name}`}
+                      >
+                        <AlarmClock className="w-3.5 h-3.5 text-amber-300" />
+                        Schedule
+                      </button>
+                      <button
                         disabled={busy}
                         onClick={() =>
                           runAction(
@@ -2651,6 +2696,56 @@ export default function ParentDashboard() {
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-amber-400/20 p-6 space-y-3 shadow-lg">
+                <div>
+                  <h3 className="font-bold text-white flex items-center gap-2">
+                    <AlarmClock className="w-5 h-5 text-amber-400" />
+                    Schedule Kid Reminder
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Set timed alerts like &ldquo;20 mins before Class&rdquo; so kids know when to leave.
+                  </p>
+                </div>
+                {kids.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    Add a kid profile below first to schedule reminders.
+                  </p>
+                ) : (
+                  <ReminderComposerForm
+                    kids={kids}
+                    defaultKidId={kids[0]?.id}
+                    onCreated={async (rem) => {
+                      setBanner({
+                        type: "success",
+                        text: `Scheduled "${rem.title}" for ${rem.kid_name || "kid"}!`,
+                      });
+                      await loadDashboard();
+                    }}
+                    onError={(msg) => setBanner({ type: "error", text: msg })}
+                  />
+                )}
+              </div>
+
+              <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-3 shadow-lg">
+                <h3 className="font-bold text-white flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <BellRing className="w-5 h-5 text-indigo-400" />
+                    Active Kid Reminders ({(data.reminders || []).length})
+                  </span>
+                </h3>
+                <div className="max-h-96 overflow-y-auto pr-1">
+                  <ActiveRemindersList
+                    reminders={data.reminders || []}
+                    showKidBadge
+                    busyId={dismissingRemId}
+                    onDismiss={handleDismissReminder}
+                    emptyText="No active reminders scheduled for your kids yet."
+                  />
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -3266,6 +3361,38 @@ export default function ParentDashboard() {
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Schedule Kid Reminder Modal */}
+      <Modal
+        open={scheduleKidId !== null}
+        onClose={() => setScheduleKidId(null)}
+        title={
+          <>
+            <AlarmClock className="w-5 h-5 text-amber-400" />
+            Schedule Kid Reminder
+          </>
+        }
+      >
+        <p className="text-xs text-slate-400">
+          Set an event time and how many minutes beforehand ChoreQuest should alert your child.
+        </p>
+        {scheduleKidId !== null && (
+          <ReminderComposerForm
+            key={scheduleKidId}
+            kids={kids}
+            defaultKidId={scheduleKidId}
+            onCancel={() => setScheduleKidId(null)}
+            onCreated={async (rem) => {
+              setScheduleKidId(null);
+              setBanner({
+                type: "success",
+                text: `Scheduled "${rem.title}" reminder!`,
+              });
+              await loadDashboard();
+            }}
+          />
         )}
       </Modal>
 

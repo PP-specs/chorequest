@@ -1797,25 +1797,160 @@ export async function createKidReminder(
     text = "Great job today! Check in on ChoreQuest to see your credits.";
   }
 
+  const nowIso = now.toISOString();
   const res = await db.run(
-    `INSERT INTO kid_reminders (household_id, kid_id, parent_id, message, remaining_count)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO kid_reminders (
+       household_id, kid_id, parent_id, title, message, remaining_count,
+       event_at, lead_minutes, remind_at, push_sent_at
+     )
+     VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)`,
     household.id,
     kid.id,
     parent.id,
+    "Quest Nudge",
     text,
-    remainingCount
+    remainingCount,
+    nowIso,
+    nowIso
   );
 
   const reminder = (await db.get<KidReminder>(
-    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar
+    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar, p.role AS creator_role,
+            k.name AS kid_name, k.avatar_emoji AS kid_avatar
      FROM kid_reminders kr
      JOIN profiles p ON p.id = kr.parent_id
+     JOIN profiles k ON k.id = kr.kid_id
      WHERE kr.id = ?`,
     res.lastInsertRowid
   ))!;
 
   return { reminder, kid, remainingTitles };
+}
+
+function formatReminderClock(timezone: string, date: Date): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return date.toISOString().slice(11, 16);
+  }
+}
+
+function formatLeadMinutesLabel(leadMinutes: number): string {
+  if (leadMinutes <= 0) return "right at start";
+  if (leadMinutes < 60) {
+    return `${leadMinutes} min${leadMinutes === 1 ? "" : "s"} before`;
+  }
+  const hrs = Math.floor(leadMinutes / 60);
+  const mins = leadMinutes % 60;
+  if (mins === 0) return `${hrs} hr${hrs === 1 ? "" : "s"} before`;
+  return `${hrs}h ${mins}m before`;
+}
+
+/**
+ * Schedules a timed event reminder for a kid (e.g. "20 mins before Math Class").
+ * Both parents (for any household kid) and kids (for themselves only) can create one.
+ */
+export async function createScheduledKidReminder(
+  db: DbExecutor,
+  household: Household,
+  actor: Profile,
+  input: {
+    kidId: number;
+    title: string;
+    eventAtIso: string;
+    leadMinutes: number;
+    note?: string;
+    now?: Date;
+  }
+): Promise<{ reminder: KidReminder; kid: Profile }> {
+  const now = input.now ?? new Date();
+  if (actor.household_id !== household.id) {
+    throw new EconomyError("Forbidden", 403);
+  }
+
+  const kid = await db.get<Profile>(
+    "SELECT * FROM profiles WHERE id = ? AND household_id = ? AND role = 'KID'",
+    input.kidId,
+    household.id
+  );
+  if (!kid) {
+    throw new EconomyError("Kid profile not found", 404);
+  }
+  if (actor.role === "KID" && kid.id !== actor.id) {
+    throw new EconomyError("Kids can only set reminders for themselves", 403);
+  }
+
+  const cleanTitle = input.title.trim().slice(0, 80);
+  if (cleanTitle.length < 2) {
+    throw new EconomyError("Event title must be at least 2 characters", 400);
+  }
+
+  const eventMs = Date.parse(input.eventAtIso);
+  if (!Number.isFinite(eventMs)) {
+    throw new EconomyError("Please choose a valid event date and time", 400);
+  }
+  if (eventMs > now.getTime() + 30 * 86_400_000) {
+    throw new EconomyError("Event time cannot be more than 30 days ahead", 400);
+  }
+
+  const leadMinutes = Math.trunc(input.leadMinutes);
+  if (!Number.isFinite(leadMinutes) || leadMinutes < 0 || leadMinutes > 1440) {
+    throw new EconomyError("Lead time must be between 0 and 1440 minutes", 400);
+  }
+
+  const rawRemindMs = eventMs - leadMinutes * 60_000;
+  if (rawRemindMs < now.getTime() - 5 * 60_000) {
+    throw new EconomyError(
+      "Reminder alert time is already in the past — choose a later event time or shorter notice",
+      400
+    );
+  }
+
+  const effectiveEventIso = new Date(eventMs).toISOString();
+  const effectiveRemindIso = new Date(
+    Math.max(rawRemindMs, now.getTime())
+  ).toISOString();
+  const eventClock = formatReminderClock(household.timezone, new Date(eventMs));
+  const leadLabel = formatLeadMinutesLabel(leadMinutes);
+  const cleanNote = input.note?.trim().slice(0, 140) ?? "";
+
+  const message = cleanNote
+    ? `${cleanNote} (${cleanTitle} · ${eventClock}, ${leadLabel})`
+    : leadMinutes > 0
+      ? `⏰ ${cleanTitle} starts at ${eventClock} (${leadLabel}) — time to get ready!`
+      : `⏰ Time for ${cleanTitle} (${eventClock})!`;
+
+  const res = await db.run(
+    `INSERT INTO kid_reminders (
+       household_id, kid_id, parent_id, title, message, remaining_count,
+       event_at, lead_minutes, remind_at, push_sent_at
+     )
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, NULL)`,
+    household.id,
+    kid.id,
+    actor.id,
+    cleanTitle,
+    message.slice(0, 220),
+    effectiveEventIso,
+    leadMinutes,
+    effectiveRemindIso
+  );
+
+  const reminder = (await db.get<KidReminder>(
+    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar, p.role AS creator_role,
+            k.name AS kid_name, k.avatar_emoji AS kid_avatar
+     FROM kid_reminders kr
+     JOIN profiles p ON p.id = kr.parent_id
+     JOIN profiles k ON k.id = kr.kid_id
+     WHERE kr.id = ?`,
+    res.lastInsertRowid
+  ))!;
+
+  return { reminder, kid };
 }
 
 export async function getKidReminders(
@@ -1824,15 +1959,108 @@ export async function getKidReminders(
   kidId: number
 ): Promise<KidReminder[]> {
   return db.all<KidReminder>(
-    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar
+    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar, p.role AS creator_role,
+            k.name AS kid_name, k.avatar_emoji AS kid_avatar
      FROM kid_reminders kr
      JOIN profiles p ON p.id = kr.parent_id
-     WHERE kr.household_id = ? AND kr.kid_id = ?
-     ORDER BY kr.id DESC
-     LIMIT 10`,
+     JOIN profiles k ON k.id = kr.kid_id
+     WHERE kr.household_id = ? AND kr.kid_id = ? AND kr.dismissed_at IS NULL
+     ORDER BY CASE WHEN kr.event_at IS NOT NULL THEN 0 ELSE 1 END ASC,
+              CASE WHEN kr.event_at IS NOT NULL THEN kr.remind_at ELSE '' END ASC,
+              kr.id DESC
+     LIMIT 25`,
     householdId,
     kidId
   );
+}
+
+export async function getHouseholdReminders(
+  db: DbExecutor,
+  householdId: number
+): Promise<KidReminder[]> {
+  return db.all<KidReminder>(
+    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar, p.role AS creator_role,
+            k.name AS kid_name, k.avatar_emoji AS kid_avatar
+     FROM kid_reminders kr
+     JOIN profiles p ON p.id = kr.parent_id
+     JOIN profiles k ON k.id = kr.kid_id
+     WHERE kr.household_id = ? AND kr.dismissed_at IS NULL
+     ORDER BY CASE WHEN kr.event_at IS NOT NULL THEN 0 ELSE 1 END ASC,
+              CASE WHEN kr.event_at IS NOT NULL THEN kr.remind_at ELSE '' END ASC,
+              kr.id DESC
+     LIMIT 40`,
+    householdId
+  );
+}
+
+export async function dismissKidReminder(
+  db: DbExecutor,
+  householdId: number,
+  actor: Profile,
+  reminderId: number,
+  now: Date = new Date()
+): Promise<void> {
+  if (actor.household_id !== householdId) {
+    throw new EconomyError("Forbidden", 403);
+  }
+  const existing = await db.get<{ id: number; kid_id: number }>(
+    "SELECT id, kid_id FROM kid_reminders WHERE id = ? AND household_id = ?",
+    reminderId,
+    householdId
+  );
+  if (!existing) {
+    throw new EconomyError("Reminder not found", 404);
+  }
+  if (actor.role === "KID" && existing.kid_id !== actor.id) {
+    throw new EconomyError("Kids can only dismiss their own reminders", 403);
+  }
+  await db.run(
+    "UPDATE kid_reminders SET dismissed_at = ? WHERE id = ?",
+    now.toISOString(),
+    reminderId
+  );
+}
+
+/**
+ * Atomically claims scheduled reminders whose `remind_at <= now` so Web Push
+ * notifications are sent at most once even under concurrent dashboard polls.
+ */
+export async function claimDueRemindersForPush(
+  db: DbExecutor,
+  householdId: number,
+  now: Date = new Date()
+): Promise<KidReminder[]> {
+  const nowIso = now.toISOString();
+  const candidates = await db.all<KidReminder>(
+    `SELECT kr.*, p.name AS parent_name, p.avatar_emoji AS parent_avatar, p.role AS creator_role,
+            k.name AS kid_name, k.avatar_emoji AS kid_avatar
+     FROM kid_reminders kr
+     JOIN profiles p ON p.id = kr.parent_id
+     JOIN profiles k ON k.id = kr.kid_id
+     WHERE kr.household_id = ?
+       AND kr.dismissed_at IS NULL
+       AND kr.push_sent_at IS NULL
+       AND kr.event_at IS NOT NULL
+       AND kr.remind_at != ''
+       AND kr.remind_at <= ?
+     ORDER BY kr.remind_at ASC, kr.id ASC
+     LIMIT 10`,
+    householdId,
+    nowIso
+  );
+
+  const claimed: KidReminder[] = [];
+  for (const row of candidates) {
+    const upd = await db.run(
+      "UPDATE kid_reminders SET push_sent_at = ? WHERE id = ? AND push_sent_at IS NULL",
+      nowIso,
+      row.id
+    );
+    if (upd.rowsAffected === 1) {
+      claimed.push({ ...row, push_sent_at: nowIso });
+    }
+  }
+  return claimed;
 }
 
 /**
@@ -1903,7 +2131,7 @@ export async function getDashboardVersionStamp(
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM credit_ledger WHERE household_id = ?) AS ledger_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM messages WHERE household_id = ?) AS msg_sig,
       (SELECT COALESCE(SUM(last_read_message_id),0) FROM message_reads WHERE profile_id = ?) AS reads_sig,
-      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM kid_reminders WHERE household_id = ? AND kid_id = ?) AS rem_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(dismissed_at),'') || ':' || COALESCE(MAX(push_sent_at),'') || ':' || COALESCE(SUM(CASE WHEN dismissed_at IS NULL AND push_sent_at IS NULL AND remind_at != '' AND remind_at <= ? THEN 1 ELSE 0 END), 0) FROM kid_reminders WHERE household_id = ?) AS rem_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(last_used_at), '') FROM passkey_credentials WHERE household_id = ? AND profile_id = ?) AS pk_sig`,
     household.id,
     household.id,
@@ -1916,8 +2144,8 @@ export async function getDashboardVersionStamp(
     household.id,
     household.id,
     profile.id,
+    now.toISOString(),
     household.id,
-    profile.id,
     household.id,
     profile.id
   );

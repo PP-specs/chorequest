@@ -96,6 +96,7 @@ export interface ParentDashboardData {
   })[];
   messagePeers: PublicProfile[];
   unreadMessages: UnreadMessageSummary;
+  reminders: KidReminder[];
   passkeys: PasskeyCredentialSummary[];
   recentLogs: (QuestLog & {
     quest_title: string;
