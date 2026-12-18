@@ -1,4 +1,8 @@
-import type { QuestCadence, ReminderRepeatRule } from "@/db/types";
+import type {
+  CreditGoalPeriod,
+  QuestCadence,
+  ReminderRepeatRule,
+} from "@/db/types";
 
 export function getLocalDateKey(timezone: string, date: Date = new Date()): string {
   try {
@@ -220,4 +224,63 @@ export function computeNextRecurrence(input: {
   }
 
   return null;
+}
+
+export function isValidDateKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+export function diffDateKeysDays(startKey: string, endKey: string): number {
+  const [sy, sm, sd] = startKey.split("-").map(Number);
+  const [ey, em, ed] = endKey.split("-").map(Number);
+  const startMs = Date.UTC(sy, sm - 1, sd);
+  const endMs = Date.UTC(ey, em - 1, ed);
+  return Math.round((endMs - startMs) / 86_400_000);
+}
+
+export function getCreditGoalDateRange(
+  periodType: CreditGoalPeriod,
+  timezone: string,
+  now: Date = new Date(),
+  customStart?: string | null,
+  customEnd?: string | null
+): { startDayKey: string; endDayKey: string; daysRemaining: number } {
+  const todayKey = getLocalDateKey(timezone, now);
+  let startDayKey = todayKey;
+  let endDayKey = todayKey;
+
+  if (periodType === "WEEKLY") {
+    const [y, m, d] = todayKey.split("-").map(Number);
+    const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    const diffFromMonday = weekday === 0 ? -6 : 1 - weekday;
+    startDayKey = shiftDateKey(todayKey, diffFromMonday);
+    endDayKey = shiftDateKey(startDayKey, 6);
+  } else if (periodType === "MONTHLY") {
+    const [y, m] = todayKey.split("-").map(Number);
+    const mm = String(m).padStart(2, "0");
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    startDayKey = `${y}-${mm}-01`;
+    endDayKey = `${y}-${mm}-${String(lastDay).padStart(2, "0")}`;
+  } else if (
+    periodType === "CUSTOM" &&
+    customStart &&
+    customEnd &&
+    isValidDateKey(customStart) &&
+    isValidDateKey(customEnd)
+  ) {
+    startDayKey = customStart;
+    endDayKey = customEnd;
+  }
+
+  const daysRemaining =
+    todayKey <= endDayKey ? diffDateKeysDays(todayKey, endDayKey) + 1 : 0;
+
+  return { startDayKey, endDayKey, daysRemaining };
 }

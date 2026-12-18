@@ -2,6 +2,7 @@ import type {
   BonusRequest,
   FamilyMessage,
   FamilyWeeklyDigest,
+  KidCreditGoalWithProgress,
   KidReminder,
   KidWallet,
   KidWeeklyDigest,
@@ -55,6 +56,7 @@ export interface KidDashboardData {
     dayKey: string;
   } | null;
   weeklyDigest?: KidWeeklyDigest;
+  creditGoals?: KidCreditGoalWithProgress[];
   wallet: KidWallet;
   quests: QuestWithProgress[];
   rewards: Reward[];

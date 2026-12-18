@@ -6,10 +6,12 @@ import {
   awardDailyStreakBonusIfEligible,
   claimDueRemindersForPush,
   createBonusRequest,
+  createKidCreditGoal,
   createKidReminder,
   createQuestRequest,
   createRewardRequest,
   createScheduledKidReminder,
+  deleteKidCreditGoal,
   dismissKidReminder,
   EconomyError,
   getDashboardVersionStamp,
@@ -17,6 +19,7 @@ import {
   getHousehold,
   getHouseholdByCode,
   getHouseholdReminders,
+  getKidCreditGoalsWithProgress,
   getKidReminders,
   getKidWallet,
   getMessagesVersionStamp,
@@ -1306,5 +1309,93 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(digest.total_quests_7d).toBeGreaterThanOrEqual(3);
     expect(digest.total_early_birds_7d).toBe(2);
     expect(digest.kids[0].earned_7d).toBeGreaterThanOrEqual(15 + 10 + 28);
+  });
+
+  it("lets kids set personal daily, weekly, monthly, and custom credit goals without awarding bonus credits", async () => {
+    const parent = (await getProfileById(db, household.id, parentId))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+
+    // Seed an adjustment on Dec 10 and another on Dec 18 (today in Asia/Kolkata)
+    await db.run(
+      `INSERT INTO credit_ledger (household_id, kid_id, entry_type, available_delta, escrow_delta, description, created_at)
+       VALUES (?, ?, 'EARN', 35, 0, 'Dec 10 chore', '2026-12-10 08:00:00'),
+              (?, ?, 'EARN', 60, 0, 'Dec 18 chore', '2026-12-18 08:00:00')`,
+      household.id,
+      kid1.id,
+      household.id,
+      kid1.id
+    );
+
+    const nowDec18 = new Date("2026-12-18T10:00:00.000Z");
+
+    const dailyGoal = await createKidCreditGoal(db, household, kid1, {
+      periodType: "DAILY",
+      targetCredits: 50,
+      now: nowDec18,
+    });
+    const weeklyGoal = await createKidCreditGoal(db, household, kid1, {
+      title: "Week Push",
+      periodType: "WEEKLY",
+      targetCredits: 100,
+      now: nowDec18,
+    });
+    const monthlyGoal = await createKidCreditGoal(db, household, kid1, {
+      periodType: "MONTHLY",
+      targetCredits: 95,
+      now: nowDec18,
+    });
+    const customGoal = await createKidCreditGoal(db, household, kid1, {
+      title: "Mid-Dec Sprint",
+      periodType: "CUSTOM",
+      targetCredits: 80,
+      startDayKey: "2026-12-09",
+      endDayKey: "2026-12-19",
+      now: nowDec18,
+    });
+
+    // Parent cannot create a kid personal credit goal
+    await expect(
+      createKidCreditGoal(db, household, parent, {
+        periodType: "DAILY",
+        targetCredits: 20,
+      })
+    ).rejects.toThrow(/only kids/i);
+
+    // Invalid custom date range rejected
+    await expect(
+      createKidCreditGoal(db, household, kid1, {
+        periodType: "CUSTOM",
+        targetCredits: 40,
+        startDayKey: "2026-12-20",
+        endDayKey: "2026-12-10",
+      })
+    ).rejects.toThrow(/cannot be after/i);
+
+    const progress = await getKidCreditGoalsWithProgress(db, household, kid1.id, nowDec18);
+    const byId = new Map(progress.map((g) => [g.id, g]));
+
+    // Daily goal sees Dec 18 only (60 >= 50 -> completed!)
+    expect(byId.get(dailyGoal.id)?.earned_credits).toBe(60);
+    expect(byId.get(dailyGoal.id)?.is_completed).toBe(true);
+    expect(byId.get(dailyGoal.id)?.progress_pct).toBe(100);
+
+    // Weekly goal sees Dec 14..Dec 20 (60 / 100 = 60%)
+    expect(byId.get(weeklyGoal.id)?.earned_credits).toBe(60);
+    expect(byId.get(weeklyGoal.id)?.is_completed).toBe(false);
+    expect(byId.get(weeklyGoal.id)?.progress_pct).toBe(60);
+
+    // Monthly & custom goals see BOTH Dec 10 (35) + Dec 18 (60) = 95!
+    expect(byId.get(monthlyGoal.id)?.earned_credits).toBe(95);
+    expect(byId.get(monthlyGoal.id)?.is_completed).toBe(true);
+    expect(byId.get(customGoal.id)?.earned_credits).toBe(95);
+    expect(byId.get(customGoal.id)?.is_completed).toBe(true);
+
+    // Reaching 3 completed goals gives ZERO extra bonus credits
+    const walletAfterGoals = await getKidWallet(db, kid1.id, household, nowDec18);
+    expect(walletAfterGoals.available_credits).toBe(95);
+
+    await deleteKidCreditGoal(db, household.id, kid1, customGoal.id);
+    const afterDel = await getKidCreditGoalsWithProgress(db, household, kid1.id, nowDec18);
+    expect(afterDel).toHaveLength(3);
   });
 });

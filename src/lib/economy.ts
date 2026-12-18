@@ -2,9 +2,12 @@ import crypto from "node:crypto";
 import { withTransaction, type DbExecutor } from "@/db";
 import type {
   BonusRequest,
+  CreditGoalPeriod,
   FamilyMessage,
   FamilyWeeklyDigest,
   Household,
+  KidCreditGoal,
+  KidCreditGoalWithProgress,
   KidReminder,
   KidWallet,
   KidWeeklyDigest,
@@ -31,11 +34,14 @@ import { creditsToMoneyMinor } from "@/lib/currency";
 import {
   computeNextRecurrence,
   computeStreak,
+  diffDateKeysDays,
+  getCreditGoalDateRange,
   getLocalClockHHMM,
   getLocalDateKey,
   getPeriodKey,
   isBeforeLocalCutoff,
   isValidClockHHMM,
+  isValidDateKey,
   normalizeRepeatDays,
   shiftDateKey,
   zonedDateTimeToDate,
@@ -2425,6 +2431,204 @@ export async function claimDueRemindersForPush(
   return claimed;
 }
 
+const DEFAULT_GOAL_TITLES: Record<CreditGoalPeriod, string> = {
+  DAILY: "Daily Credit Goal",
+  WEEKLY: "Weekly Credit Goal",
+  MONTHLY: "Monthly Credit Goal",
+  CUSTOM: "Custom Period Goal",
+};
+
+/**
+ * Computes earned credits per goal window directly from `credit_ledger`.
+ * Personal progress tracker only — grants zero extra reward credits.
+ */
+export async function getKidCreditGoalsWithProgress(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  now: Date = new Date()
+): Promise<KidCreditGoalWithProgress[]> {
+  const goals = await db.all<KidCreditGoal>(
+    `SELECT * FROM kid_credit_goals
+     WHERE household_id = ? AND kid_id = ?
+     ORDER BY id DESC
+     LIMIT 10`,
+    household.id,
+    kidId
+  );
+  if (goals.length === 0) return [];
+
+  const windowCache = new Map<string, number>();
+  const results: KidCreditGoalWithProgress[] = [];
+
+  for (const g of goals) {
+    const range = getCreditGoalDateRange(
+      g.period_type,
+      household.timezone,
+      now,
+      g.start_day_key,
+      g.end_day_key
+    );
+    const cacheKey = `${range.startDayKey}|${range.endDayKey}`;
+    let earned = windowCache.get(cacheKey);
+    if (earned === undefined) {
+      const startSql = zonedDateTimeToDate(
+        household.timezone,
+        range.startDayKey,
+        "00:00"
+      )
+        .toISOString()
+        .slice(0, 19)
+        .replace("T", " ");
+      const endExclusiveSql = zonedDateTimeToDate(
+        household.timezone,
+        shiftDateKey(range.endDayKey, 1),
+        "00:00"
+      )
+        .toISOString()
+        .slice(0, 19)
+        .replace("T", " ");
+
+      const row = await db.get<{ total: number }>(
+        `SELECT COALESCE(SUM(CASE
+           WHEN entry_type IN ('EARN', 'REVOKE') OR (entry_type = 'MANUAL_ADJUST' AND available_delta > 0)
+           THEN available_delta ELSE 0 END), 0) AS total
+         FROM credit_ledger
+         WHERE household_id = ?
+           AND kid_id = ?
+           AND substr(replace(created_at, 'T', ' '), 1, 19) >= ?
+           AND substr(replace(created_at, 'T', ' '), 1, 19) < ?`,
+        household.id,
+        kidId,
+        startSql,
+        endExclusiveSql
+      );
+      earned = Math.max(0, row?.total ?? 0);
+      windowCache.set(cacheKey, earned);
+    }
+
+    const progress_pct = Math.min(
+      100,
+      Math.round((earned / Math.max(1, g.target_credits)) * 100)
+    );
+    results.push({
+      ...g,
+      earned_credits: earned,
+      progress_pct,
+      is_completed: earned >= g.target_credits,
+      window_start_day: range.startDayKey,
+      window_end_day: range.endDayKey,
+      days_remaining: range.daysRemaining,
+    });
+  }
+
+  return results;
+}
+
+export async function createKidCreditGoal(
+  db: DbExecutor,
+  household: Household,
+  actor: Profile,
+  input: {
+    title?: string;
+    periodType: CreditGoalPeriod;
+    targetCredits: number;
+    startDayKey?: string | null;
+    endDayKey?: string | null;
+    now?: Date;
+  }
+): Promise<KidCreditGoalWithProgress> {
+  if (actor.household_id !== household.id || actor.role !== "KID") {
+    throw new EconomyError("Only kids can create personal credit goals", 403);
+  }
+
+  const periodType: CreditGoalPeriod =
+    input.periodType === "DAILY" ||
+    input.periodType === "WEEKLY" ||
+    input.periodType === "MONTHLY" ||
+    input.periodType === "CUSTOM"
+      ? input.periodType
+      : (() => {
+          throw new EconomyError("Invalid goal time period", 400);
+        })();
+
+  const targetCredits = Math.trunc(Number(input.targetCredits));
+  if (!Number.isFinite(targetCredits) || targetCredits < 1 || targetCredits > 100_000) {
+    throw new EconomyError("Goal target must be between 1 and 100,000 credits", 400);
+  }
+
+  const countRow = await db.get<{ cnt: number }>(
+    "SELECT COUNT(*) AS cnt FROM kid_credit_goals WHERE household_id = ? AND kid_id = ?",
+    household.id,
+    actor.id
+  );
+  if ((countRow?.cnt ?? 0) >= 6) {
+    throw new EconomyError("You can track up to 6 credit goals at a time — remove one first", 400);
+  }
+
+  let startKey: string | null = null;
+  let endKey: string | null = null;
+  if (periodType === "CUSTOM") {
+    const rawStart = (input.startDayKey ?? "").trim();
+    const rawEnd = (input.endDayKey ?? "").trim();
+    if (!isValidDateKey(rawStart) || !isValidDateKey(rawEnd)) {
+      throw new EconomyError("Please choose valid start and end dates", 400);
+    }
+    if (rawStart > rawEnd) {
+      throw new EconomyError("Custom goal start date cannot be after end date", 400);
+    }
+    if (diffDateKeysDays(rawStart, rawEnd) > 366) {
+      throw new EconomyError("Custom goal period cannot exceed 366 days", 400);
+    }
+    startKey = rawStart;
+    endKey = rawEnd;
+  }
+
+  const cleanTitle =
+    (input.title ?? "").trim().slice(0, 60) || DEFAULT_GOAL_TITLES[periodType];
+
+  const res = await db.run(
+    `INSERT INTO kid_credit_goals (
+       household_id, kid_id, title, period_type, target_credits, start_day_key, end_day_key
+     ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    household.id,
+    actor.id,
+    cleanTitle,
+    periodType,
+    targetCredits,
+    startKey,
+    endKey
+  );
+
+  const list = await getKidCreditGoalsWithProgress(
+    db,
+    household,
+    actor.id,
+    input.now ?? new Date()
+  );
+  return list.find((g) => g.id === res.lastInsertRowid) ?? list[0];
+}
+
+export async function deleteKidCreditGoal(
+  db: DbExecutor,
+  householdId: number,
+  actor: Profile,
+  goalId: number
+): Promise<void> {
+  if (actor.household_id !== householdId || actor.role !== "KID") {
+    throw new EconomyError("Forbidden", 403);
+  }
+  const res = await db.run(
+    "DELETE FROM kid_credit_goals WHERE id = ? AND household_id = ? AND kid_id = ?",
+    goalId,
+    householdId,
+    actor.id
+  );
+  if (res.rowsAffected === 0) {
+    throw new EconomyError("Credit goal not found", 404);
+  }
+}
+
 /**
  * Replaces bulky inline base64 `data:image/` payloads in `photos_json` with tiny
  * immutable `/api/photos/<kind>/<id>?i=<idx>` URL references for JSON feeds.
@@ -2479,6 +2683,7 @@ export async function getDashboardVersionStamp(
     msg_sig: string;
     reads_sig: number;
     rem_sig: string;
+    goals_sig: string;
     streak_sig: number;
     pk_sig: string;
   }>(
@@ -2495,6 +2700,7 @@ export async function getDashboardVersionStamp(
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM messages WHERE household_id = ?) AS msg_sig,
       (SELECT COALESCE(SUM(last_read_message_id),0) FROM message_reads WHERE profile_id = ?) AS reads_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(remind_at),'') || ':' || COALESCE(MAX(dismissed_at),'') || ':' || COALESCE(MAX(push_sent_at),'') || ':' || COALESCE(SUM(CASE WHEN dismissed_at IS NULL AND push_sent_at IS NULL AND remind_at != '' AND remind_at <= ? THEN 1 ELSE 0 END), 0) || ':' || COALESCE(SUM(CASE WHEN dismissed_at IS NULL AND repeat_rule != 'NONE' AND event_at IS NOT NULL AND event_at <= ? THEN 1 ELSE 0 END), 0) FROM kid_reminders WHERE household_id = ?) AS rem_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM kid_credit_goals WHERE household_id = ?) AS goals_sig,
       (SELECT COUNT(*) FROM streak_bonus_claims WHERE household_id = ? AND day_key = ?) AS streak_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(last_used_at), '') FROM passkey_credentials WHERE household_id = ? AND profile_id = ?) AS pk_sig`,
     household.id,
@@ -2510,6 +2716,7 @@ export async function getDashboardVersionStamp(
     profile.id,
     now.toISOString(),
     new Date(now.getTime() - 2 * 3600_000).toISOString(),
+    household.id,
     household.id,
     household.id,
     dayKey,
@@ -2543,6 +2750,7 @@ export async function getDashboardVersionStamp(
     agg?.msg_sig ?? "",
     agg?.reads_sig ?? 0,
     agg?.rem_sig ?? "",
+    agg?.goals_sig ?? "",
     agg?.streak_sig ?? 0,
     agg?.pk_sig ?? "",
   ].join("|");

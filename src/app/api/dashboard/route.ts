@@ -13,6 +13,7 @@ import {
   getDashboardVersionStamp,
   getFamilyWeeklyDigest,
   getHouseholdReminders,
+  getKidCreditGoalsWithProgress,
   getKidReminders,
   getKidWallet,
   getProfiles,
@@ -123,6 +124,7 @@ export async function GET(req: Request) {
         rewardRequests,
         ledger,
         reminders,
+        creditGoals,
       ] = await Promise.all([
         getKidWallet(db, profile.id, household),
         getQuestsForKid(db, household, profile.id),
@@ -177,6 +179,7 @@ export async function GET(req: Request) {
           profile.id
         ),
         getKidReminders(db, household.id, profile.id),
+        getKidCreditGoalsWithProgress(db, household, profile.id),
       ]);
       const weeklyDigest = (
         await getFamilyWeeklyDigest(db, household, [profile])
@@ -191,6 +194,7 @@ export async function GET(req: Request) {
         isBonusMuted: isKidBonusMuted(profile),
         dailyStreakBonus,
         weeklyDigest,
+        creditGoals,
         wallet,
         quests,
         rewards,

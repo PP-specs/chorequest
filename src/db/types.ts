@@ -307,6 +307,29 @@ export interface UnreadMessageSummary {
   directByPeerId: Record<number, number>;
 }
 
+export type CreditGoalPeriod = "DAILY" | "WEEKLY" | "MONTHLY" | "CUSTOM";
+
+export interface KidCreditGoal {
+  id: number;
+  household_id: number;
+  kid_id: number;
+  title: string;
+  period_type: CreditGoalPeriod;
+  target_credits: number;
+  start_day_key: string | null;
+  end_day_key: string | null;
+  created_at: string;
+}
+
+export interface KidCreditGoalWithProgress extends KidCreditGoal {
+  earned_credits: number;
+  progress_pct: number;
+  is_completed: boolean;
+  window_start_day: string;
+  window_end_day: string;
+  days_remaining: number;
+}
+
 export interface PushSubscriptionRecord {
   id: number;
   household_id: number;

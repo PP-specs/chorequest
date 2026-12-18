@@ -31,6 +31,7 @@ import {
   XCircle,
 } from "lucide-react";
 import CustomIconPicker from "@/components/CustomIconPicker";
+import CreditGoalsCard from "@/components/CreditGoalsCard";
 import FamilyMessages from "@/components/FamilyMessages";
 import Modal from "@/components/Modal";
 import NotificationManager, {
@@ -99,6 +100,7 @@ export default function KidDashboard() {
     pendingLogIds: Set<number>;
     deliveredIds: Set<number>;
     reminderIds: Set<number>;
+    completedGoalIds: Set<number>;
   } | null>(null);
 
   useEffect(() => {
@@ -276,6 +278,9 @@ export default function KidDashboard() {
           .map((r) => r.id)
       );
       const nextReminderIds = new Set((typed.reminders || []).map((r) => r.id));
+      const nextCompletedGoalIds = new Set(
+        (typed.creditGoals || []).filter((g) => g.is_completed).map((g) => g.id)
+      );
 
       const prev = prevSnapshotRef.current;
       const nowMs = Date.now();
@@ -375,6 +380,16 @@ export default function KidDashboard() {
             body: `${newlyCredited.quest_icon} ${newlyCredited.quest_title}`,
           });
         }
+        const newlyCompletedGoal = (typed.creditGoals || []).find(
+          (g) => g.is_completed && !prev.completedGoalIds.has(g.id)
+        );
+        if (newlyCompletedGoal) {
+          playSound("celebrate");
+          pushPopup({
+            title: "🎯 Credit Goal Reached!",
+            body: `${newlyCompletedGoal.title}: ${newlyCompletedGoal.earned_credits}/${newlyCompletedGoal.target_credits} credits earned!`,
+          });
+        }
       }
 
       prevSnapshotRef.current = {
@@ -382,6 +397,7 @@ export default function KidDashboard() {
         pendingLogIds: nextPendingLogIds,
         deliveredIds: nextDeliveredIds,
         reminderIds: nextReminderIds,
+        completedGoalIds: nextCompletedGoalIds,
       };
     },
     [pushPopup]
@@ -1845,6 +1861,12 @@ export default function KidDashboard() {
               quests={chores}
               busyId={busyId}
               onComplete={openCheckInModal}
+            />
+            <CreditGoalsCard
+              goals={data.creditGoals || []}
+              onRefresh={loadDashboard}
+              onSuccess={(text) => setBanner({ type: "success", text })}
+              onError={(text) => setBanner({ type: "error", text })}
             />
             {data.weeklyDigest && (
               <KidWeeklyDigestCard digest={data.weeklyDigest} />

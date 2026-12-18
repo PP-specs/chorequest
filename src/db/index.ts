@@ -222,6 +222,20 @@ CREATE TABLE IF NOT EXISTS streak_bonus_claims (
 
 CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
 
+CREATE TABLE IF NOT EXISTS kid_credit_goals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  period_type TEXT NOT NULL CHECK (period_type IN ('DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM')),
+  target_credits INTEGER NOT NULL CHECK (target_credits > 0),
+  start_day_key TEXT,
+  end_day_key TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_kid_credit_goals_kid ON kid_credit_goals(kid_id, id DESC);
+
 CREATE TABLE IF NOT EXISTS passkey_credentials (
   id TEXT PRIMARY KEY,
   household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
@@ -467,6 +481,18 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       PRIMARY KEY (kid_id, day_key)
     );
     CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
+    CREATE TABLE IF NOT EXISTS kid_credit_goals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      period_type TEXT NOT NULL CHECK (period_type IN ('DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM')),
+      target_credits INTEGER NOT NULL CHECK (target_credits > 0),
+      start_day_key TEXT,
+      end_day_key TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_kid_credit_goals_kid ON kid_credit_goals(kid_id, id DESC);
     CREATE TABLE IF NOT EXISTS passkey_credentials (
       id TEXT PRIMARY KEY,
       household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
