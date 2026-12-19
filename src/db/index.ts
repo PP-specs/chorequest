@@ -236,6 +236,20 @@ CREATE TABLE IF NOT EXISTS kid_credit_goals (
 
 CREATE INDEX IF NOT EXISTS idx_kid_credit_goals_kid ON kid_credit_goals(kid_id, id DESC);
 
+CREATE TABLE IF NOT EXISTS streak_pauses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  start_day_key TEXT NOT NULL,
+  end_day_key TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN ('SICK', 'VACATION', 'EXAM', 'OTHER')),
+  note TEXT NOT NULL DEFAULT '',
+  created_by_parent_id INTEGER REFERENCES profiles(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_streak_pauses_kid ON streak_pauses(kid_id, end_day_key DESC);
+
 CREATE TABLE IF NOT EXISTS passkey_credentials (
   id TEXT PRIMARY KEY,
   household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
@@ -493,6 +507,18 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_kid_credit_goals_kid ON kid_credit_goals(kid_id, id DESC);
+    CREATE TABLE IF NOT EXISTS streak_pauses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      start_day_key TEXT NOT NULL,
+      end_day_key TEXT NOT NULL,
+      reason TEXT NOT NULL CHECK (reason IN ('SICK', 'VACATION', 'EXAM', 'OTHER')),
+      note TEXT NOT NULL DEFAULT '',
+      created_by_parent_id INTEGER REFERENCES profiles(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_streak_pauses_kid ON streak_pauses(kid_id, end_day_key DESC);
     CREATE TABLE IF NOT EXISTS passkey_credentials (
       id TEXT PRIMARY KEY,
       household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,

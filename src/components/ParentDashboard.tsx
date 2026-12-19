@@ -29,6 +29,7 @@ import {
   Shield,
   ShieldCheck,
   Smartphone,
+  Snowflake,
   Sunrise,
   Trash2,
   Users,
@@ -48,6 +49,9 @@ import {
   ReminderComposerForm,
 } from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
+import StreakPauseModal, {
+  formatPauseReason,
+} from "@/components/StreakPauseModal";
 import { ParentWeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
   clearClientCaches,
@@ -228,6 +232,9 @@ export default function ParentDashboard() {
   const [adjDelta, setAdjDelta] = useState<string>("10");
   const [adjReason, setAdjReason] = useState("");
   const [scheduleKidId, setScheduleKidId] = useState<number | null>(null);
+  const [pauseModalTarget, setPauseModalTarget] = useState<number | "ALL" | null>(
+    null
+  );
   const [dismissingRemId, setDismissingRemId] = useState<number | null>(null);
   const [faceIdVerified, setFaceIdVerified] = useState(false);
   const isClient = useSyncExternalStore(
@@ -2665,6 +2672,78 @@ export default function ParentDashboard() {
               </form>
             </div>
 
+            {/* Sick Day / Vacation Pause Bar */}
+            <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-sky-400/25 p-4 sm:p-5 space-y-3 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-white flex items-center gap-2 text-sm sm:text-base">
+                    <Snowflake className="w-4 h-4 text-sky-300" />
+                    Sick Day / Vacation Pause &amp; Streak Freeze
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Freeze streaks during illness, exams, or trips so kids don&rsquo;t
+                    lose progress. Daily free streak credits pause while frozen.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy || kids.length === 0}
+                  onClick={() => {
+                    playSound("tap");
+                    setPauseModalTarget("ALL");
+                  }}
+                  className="ui-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/40 text-xs font-bold text-sky-100 disabled:opacity-45"
+                >
+                  <Snowflake className="w-3.5 h-3.5 text-sky-300" />
+                  Pause All Kids
+                </button>
+              </div>
+
+              {(data.streakPauses || []).length > 0 && (
+                <div className="space-y-2 pt-1">
+                  {(data.streakPauses || []).map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-950/65 border border-sky-400/20 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-lg shrink-0">{p.kid_avatar}</span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate">
+                            {p.kid_name}{" "}
+                            <span className="text-sky-200 font-semibold">
+                              · {formatPauseReason(p.reason)}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {p.start_day_key === p.end_day_key
+                              ? p.start_day_key
+                              : `${p.start_day_key} → ${p.end_day_key}`}
+                            {p.note ? ` · ${p.note}` : ""}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          runAction(
+                            `/api/pauses/${p.id}`,
+                            "DELETE",
+                            undefined,
+                            `Resumed ${p.kid_name}'s streak!`
+                          )
+                        }
+                        className="ui-press px-2.5 py-1 rounded-xl bg-white/10 hover:bg-rose-500/20 hover:text-rose-200 text-slate-200 text-[11px] font-bold transition shrink-0"
+                      >
+                        Resume / Cancel
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Kids Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {kids.map((k) => (
@@ -2679,8 +2758,14 @@ export default function ParentDashboard() {
                         <div className="font-bold text-white truncate">
                           {k.name}
                         </div>
-                        <div className="text-xs text-slate-400">
-                          🔥 {k.wallet.streak_days} day streak
+                        <div className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5">
+                          <span>🔥 {k.wallet.streak_days} day streak</span>
+                          {k.activePause && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-300/35 text-[10px] font-bold text-sky-100">
+                              <Snowflake className="w-2.5 h-2.5 text-sky-300" />
+                              Frozen
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -2725,6 +2810,36 @@ export default function ParentDashboard() {
                       >
                         <AlarmClock className="w-3.5 h-3.5 text-amber-300" />
                         Schedule
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          playSound("tap");
+                          if (k.activePause) {
+                            runAction(
+                              `/api/pauses/${k.activePause.id}`,
+                              "DELETE",
+                              undefined,
+                              `Resumed ${k.name}'s streak!`
+                            );
+                          } else {
+                            setPauseModalTarget(k.id);
+                          }
+                        }}
+                        className={`ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                          k.activePause
+                            ? "bg-sky-400 border-sky-300 text-slate-950"
+                            : "border-sky-400/35 bg-sky-500/15 hover:bg-sky-500/30 text-sky-100"
+                        }`}
+                        title={
+                          k.activePause
+                            ? `Resume ${k.name}'s frozen streak`
+                            : `Pause / freeze streak for ${k.name}`
+                        }
+                      >
+                        <Snowflake className="w-3.5 h-3.5" />
+                        {k.activePause ? "Resume" : "Pause / Freeze"}
                       </button>
                       <button
                         disabled={busy}
@@ -3509,6 +3624,18 @@ export default function ParentDashboard() {
           />
         )}
       </Modal>
+
+      {pauseModalTarget !== null && (
+        <StreakPauseModal
+          key={String(pauseModalTarget)}
+          open
+          onClose={() => setPauseModalTarget(null)}
+          kids={kids}
+          initialTarget={pauseModalTarget}
+          onCreated={loadDashboard}
+          onSuccess={(text) => setBanner({ type: "success", text })}
+        />
+      )}
 
       {/* Phone Bottom Thumb Navigation Dock */}
       {isPhone && (

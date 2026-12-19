@@ -11,9 +11,12 @@ import {
   createQuestRequest,
   createRewardRequest,
   createScheduledKidReminder,
+  createStreakPauses,
   deleteKidCreditGoal,
+  deleteStreakPause,
   dismissKidReminder,
   EconomyError,
+  getActiveStreakPauseForKid,
   getDashboardVersionStamp,
   getFamilyWeeklyDigest,
   getHousehold,
@@ -29,6 +32,7 @@ import {
   getThreadMessages,
   getUnreadMessageSummary,
   isKidBonusMuted,
+  listStreakPausesForHousehold,
   logQuestCompletion,
   markThreadAsRead,
   parseEarlyBirdConfig,
@@ -51,6 +55,7 @@ import {
   upsertPushSubscription,
 } from "@/lib/push";
 import { seedStarterData } from "@/lib/seed";
+import { computeStreak, expandDateRangesToKeys } from "@/lib/time";
 import type { Household, Quest, Reward } from "@/db/types";
 
 async function setupTestContext(): Promise<{
@@ -1397,5 +1402,137 @@ describe("ChoreQuest Economy & Escrow", () => {
     await deleteKidCreditGoal(db, household.id, kid1, customGoal.id);
     const afterDel = await getKidCreditGoalsWithProgress(db, household, kid1.id, nowDec18);
     expect(afterDel).toHaveLength(3);
+  });
+
+  it("bridges streak across historical sick/vacation pauses and pauses daily streak bonus payout", async () => {
+    const { db, household, parentId, kid1Id, kid2Id } = await setupTestContext();
+
+    // Pure helper check: Mon completed, Tue-Wed frozen, Thu completed, Fri grace -> 2-day streak (NOT 4, NOT 1)
+    const expanded = expandDateRangesToKeys(
+      [{ start_day_key: "2026-12-15", end_day_key: "2026-12-18" }],
+      "2026-12-16"
+    );
+    expect(expanded).toEqual(["2026-12-15", "2026-12-16"]);
+    expect(
+      computeStreak(["2026-12-14", "2026-12-17"], "2026-12-18", [
+        "2026-12-15",
+        "2026-12-16",
+      ])
+    ).toBe(2);
+
+    // Without freeze, gap breaks the streak to 1
+    expect(computeStreak(["2026-12-14", "2026-12-17"], "2026-12-18", [])).toBe(1);
+
+    // Create a daily quest and seed completed logs on Dec 14 and Dec 17
+    const qRes = await db.run(
+      `INSERT INTO quests (
+         household_id, title, description, icon, category, credit_reward,
+         verification_mode, scope, cadence, max_per_period
+       ) VALUES (?, 'Brush Teeth', '', '🦷', 'HABIT', 10, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 2)`,
+      household.id
+    );
+    const questId = qRes.lastInsertRowid;
+    await db.run(
+      `INSERT INTO quest_logs (household_id, quest_id, kid_id, period_key, status, credits_awarded)
+       VALUES (?, ?, ?, '2026-12-14', 'CREDITED', 10), (?, ?, ?, '2026-12-17', 'CREDITED', 10)`,
+      household.id,
+      questId,
+      kid1Id,
+      household.id,
+      questId,
+      kid1Id
+    );
+
+    // Pause validation rejects end < start and > 60 days
+    await expect(
+      createStreakPauses(db, household, parentId, {
+        kidId: kid1Id,
+        startDayKey: "2026-12-20",
+        endDayKey: "2026-12-18",
+        reason: "SICK",
+      })
+    ).rejects.toThrow(/after start date/i);
+    await expect(
+      createStreakPauses(db, household, parentId, {
+        kidId: kid1Id,
+        startDayKey: "2026-10-01",
+        endDayKey: "2026-12-18",
+        reason: "VACATION",
+      })
+    ).rejects.toThrow(/60 days/i);
+
+    // Parent freezes Tue-Wed (Dec 15-16) for kid1 -> historical gap bridged permanently!
+    const createdHistorical = await createStreakPauses(db, household, parentId, {
+      kidId: kid1Id,
+      startDayKey: "2026-12-15",
+      endDayKey: "2026-12-16",
+      reason: "SICK",
+      note: "Fever rest days",
+    });
+    expect(createdHistorical).toHaveLength(1);
+
+    const dec18 = new Date("2026-12-18T12:00:00+05:30");
+    const walletDec18 = await getKidWallet(db, kid1Id, household, dec18);
+    expect(walletDec18.streak_days).toBe(2);
+    expect(walletDec18.is_streak_frozen).toBe(false);
+
+    // Active vacation pause covering ALL kids on Dec 18..Dec 20
+    const familyPauses = await createStreakPauses(db, household, parentId, {
+      kidId: "ALL",
+      startDayKey: "2026-12-18",
+      endDayKey: "2026-12-20",
+      reason: "VACATION",
+      note: "Goa trip",
+    });
+    expect(familyPauses).toHaveLength(2);
+
+    const active = await getActiveStreakPauseForKid(
+      db,
+      household.id,
+      kid1Id,
+      "2026-12-18"
+    );
+    expect(active?.reason).toBe("VACATION");
+
+    const frozenWallet = await getKidWallet(db, kid1Id, household, dec18);
+    expect(frozenWallet.is_streak_frozen).toBe(true);
+    expect(frozenWallet.streak_days).toBe(2);
+
+    // Daily free streak bonus payout is paused during active freeze!
+    const payoutWhilePaused = await awardDailyStreakBonusIfEligible(
+      db,
+      household,
+      kid1Id,
+      dec18
+    );
+    expect(payoutWhilePaused).toBeNull();
+
+    // Resume kid1 early -> no longer frozen, payout works immediately
+    const kid1VacPause = familyPauses.find((p) => p.kid_id === kid1Id)!;
+    await deleteStreakPause(db, household.id, kid1VacPause.id);
+    const activeAfterResume = await getActiveStreakPauseForKid(
+      db,
+      household.id,
+      kid1Id,
+      "2026-12-18"
+    );
+    expect(activeAfterResume).toBeNull();
+
+    const payoutAfterResume = await awardDailyStreakBonusIfEligible(
+      db,
+      household,
+      kid1Id,
+      dec18
+    );
+    expect(payoutAfterResume?.credits).toBe(2);
+
+    // kid2's vacation pause is still listed
+    const remaining = await listStreakPausesForHousehold(
+      db,
+      household.id,
+      "2026-12-18"
+    );
+    expect(remaining.some((p) => p.kid_id === kid2Id)).toBe(true);
+    expect(remaining.some((p) => p.kid_id === kid1Id)).toBe(false);
   });
 });

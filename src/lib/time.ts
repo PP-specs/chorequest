@@ -52,17 +52,67 @@ export function shiftDateKey(dateKey: string, deltaDays: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
-export function computeStreak(completedDateKeys: string[], todayKey: string): number {
-  const set = new Set(completedDateKeys.filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)));
-  if (set.size === 0) return 0;
+export function expandDateRangesToKeys(
+  ranges: { start_day_key: string; end_day_key: string }[],
+  upToDayKey?: string,
+  maxDaysPerRange: number = 180
+): string[] {
+  const result = new Set<string>();
+  for (const r of ranges) {
+    if (!isValidDateKey(r.start_day_key) || !isValidDateKey(r.end_day_key)) {
+      continue;
+    }
+    if (r.end_day_key < r.start_day_key) continue;
+    const effectiveEnd =
+      upToDayKey && isValidDateKey(upToDayKey) && upToDayKey < r.end_day_key
+        ? upToDayKey
+        : r.end_day_key;
+    if (effectiveEnd < r.start_day_key) continue;
 
-  let cursor = set.has(todayKey) ? todayKey : shiftDateKey(todayKey, -1);
-  if (!set.has(cursor)) return 0;
+    let cursor = r.start_day_key;
+    let count = 0;
+    while (cursor <= effectiveEnd && count < maxDaysPerRange) {
+      result.add(cursor);
+      cursor = shiftDateKey(cursor, 1);
+      count += 1;
+    }
+  }
+  return Array.from(result);
+}
+
+export function computeStreak(
+  completedDateKeys: string[],
+  todayKey: string,
+  frozenDateKeys: string[] = []
+): number {
+  const completed = new Set(
+    completedDateKeys.filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+  );
+  if (completed.size === 0) return 0;
+
+  const frozen = new Set(
+    frozenDateKeys.filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+  );
+
+  // If today is completed or frozen, start walking backward from today.
+  // Otherwise give today grace (walk backward from yesterday).
+  let cursor =
+    completed.has(todayKey) || frozen.has(todayKey)
+      ? todayKey
+      : shiftDateKey(todayKey, -1);
+
+  if (!completed.has(cursor) && !frozen.has(cursor)) return 0;
 
   let streak = 0;
-  while (set.has(cursor)) {
-    streak += 1;
+  let steps = 0;
+  while (steps < 3650) {
+    if (completed.has(cursor)) {
+      streak += 1;
+    } else if (!frozen.has(cursor)) {
+      break;
+    }
     cursor = shiftDateKey(cursor, -1);
+    steps += 1;
   }
   return streak;
 }

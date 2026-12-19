@@ -10,6 +10,7 @@ import {
 } from "@/lib/api-helpers";
 import {
   awardDailyStreakBonusIfEligible,
+  getActiveStreakPauseForKid,
   getDashboardVersionStamp,
   getFamilyWeeklyDigest,
   getHouseholdReminders,
@@ -20,10 +21,12 @@ import {
   getQuestsForKid,
   getUnreadMessageSummary,
   isKidBonusMuted,
+  listStreakPausesForHousehold,
   rollExpiredRecurringReminders,
   toPhotoUrlReferences,
   toPublicProfile,
 } from "@/lib/economy";
+import { getLocalDateKey } from "@/lib/time";
 import { dispatchDueRemindersForHousehold } from "@/lib/reminders";
 import { getPasskeysForProfile } from "@/lib/webauthn";
 import type {
@@ -113,6 +116,8 @@ export async function GET(req: Request) {
       })
       .map(toPublicProfile);
 
+    const todayKey = getLocalDateKey(household.timezone);
+
     if (profile.role === "KID") {
       const [
         wallet,
@@ -125,6 +130,7 @@ export async function GET(req: Request) {
         ledger,
         reminders,
         creditGoals,
+        activePause,
       ] = await Promise.all([
         getKidWallet(db, profile.id, household),
         getQuestsForKid(db, household, profile.id),
@@ -180,6 +186,7 @@ export async function GET(req: Request) {
         ),
         getKidReminders(db, household.id, profile.id),
         getKidCreditGoalsWithProgress(db, household, profile.id),
+        getActiveStreakPauseForKid(db, household.id, profile.id, todayKey),
       ]);
       const weeklyDigest = (
         await getFamilyWeeklyDigest(db, household, [profile])
@@ -195,6 +202,7 @@ export async function GET(req: Request) {
         dailyStreakBonus,
         weeklyDigest,
         creditGoals,
+        activePause,
         wallet,
         quests,
         rewards,
@@ -230,11 +238,18 @@ export async function GET(req: Request) {
       ledger,
       reminders,
       passkeys,
+      streakPauses,
     ] = await Promise.all([
       Promise.all(
         kidProfiles.map(async (k) => ({
           ...toPublicProfile(k),
           is_bonus_muted: isKidBonusMuted(k),
+          activePause: await getActiveStreakPauseForKid(
+            db,
+            household.id,
+            k.id,
+            todayKey
+          ),
           wallet: await getKidWallet(db, k.id, household),
         }))
       ),
@@ -314,6 +329,7 @@ export async function GET(req: Request) {
       ),
       getHouseholdReminders(db, household.id),
       getPasskeysForProfile(db, household.id, profile.id),
+      listStreakPausesForHousehold(db, household.id, todayKey),
     ]);
     const weeklyDigest = await getFamilyWeeklyDigest(
       db,
@@ -342,6 +358,7 @@ export async function GET(req: Request) {
       reminders,
       weeklyDigest,
       passkeys,
+      streakPauses,
       recentLogs: recentLogs.map((row) => ({
         ...row,
         photos_json: toPhotoUrlReferences("quest-log", row.id, row.photos_json),

@@ -17,6 +17,7 @@ import type {
   Redemption,
   Reward,
   RewardRequest,
+  StreakPause,
   UnreadMessageSummary,
 } from "@/db/types";
 
@@ -57,6 +58,7 @@ export interface KidDashboardData {
   } | null;
   weeklyDigest?: KidWeeklyDigest;
   creditGoals?: KidCreditGoalWithProgress[];
+  activePause?: StreakPause | null;
   wallet: KidWallet;
   quests: QuestWithProgress[];
   rewards: Reward[];
@@ -82,7 +84,12 @@ export interface ParentDashboardData {
   profile: PublicProfile;
   primaryProfile: PublicProfile | null;
   parents: PublicProfile[];
-  kids: (PublicProfile & { is_bonus_muted: boolean; wallet: KidWallet })[];
+  kids: (PublicProfile & {
+    is_bonus_muted: boolean;
+    activePause?: StreakPause | null;
+    wallet: KidWallet;
+  })[];
+  streakPauses?: (StreakPause & { kid_name: string; kid_avatar: string })[];
   quests: (Quest & { assigned_kid_name: string | null })[];
   pendingLogs: (QuestLog & {
     quest_title: string;

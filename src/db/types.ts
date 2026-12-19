@@ -266,6 +266,7 @@ export interface KidWallet {
   saved_money_minor: number;
   escrow_money_minor: number;
   streak_days: number;
+  is_streak_frozen?: boolean;
 }
 
 export interface KidWeeklyDigest {
@@ -328,6 +329,20 @@ export interface KidCreditGoalWithProgress extends KidCreditGoal {
   window_start_day: string;
   window_end_day: string;
   days_remaining: number;
+}
+
+export type StreakPauseReason = "SICK" | "VACATION" | "EXAM" | "OTHER";
+
+export interface StreakPause {
+  id: number;
+  household_id: number;
+  kid_id: number;
+  start_day_key: string;
+  end_day_key: string;
+  reason: StreakPauseReason;
+  note: string;
+  created_by_parent_id: number | null;
+  created_at: string;
 }
 
 export interface PushSubscriptionRecord {

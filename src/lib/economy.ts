@@ -27,6 +27,8 @@ import type {
   ReminderRepeatRule,
   Reward,
   RewardRequest,
+  StreakPause,
+  StreakPauseReason,
   UnreadMessageSummary,
   VerificationMode,
 } from "@/db/types";
@@ -35,6 +37,7 @@ import {
   computeNextRecurrence,
   computeStreak,
   diffDateKeysDays,
+  expandDateRangesToKeys,
   getCreditGoalDateRange,
   getLocalClockHHMM,
   getLocalDateKey,
@@ -185,22 +188,36 @@ export async function getKidWallet(
     lifetime_earned: 0,
   };
 
-  const dailyRows = await db.all<{ period_key: string }>(
-    `SELECT DISTINCT ql.period_key
-     FROM quest_logs ql
-     JOIN quests q ON q.id = ql.quest_id
-     WHERE ql.kid_id = ?
-       AND ql.household_id = ?
-       AND ql.status = 'CREDITED'
-       AND q.cadence = 'DAILY'`,
-    kidId,
-    household.id
-  );
+  const [dailyRows, pauseRows] = await Promise.all([
+    db.all<{ period_key: string }>(
+      `SELECT DISTINCT ql.period_key
+       FROM quest_logs ql
+       JOIN quests q ON q.id = ql.quest_id
+       WHERE ql.kid_id = ?
+         AND ql.household_id = ?
+         AND ql.status = 'CREDITED'
+         AND q.cadence = 'DAILY'`,
+      kidId,
+      household.id
+    ),
+    db.all<{ start_day_key: string; end_day_key: string }>(
+      `SELECT start_day_key, end_day_key
+       FROM streak_pauses
+       WHERE kid_id = ? AND household_id = ?`,
+      kidId,
+      household.id
+    ),
+  ]);
 
   const todayKey = getLocalDateKey(household.timezone, now);
+  const frozenKeys = expandDateRangesToKeys(pauseRows, todayKey);
+  const is_streak_frozen = pauseRows.some(
+    (p) => p.start_day_key <= todayKey && todayKey <= p.end_day_key
+  );
   const streak_days = computeStreak(
     dailyRows.map((r) => r.period_key),
-    todayKey
+    todayKey,
+    frozenKeys
   );
 
   const saved_credits = totals.available_credits;
@@ -233,12 +250,14 @@ export async function getKidWallet(
       household.rate_money_minor
     ),
     streak_days,
+    is_streak_frozen,
   };
 }
 
 /**
  * Automatically grants `min(streak_days, 30)` free credits once per local day
  * when a kid has an active daily streak (`streak_days >= 1`).
+ * Paused while the kid is inside an active Sick Day / Vacation streak freeze.
  */
 export async function awardDailyStreakBonusIfEligible(
   db: DbExecutor,
@@ -247,7 +266,7 @@ export async function awardDailyStreakBonusIfEligible(
   now: Date = new Date()
 ): Promise<{ credits: number; streakDays: number; dayKey: string } | null> {
   const wallet = await getKidWallet(db, kidId, household, now);
-  if (wallet.streak_days <= 0) return null;
+  if (wallet.streak_days <= 0 || wallet.is_streak_frozen) return null;
 
   const dayKey = getLocalDateKey(household.timezone, now);
   const bonusCredits = Math.min(wallet.streak_days, 30);
@@ -2684,6 +2703,7 @@ export async function getDashboardVersionStamp(
     reads_sig: number;
     rem_sig: string;
     goals_sig: string;
+    pauses_sig: string;
     streak_sig: number;
     pk_sig: string;
   }>(
@@ -2701,6 +2721,7 @@ export async function getDashboardVersionStamp(
       (SELECT COALESCE(SUM(last_read_message_id),0) FROM message_reads WHERE profile_id = ?) AS reads_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(remind_at),'') || ':' || COALESCE(MAX(dismissed_at),'') || ':' || COALESCE(MAX(push_sent_at),'') || ':' || COALESCE(SUM(CASE WHEN dismissed_at IS NULL AND push_sent_at IS NULL AND remind_at != '' AND remind_at <= ? THEN 1 ELSE 0 END), 0) || ':' || COALESCE(SUM(CASE WHEN dismissed_at IS NULL AND repeat_rule != 'NONE' AND event_at IS NOT NULL AND event_at <= ? THEN 1 ELSE 0 END), 0) FROM kid_reminders WHERE household_id = ?) AS rem_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM kid_credit_goals WHERE household_id = ?) AS goals_sig,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(end_day_key),'') FROM streak_pauses WHERE household_id = ?) AS pauses_sig,
       (SELECT COUNT(*) FROM streak_bonus_claims WHERE household_id = ? AND day_key = ?) AS streak_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(last_used_at), '') FROM passkey_credentials WHERE household_id = ? AND profile_id = ?) AS pk_sig`,
     household.id,
@@ -2716,6 +2737,7 @@ export async function getDashboardVersionStamp(
     profile.id,
     now.toISOString(),
     new Date(now.getTime() - 2 * 3600_000).toISOString(),
+    household.id,
     household.id,
     household.id,
     household.id,
@@ -2751,6 +2773,7 @@ export async function getDashboardVersionStamp(
     agg?.reads_sig ?? 0,
     agg?.rem_sig ?? "",
     agg?.goals_sig ?? "",
+    agg?.pauses_sig ?? "",
     agg?.streak_sig ?? 0,
     agg?.pk_sig ?? "",
   ].join("|");
@@ -2815,4 +2838,149 @@ export async function getSessionVersionStamp(
   ].join("|");
 
   return crypto.createHash("sha1").update(raw).digest("base64url").slice(0, 16);
+}
+
+const VALID_PAUSE_REASONS: StreakPauseReason[] = [
+  "SICK",
+  "VACATION",
+  "EXAM",
+  "OTHER",
+];
+
+export async function getActiveStreakPauseForKid(
+  db: DbExecutor,
+  householdId: number,
+  kidId: number,
+  dayKey: string
+): Promise<StreakPause | null> {
+  const row = await db.get<StreakPause>(
+    `SELECT *
+     FROM streak_pauses
+     WHERE household_id = ? AND kid_id = ?
+       AND start_day_key <= ? AND end_day_key >= ?
+     ORDER BY end_day_key DESC, id DESC
+     LIMIT 1`,
+    householdId,
+    kidId,
+    dayKey,
+    dayKey
+  );
+  return row ?? null;
+}
+
+export async function listStreakPausesForHousehold(
+  db: DbExecutor,
+  householdId: number,
+  todayKey: string
+): Promise<(StreakPause & { kid_name: string; kid_avatar: string })[]> {
+  return db.all<StreakPause & { kid_name: string; kid_avatar: string }>(
+    `SELECT sp.*, p.name AS kid_name, p.avatar_emoji AS kid_avatar
+     FROM streak_pauses sp
+     JOIN profiles p ON p.id = sp.kid_id
+     WHERE sp.household_id = ? AND sp.end_day_key >= ?
+     ORDER BY sp.start_day_key ASC, sp.id DESC`,
+    householdId,
+    todayKey
+  );
+}
+
+export async function createStreakPauses(
+  db: DbExecutor,
+  household: Household,
+  parentId: number,
+  input: {
+    kidId: number | "ALL";
+    startDayKey: string;
+    endDayKey: string;
+    reason: StreakPauseReason;
+    note?: string;
+  }
+): Promise<StreakPause[]> {
+  const startDayKey = String(input.startDayKey || "").trim();
+  const endDayKey = String(input.endDayKey || "").trim();
+  const reason = String(input.reason || "SICK").toUpperCase() as StreakPauseReason;
+  const note = String(input.note || "").trim().slice(0, 120);
+
+  if (!VALID_PAUSE_REASONS.includes(reason)) {
+    throw new EconomyError("Invalid pause reason", 400);
+  }
+  if (!isValidDateKey(startDayKey) || !isValidDateKey(endDayKey)) {
+    throw new EconomyError("Please choose valid start and end dates", 400);
+  }
+  if (endDayKey < startDayKey) {
+    throw new EconomyError("End date must be on or after start date", 400);
+  }
+  const spanDays = diffDateKeysDays(startDayKey, endDayKey) + 1;
+  if (spanDays > 60) {
+    throw new EconomyError("A pause can be at most 60 days long", 400);
+  }
+
+  let targetKidIds: number[] = [];
+  if (input.kidId === "ALL") {
+    const kids = await db.all<{ id: number }>(
+      "SELECT id FROM profiles WHERE household_id = ? AND role = 'KID' ORDER BY id ASC",
+      household.id
+    );
+    targetKidIds = kids.map((k) => k.id);
+    if (targetKidIds.length === 0) {
+      throw new EconomyError("No kid profiles found to pause", 400);
+    }
+  } else {
+    const numericId = Number(input.kidId);
+    const kid = await getProfileById(db, household.id, numericId);
+    if (!kid || kid.role !== "KID") {
+      throw new EconomyError("Kid profile not found", 404);
+    }
+    targetKidIds = [kid.id];
+  }
+
+  return withTransaction(db, async (tx) => {
+    const created: StreakPause[] = [];
+    for (const kidId of targetKidIds) {
+      // Remove any completely identical/subsumed overlap inside the new window
+      await tx.run(
+        `DELETE FROM streak_pauses
+         WHERE household_id = ? AND kid_id = ?
+           AND start_day_key >= ? AND end_day_key <= ?`,
+        household.id,
+        kidId,
+        startDayKey,
+        endDayKey
+      );
+      const res = await tx.run(
+        `INSERT INTO streak_pauses (
+           household_id, kid_id, start_day_key, end_day_key, reason, note, created_by_parent_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        household.id,
+        kidId,
+        startDayKey,
+        endDayKey,
+        reason,
+        note,
+        parentId
+      );
+      const row = await tx.get<StreakPause>(
+        "SELECT * FROM streak_pauses WHERE id = ?",
+        res.lastInsertRowid
+      );
+      if (row) created.push(row);
+    }
+    return created;
+  });
+}
+
+export async function deleteStreakPause(
+  db: DbExecutor,
+  householdId: number,
+  pauseId: number
+): Promise<boolean> {
+  const res = await db.run(
+    "DELETE FROM streak_pauses WHERE id = ? AND household_id = ?",
+    pauseId,
+    householdId
+  );
+  if (res.rowsAffected === 0) {
+    throw new EconomyError("Pause not found", 404);
+  }
+  return true;
 }

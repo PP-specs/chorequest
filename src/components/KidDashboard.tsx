@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowUp,
+  BarChart3,
   BellRing,
   Camera,
   CheckCircle2,
@@ -24,10 +25,13 @@ import {
   Pencil,
   ShoppingBag,
   Smartphone,
+  Snowflake,
   Sparkles,
   Sunrise,
   Trash2,
+  Trophy,
   VolumeX,
+  Wallet,
   XCircle,
 } from "lucide-react";
 import CustomIconPicker from "@/components/CustomIconPicker";
@@ -70,7 +74,14 @@ import type {
   UnreadMessageSummary,
 } from "@/db/types";
 
-type Tab = "quests" | "shop" | "messages" | "purchases";
+type Tab = "quests" | "stats" | "shop" | "messages" | "purchases";
+
+const PAUSE_REASON_LABELS: Record<string, string> = {
+  SICK: "Sick Day",
+  VACATION: "Vacation",
+  EXAM: "Exams / Study",
+  OTHER: "Family Break",
+};
 
 const SUGGEST_ICONS = ["📚", "🧹", "🛏️", "🪴", "🦷", "🛁", "💧", "🐶", "🎹", "⭐"];
 const REWARD_REQUEST_ICONS = ["🎁", "🎮", "🍕", "🍦", "🚲", "🎬", "🎨", "🧸", "🎧", "⚽"];
@@ -111,7 +122,13 @@ export default function KidDashboard() {
     let active = true;
     const params = new URLSearchParams(window.location.search);
     const t = params.get("tab");
-    if (t === "quests" || t === "shop" || t === "messages" || t === "purchases") {
+    if (
+      t === "quests" ||
+      t === "stats" ||
+      t === "shop" ||
+      t === "messages" ||
+      t === "purchases"
+    ) {
       queueMicrotask(() => {
         if (active) setTab(t);
       });
@@ -1480,73 +1497,9 @@ export default function KidDashboard() {
                   />
                 </div>
               )}
-
-              {!isPhone && (
-                <div className="grid grid-cols-2 gap-3 max-w-md mx-auto md:mx-0">
-                  <div className="rounded-2xl bg-slate-950/60 p-3.5 sm:p-4 border border-white/10">
-                    <div className="text-xs text-slate-300 flex items-center gap-1">
-                      <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                      In Escrow
-                    </div>
-                    <div className="text-2xl font-bold mt-1 tabular-nums text-white">
-                      {wallet.escrow_credits}
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5 leading-tight">
-                      Deducted when ticked Received
-                    </div>
-                  </div>
-
-                  <div className="rounded-2xl bg-slate-950/60 p-3.5 sm:p-4 border border-white/10">
-                    <div className="text-xs text-slate-300 flex items-center gap-1">
-                      <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                      Daily Streak
-                    </div>
-                    <div className="text-2xl font-bold mt-1 tabular-nums text-white">
-                      {wallet.streak_days}{" "}
-                      <span className="text-sm font-semibold text-slate-300">
-                        {wallet.streak_days === 1 ? "day" : "days"}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5 leading-tight tabular-nums">
-                      Earned total: {wallet.lifetime_earned}
-                    </div>
-                  </div>
-                </div>
-              )}
             </div>
 
-            {isPhone ? (
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-2xl bg-slate-950/60 p-3 border border-white/10">
-                  <div className="text-[11px] text-slate-300 flex items-center gap-1">
-                    <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    In Escrow
-                  </div>
-                  <div className="text-xl font-bold mt-0.5 tabular-nums text-white">
-                    {wallet.escrow_credits}
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
-                    On receipt tick
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-slate-950/60 p-3 border border-white/10">
-                  <div className="text-[11px] text-slate-300 flex items-center gap-1">
-                    <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                    Daily Streak
-                  </div>
-                  <div className="text-xl font-bold mt-0.5 tabular-nums text-white">
-                    {wallet.streak_days}{" "}
-                    <span className="text-xs font-semibold text-slate-300">
-                      {wallet.streak_days === 1 ? "day" : "days"}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5 leading-tight tabular-nums">
-                    Earned: {wallet.lifetime_earned}
-                  </div>
-                </div>
-              </div>
-            ) : (
+            {!isPhone && (
               <div className="flex items-center justify-center md:justify-end shrink-0">
                 <PiggyBank
                   credits={shownCredits}
@@ -1564,7 +1517,17 @@ export default function KidDashboard() {
               </div>
             )}
           </div>
-          <div className="mt-4">
+          <div className="mt-4 space-y-2.5">
+            {data.activePause && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-300/35 text-xs font-bold text-sky-100 max-w-full">
+                <Snowflake className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                <span className="truncate">
+                  Streak Frozen ·{" "}
+                  {PAUSE_REASON_LABELS[data.activePause.reason] ?? "Paused"} until{" "}
+                  {data.activePause.end_day_key}
+                </span>
+              </div>
+            )}
             <SavingsLockControl
               spendableCredits={wallet.available_credits}
               lockedCredits={wallet.locked_credits}
@@ -1575,6 +1538,13 @@ export default function KidDashboard() {
           </div>
         </section>
 
+        <CreditGoalsCard
+          goals={data.creditGoals || []}
+          onRefresh={loadDashboard}
+          onSuccess={(text) => setBanner({ type: "success", text })}
+          onError={(text) => setBanner({ type: "error", text })}
+        />
+
         <NotificationManager
           profileId={profile.id}
           profileName={profile.name}
@@ -1584,6 +1554,23 @@ export default function KidDashboard() {
           popups={popups}
           onDismissPopup={dismissPopup}
         />
+
+        {data.activePause && (
+          <div className="rounded-2xl bg-sky-500/15 border border-sky-400/30 px-4 py-3 text-xs sm:text-sm text-sky-100 flex items-center gap-2.5">
+            <Snowflake className="w-4 h-4 text-sky-300 shrink-0" />
+            <span>
+              <strong>
+                {PAUSE_REASON_LABELS[data.activePause.reason] ?? "Pause"} mode is
+                active
+              </strong>{" "}
+              (until {data.activePause.end_day_key}). Your{" "}
+              <strong>{wallet.streak_days}-day streak</strong> is safely frozen and
+              won&rsquo;t reset. Daily free streak credits are paused until you&rsquo;re
+              back — quests are optional!
+              {data.activePause.note ? ` Note: "${data.activePause.note}"` : ""}
+            </span>
+          </div>
+        )}
 
         {isBonusMuted && (
           <div className="rounded-2xl bg-amber-500/15 border border-amber-400/30 px-4 py-3 text-xs sm:text-sm text-amber-100 flex items-center gap-2.5">
@@ -1713,6 +1700,20 @@ export default function KidDashboard() {
               >
                 <Sparkles className="w-4 h-4" />
                 Quests & Habits
+              </button>
+              <button
+                onClick={() => {
+                  playSound("tap");
+                  setTab("stats");
+                }}
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                  tab === "stats"
+                    ? "bg-indigo-500 text-white shadow-sm"
+                    : "text-slate-300 hover:bg-white/5"
+                }`}
+              >
+                <BarChart3 className="w-4 h-4" />
+                Stats
               </button>
               <button
                 onClick={() => {
@@ -1862,12 +1863,133 @@ export default function KidDashboard() {
               busyId={busyId}
               onComplete={openCheckInModal}
             />
-            <CreditGoalsCard
-              goals={data.creditGoals || []}
-              onRefresh={loadDashboard}
-              onSuccess={(text) => setBanner({ type: "success", text })}
-              onError={(text) => setBanner({ type: "error", text })}
-            />
+          </div>
+        )}
+
+        {/* Tab 2: Stats */}
+        {tab === "stats" && (
+          <div className="space-y-5 animate-fade-slide-up">
+            <section className="rounded-3xl border border-indigo-400/20 bg-slate-900/80 p-4 sm:p-5 space-y-4 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                    <BarChart3 className="w-5 h-5 text-indigo-300" />
+                    My Statistics
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Lifetime totals, savings breakdown, and streak status
+                  </p>
+                </div>
+                {data.activePause ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-500/20 border border-sky-300/35 text-[11px] font-bold text-sky-100">
+                    <Snowflake className="w-3.5 h-3.5 text-sky-300" />
+                    Streak Frozen until {data.activePause.end_day_key}
+                  </span>
+                ) : wallet.streak_days > 0 ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/25 text-[11px] font-bold text-amber-200">
+                    <Flame className="w-3 h-3 text-orange-400" />+
+                    {Math.min(wallet.streak_days, 30)}/day free streak
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-2xl bg-slate-950/65 p-3.5 sm:p-4 border border-amber-400/20">
+                  <div className="text-xs text-slate-300 flex items-center gap-1.5">
+                    <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    All-Time Earned
+                  </div>
+                  <div className="text-2xl font-extrabold mt-1.5 tabular-nums text-amber-300">
+                    {wallet.lifetime_earned}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Total credits earned
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-slate-950/65 p-3.5 sm:p-4 border border-white/10">
+                  <div className="text-xs text-slate-300 flex items-center gap-1.5">
+                    <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                    Daily Streak
+                  </div>
+                  <div className="text-2xl font-extrabold mt-1.5 tabular-nums text-white flex items-baseline gap-1.5">
+                    <span>{wallet.streak_days}</span>
+                    <span className="text-sm font-semibold text-slate-300">
+                      {wallet.streak_days === 1 ? "day" : "days"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    {data.activePause
+                      ? "Frozen — protected"
+                      : "Keep doing 1 daily habit!"}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-slate-950/65 p-3.5 sm:p-4 border border-white/10">
+                  <div className="text-xs text-slate-300 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    In Escrow
+                  </div>
+                  <div className="text-2xl font-extrabold mt-1.5 tabular-nums text-white">
+                    {wallet.escrow_credits}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Deducted when ticked Received
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-slate-950/65 p-3.5 sm:p-4 border border-white/10">
+                  <div className="text-xs text-slate-300 flex items-center gap-1.5">
+                    <Wallet className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    Total Saved
+                  </div>
+                  <div className="text-2xl font-extrabold mt-1.5 tabular-nums text-emerald-300">
+                    {wallet.saved_credits}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                    Worth{" "}
+                    {formatMoney(
+                      wallet.saved_money_minor,
+                      household.currency_symbol
+                    )}
+                    {wallet.locked_credits > 0
+                      ? ` · ${wallet.locked_credits} locked`
+                      : ""}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 pt-1">
+                <div className="rounded-2xl bg-slate-950/50 p-3 border border-white/10 text-center">
+                  <div className="text-lg font-extrabold text-white tabular-nums">
+                    {quests
+                      .filter((q) => q.cadence === "DAILY")
+                      .reduce((sum, q) => sum + q.completed_count, 0)}
+                  </div>
+                  <div className="text-[10px] sm:text-xs text-slate-400">
+                    Completed Today
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-slate-950/50 p-3 border border-white/10 text-center">
+                  <div className="text-lg font-extrabold text-white tabular-nums">
+                    {(data.creditGoals || []).filter((g) => g.is_completed).length} /{" "}
+                    {(data.creditGoals || []).length}
+                  </div>
+                  <div className="text-[10px] sm:text-xs text-slate-400">
+                    Goals Reached
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-slate-950/50 p-3 border border-white/10 text-center">
+                  <div className="text-lg font-extrabold text-white tabular-nums">
+                    {wallet.locked_credits}
+                  </div>
+                  <div className="text-[10px] sm:text-xs text-slate-400">
+                    Locked Credits
+                  </div>
+                </div>
+              </div>
+            </section>
+
             {data.weeklyDigest && (
               <KidWeeklyDigestCard digest={data.weeklyDigest} />
             )}
@@ -2827,11 +2949,12 @@ export default function KidDashboard() {
       {isPhone && (
         <nav
           aria-label="Kid navigation"
-          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18] [backface-visibility:hidden] border-t border-white/15 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-4 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18] [backface-visibility:hidden] border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
         >
           {(
             [
               { id: "quests", label: "Quests", Icon: Sparkles, badge: 0 },
+              { id: "stats", label: "Stats", Icon: BarChart3, badge: 0 },
               { id: "shop", label: "Shop", Icon: ShoppingBag, badge: 0 },
               {
                 id: "messages",
