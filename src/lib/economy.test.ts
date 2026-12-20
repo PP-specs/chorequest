@@ -1663,4 +1663,60 @@ describe("ChoreQuest Economy & Escrow", () => {
     );
     expect(summaryAfterReview.total).toBe(3);
   });
+
+  it("saves optional parent rejection explanation note without overwriting kid note", async () => {
+    const { db, household, parentId, kid1Id } = await setupTestContext();
+
+    const qRes = await db.run(
+      `INSERT INTO quests (
+         household_id, title, description, icon, category, credit_reward,
+         verification_mode, scope, cadence, max_per_period
+       ) VALUES (?, 'Fold Clothes', '', '🧺', 'CHORE', 20, 'PARENT_APPROVAL', 'PERSONAL', 'DAILY', 2)`,
+      household.id
+    );
+    const questId = qRes.lastInsertRowid;
+
+    const logWithKidNote = await db.run(
+      `INSERT INTO quest_logs (
+         household_id, quest_id, kid_id, period_key, status, credits_awarded, note
+       ) VALUES (?, ?, ?, '2026-12-20', 'PENDING_APPROVAL', 0, 'Finished folding!')`,
+      household.id,
+      questId,
+      kid1Id
+    );
+    const logWithoutParentNote = await db.run(
+      `INSERT INTO quest_logs (
+         household_id, quest_id, kid_id, period_key, status, credits_awarded, note
+       ) VALUES (?, ?, ?, '2026-12-20', 'PENDING_APPROVAL', 0, 'Second try')`,
+      household.id,
+      questId,
+      kid1Id
+    );
+
+    const rejectedWithReason = await reviewQuestLog(
+      db,
+      household,
+      logWithKidNote.lastInsertRowid,
+      parentId,
+      "REJECT",
+      undefined,
+      "  Photo was blurry, please send a clearer one  "
+    );
+    expect(rejectedWithReason.status).toBe("REJECTED");
+    expect(rejectedWithReason.note).toBe("Finished folding!");
+    expect(rejectedWithReason.parent_note).toBe(
+      "Photo was blurry, please send a clearer one"
+    );
+
+    const rejectedWithoutReason = await reviewQuestLog(
+      db,
+      household,
+      logWithoutParentNote.lastInsertRowid,
+      parentId,
+      "REJECT"
+    );
+    expect(rejectedWithoutReason.status).toBe("REJECTED");
+    expect(rejectedWithoutReason.note).toBe("Second try");
+    expect(rejectedWithoutReason.parent_note).toBeNull();
+  });
 });

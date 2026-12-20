@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS quest_logs (
   early_bird_awarded INTEGER NOT NULL DEFAULT 0,
   note TEXT,
   photos_json TEXT NOT NULL DEFAULT '[]',
+  parent_note TEXT,
   logged_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT,
   reviewed_at TEXT,
@@ -441,6 +442,9 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
   }
   if (!logCols.some((c) => c.name === "parent_reminded_at")) {
     await db.exec("ALTER TABLE quest_logs ADD COLUMN parent_reminded_at TEXT;");
+  }
+  if (!logCols.some((c) => c.name === "parent_note")) {
+    await db.exec("ALTER TABLE quest_logs ADD COLUMN parent_note TEXT;");
   }
 
   for (const tbl of ["bonus_requests", "quest_requests", "reward_requests"]) {

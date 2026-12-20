@@ -198,6 +198,8 @@ export default function ParentDashboard() {
   const [bonusAwardMap, setBonusAwardMap] = useState<Record<number, number>>({});
   const [partialLogId, setPartialLogId] = useState<number | null>(null);
   const [partialCreditsInput, setPartialCreditsInput] = useState<string>("");
+  const [rejectLogId, setRejectLogId] = useState<number | null>(null);
+  const [rejectNoteInput, setRejectNoteInput] = useState<string>("");
   const [suggestPriceMap, setSuggestPriceMap] = useState<Record<number, number>>(
     {}
   );
@@ -1405,6 +1407,7 @@ export default function ParentDashboard() {
                       const earlyBonus = l.early_bird_awarded || 0;
                       const maxAward = l.quest_credit_reward + earlyBonus;
                       const isPartialOpen = partialLogId === l.id;
+                      const isRejectOpen = rejectLogId === l.id;
                       const parsedPartial = Math.trunc(Number(partialCreditsInput));
                       const validPartial =
                         Number.isFinite(parsedPartial) &&
@@ -1486,6 +1489,7 @@ export default function ParentDashboard() {
                                 disabled={busy}
                                 onClick={() => {
                                   setPartialLogId(null);
+                                  setRejectLogId(null);
                                   void runAction(
                                     `/api/quest-logs/${l.id}/review`,
                                     "POST",
@@ -1508,6 +1512,7 @@ export default function ParentDashboard() {
                                     if (isPartialOpen) {
                                       setPartialLogId(null);
                                     } else {
+                                      setRejectLogId(null);
                                       setPartialLogId(l.id);
                                       setPartialCreditsInput(
                                         String(
@@ -1531,18 +1536,24 @@ export default function ParentDashboard() {
                                 </button>
                               )}
                               <button
+                                type="button"
                                 disabled={busy}
                                 onClick={() => {
+                                  playSound("tap");
                                   setPartialLogId(null);
-                                  void runAction(
-                                    `/api/quest-logs/${l.id}/review`,
-                                    "POST",
-                                    { action: "REJECT" },
-                                    `Rejected "${l.quest_title}"`
-                                  );
+                                  if (isRejectOpen) {
+                                    setRejectLogId(null);
+                                  } else {
+                                    setRejectLogId(l.id);
+                                    setRejectNoteInput("");
+                                  }
                                 }}
-                                className="ui-press min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 transition"
-                                title="Reject"
+                                className={`ui-press min-w-[40px] min-h-[40px] p-2 flex items-center justify-center rounded-xl transition ${
+                                  isRejectOpen
+                                    ? "bg-rose-500 text-white"
+                                    : "bg-rose-500/20 hover:bg-rose-500/30 text-rose-200"
+                                }`}
+                                title="Reject with optional note"
                                 aria-label="Reject quest"
                               >
                                 <X className="w-4 h-4" />
@@ -1613,6 +1624,82 @@ export default function ParentDashboard() {
                                   className="ui-press px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-xs font-extrabold"
                                 >
                                   Award +{validPartial ? parsedPartial : 0}
+                                </button>
+                              </div>
+                            </form>
+                          )}
+
+                          {isRejectOpen && (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                const trimmedNote = rejectNoteInput.trim();
+                                const ok = await runAction(
+                                  `/api/quest-logs/${l.id}/review`,
+                                  "POST",
+                                  {
+                                    action: "REJECT",
+                                    parentNote: trimmedNote || undefined,
+                                  },
+                                  trimmedNote
+                                    ? `Rejected "${l.quest_title}" (${trimmedNote})`
+                                    : `Rejected "${l.quest_title}"`
+                                );
+                                if (ok) {
+                                  setRejectLogId(null);
+                                  setRejectNoteInput("");
+                                }
+                              }}
+                              className="rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 space-y-2.5 animate-fade-slide-up"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <span className="text-[11px] font-bold text-rose-200">
+                                  Optional reason for rejecting:
+                                </span>
+                                <div className="flex flex-wrap gap-1">
+                                  {["Photo unclear", "Please re-do", "Not finished"].map(
+                                    (chip) => (
+                                      <button
+                                        key={chip}
+                                        type="button"
+                                        onClick={() => {
+                                          playSound("tap");
+                                          setRejectNoteInput(chip);
+                                        }}
+                                        className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-rose-100 transition"
+                                      >
+                                        {chip}
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                              <input
+                                type="text"
+                                maxLength={180}
+                                aria-label={`Rejection reason for ${l.quest_title}`}
+                                placeholder="e.g. Photo was blurry, please send a clearer one"
+                                value={rejectNoteInput}
+                                onChange={(e) => setRejectNoteInput(e.target.value)}
+                                className="w-full rounded-xl bg-slate-950 border border-rose-400/30 px-3 py-2 text-xs text-white placeholder:text-slate-400 focus:ring-2 focus:ring-rose-400 focus:outline-none"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectLogId(null);
+                                    setRejectNoteInput("");
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200 transition"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={busy}
+                                  className="px-3.5 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-xs font-bold text-white transition"
+                                >
+                                  Confirm Reject
                                 </button>
                               </div>
                             </form>
@@ -3140,6 +3227,11 @@ export default function ParentDashboard() {
                             {l.note && (
                               <p className="mt-1 text-xs text-slate-200 italic break-words">
                                 &ldquo;{l.note}&rdquo;
+                              </p>
+                            )}
+                            {l.parent_note && (
+                              <p className="mt-1 text-xs text-rose-200 bg-rose-500/10 border border-rose-400/20 rounded-lg px-2 py-1 break-words">
+                                Rejection note: {l.parent_note}
                               </p>
                             )}
                             <PhotoAttachments

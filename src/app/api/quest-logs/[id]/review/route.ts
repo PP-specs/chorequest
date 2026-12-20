@@ -20,6 +20,8 @@ export async function POST(
       rawCreditsAwarded !== undefined && rawCreditsAwarded !== null
         ? Number(rawCreditsAwarded)
         : undefined;
+    const parentNote =
+      typeof body?.parentNote === "string" ? body.parentNote : undefined;
 
     if (action !== "APPROVE" && action !== "REJECT" && action !== "REVOKE") {
       throw new EconomyError("Invalid review action", 400);
@@ -32,7 +34,8 @@ export async function POST(
       logId,
       ctx.profile.id,
       action,
-      creditsAwarded
+      creditsAwarded,
+      parentNote
     );
 
     if (action === "APPROVE" || action === "REJECT") {
@@ -51,7 +54,10 @@ export async function POST(
               ? `🌗 Partial Reward! +${log.credits_awarded}/${quest.credit_reward} Credits`
               : `✅ Quest Approved! +${log.credits_awarded} Credits`
             : `❌ Check-In Not Approved`,
-        body: quest?.title || "Quest check-in reviewed by parent",
+        body:
+          action === "REJECT" && log.parent_note
+            ? `${quest?.title || "Quest"} — "${log.parent_note}"`.slice(0, 180)
+            : quest?.title || "Quest check-in reviewed by parent",
         url: "/kid",
         tag: `quest-review-${log.id}`,
       });

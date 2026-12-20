@@ -98,6 +98,7 @@ export interface QuestLog {
   credits_awarded: number;
   early_bird_awarded: number;
   note: string | null;
+  parent_note?: string | null;
   photos_json: string;
   logged_at: string;
   completed_at: string | null;

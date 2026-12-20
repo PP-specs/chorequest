@@ -656,7 +656,8 @@ export async function reviewQuestLog(
   logId: number,
   parentId: number,
   action: "APPROVE" | "REJECT" | "REVOKE",
-  awardedCredits?: number
+  awardedCredits?: number,
+  parentNote?: string
 ): Promise<QuestLog> {
   return withTransaction(db, async (tx) => {
     const parent = await getProfileById(tx, household.id, parentId);
@@ -734,10 +735,14 @@ export async function reviewQuestLog(
       if (log.status !== "PENDING_APPROVAL") {
         throw new EconomyError("Only pending quests can be rejected", 409);
       }
+      const cleanedParentNote = parentNote
+        ? String(parentNote).trim().slice(0, 180) || null
+        : null;
       await tx.run(
         `UPDATE quest_logs
-         SET status = 'REJECTED', reviewed_at = ?, reviewed_by = ?
+         SET status = 'REJECTED', parent_note = ?, reviewed_at = ?, reviewed_by = ?
          WHERE id = ?`,
+        cleanedParentNote,
         nowIso,
         parentId,
         log.id

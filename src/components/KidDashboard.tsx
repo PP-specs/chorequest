@@ -406,6 +406,17 @@ export default function KidDashboard() {
             body: `${newlyCredited.quest_icon} ${newlyCredited.quest_title}`,
           });
         }
+        const newlyRejected = typed.recentLogs.find(
+          (l) => l.status === "REJECTED" && prev.pendingLogIds.has(l.id)
+        );
+        if (newlyRejected) {
+          pushPopup({
+            title: `❌ Check-In Not Approved`,
+            body: newlyRejected.parent_note
+              ? `${newlyRejected.quest_icon} ${newlyRejected.quest_title} — "${newlyRejected.parent_note}"`
+              : `${newlyRejected.quest_icon} ${newlyRejected.quest_title}`,
+          });
+        }
         const newlyCompletedGoal = (typed.creditGoals || []).find(
           (g) => g.is_completed && !prev.completedGoalIds.has(g.id)
         );
@@ -2444,6 +2455,11 @@ export default function KidDashboard() {
                             {l.note && (
                               <p className="mt-1 text-xs text-slate-200 italic break-words">
                                 &ldquo;{l.note}&rdquo;
+                              </p>
+                            )}
+                            {l.parent_note && (
+                              <p className="mt-1 text-xs text-rose-200 bg-rose-500/10 border border-rose-400/20 rounded-lg px-2 py-1 break-words">
+                                Parent note: {l.parent_note}
                               </p>
                             )}
                             <PhotoAttachments
