@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   ArrowUp,
+  ArrowUpDown,
   BarChart3,
   BellRing,
   Camera,
@@ -76,6 +77,67 @@ import type {
 } from "@/db/types";
 
 type Tab = "quests" | "stats" | "shop" | "messages" | "purchases";
+type QuestSortOption =
+  | "credits_asc"
+  | "credits_desc"
+  | "name_asc"
+  | "instant_first"
+  | "early_bird_first";
+type QuestStatusFilter = "all" | "todo" | "done";
+
+const QUEST_SORT_STORAGE_KEY = "chorequest_quest_sort";
+
+const QUEST_SORT_OPTIONS: { value: QuestSortOption; label: string }[] = [
+  { value: "credits_asc", label: "Credits: Low → High" },
+  { value: "credits_desc", label: "Credits: High → Low" },
+  { value: "name_asc", label: "Name: A → Z" },
+  { value: "instant_first", label: "Instant First" },
+  { value: "early_bird_first", label: "Early Bird First" },
+];
+
+function getQuestCompletionRank(q: QuestWithProgress): number {
+  if (q.can_complete) return 0;
+  if (q.pending_count > 0) return 1;
+  return 2;
+}
+
+function sortAndFilterQuests(
+  items: QuestWithProgress[],
+  sortBy: QuestSortOption,
+  statusFilter: QuestStatusFilter
+): QuestWithProgress[] {
+  const filtered =
+    statusFilter === "todo"
+      ? items.filter((q) => q.can_complete)
+      : statusFilter === "done"
+        ? items.filter((q) => !q.can_complete)
+        : items;
+
+  return [...filtered].sort((a, b) => {
+    // Always keep completed / blocked chores at the bottom of their subsection
+    const rankDiff = getQuestCompletionRank(a) - getQuestCompletionRank(b);
+    if (rankDiff !== 0) return rankDiff;
+
+    if (sortBy === "credits_desc") {
+      return b.credit_reward - a.credit_reward || a.title.localeCompare(b.title);
+    }
+    if (sortBy === "name_asc") {
+      return a.title.localeCompare(b.title) || a.credit_reward - b.credit_reward;
+    }
+    if (sortBy === "instant_first") {
+      const aInst = a.verification_mode === "AUTO_TRUST" ? 0 : 1;
+      const bInst = b.verification_mode === "AUTO_TRUST" ? 0 : 1;
+      return aInst - bInst || a.credit_reward - b.credit_reward || a.title.localeCompare(b.title);
+    }
+    if (sortBy === "early_bird_first") {
+      const aEb = a.early_bird_bonus > 0 ? 0 : 1;
+      const bEb = b.early_bird_bonus > 0 ? 0 : 1;
+      return aEb - bEb || b.early_bird_bonus - a.early_bird_bonus || a.credit_reward - b.credit_reward;
+    }
+    // Default: lowest to highest credit value
+    return a.credit_reward - b.credit_reward || a.title.localeCompare(b.title);
+  });
+}
 
 const PAUSE_REASON_LABELS: Record<string, string> = {
   SICK: "Sick Day",
@@ -94,6 +156,9 @@ export default function KidDashboard() {
   const [data, setData] = useState<KidDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>("quests");
+  const [questSort, setQuestSort] = useState<QuestSortOption>("credits_asc");
+  const [questStatusFilter, setQuestStatusFilter] =
+    useState<QuestStatusFilter>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{
     type: "success" | "error";
@@ -134,6 +199,22 @@ export default function KidDashboard() {
       queueMicrotask(() => {
         if (active) setTab(t);
       });
+    }
+    try {
+      const savedSort = window.localStorage.getItem(QUEST_SORT_STORAGE_KEY);
+      if (
+        savedSort === "credits_asc" ||
+        savedSort === "credits_desc" ||
+        savedSort === "name_asc" ||
+        savedSort === "instant_first" ||
+        savedSort === "early_bird_first"
+      ) {
+        queueMicrotask(() => {
+          if (active) setQuestSort(savedSort);
+        });
+      }
+    } catch {
+      // ignore storage errors
     }
     return () => {
       active = false;
@@ -1276,8 +1357,12 @@ export default function KidDashboard() {
     household.rate_money_minor
   );
 
-  const habits = quests.filter((q) => q.category === "HABIT");
-  const chores = quests.filter((q) => q.category === "CHORE");
+  const habitsRaw = quests.filter((q) => q.category === "HABIT");
+  const choresRaw = quests.filter((q) => q.category === "CHORE");
+  const habits = sortAndFilterQuests(habitsRaw, questSort, questStatusFilter);
+  const chores = sortAndFilterQuests(choresRaw, questSort, questStatusFilter);
+  const todoQuestCount = quests.filter((q) => q.can_complete).length;
+  const doneQuestCount = quests.filter((q) => !q.can_complete).length;
   const dailyQuests = quests.filter((q) => q.cadence === "DAILY");
   const dailyCompletedAny = dailyQuests.some(
     (q) => q.completed_count > 0 || q.pending_count > 0
@@ -1942,12 +2027,83 @@ export default function KidDashboard() {
                 />
               </section>
             )}
+            {/* Quest Sort & Status Filter Toolbar */}
+            {quests.length > 0 && (
+              <div className="rounded-2xl bg-slate-900/75 border border-white/10 p-2.5 sm:px-3.5 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
+                <div
+                  role="group"
+                  aria-label="Filter quests by status"
+                  className="inline-flex items-center gap-1 bg-slate-950/70 p-1 rounded-xl border border-white/10"
+                >
+                  {(
+                    [
+                      { id: "all", label: `All (${quests.length})` },
+                      { id: "todo", label: `To Do (${todoQuestCount})` },
+                      { id: "done", label: `Done (${doneQuestCount})` },
+                    ] as const
+                  ).map((opt) => {
+                    const active = questStatusFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          playSound("tap");
+                          setQuestStatusFilter(opt.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap ${
+                          active
+                            ? "bg-indigo-500 text-white shadow-xs"
+                            : "text-slate-300 hover:bg-white/5"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="hidden sm:inline">Sort:</span>
+                  <select
+                    aria-label="Sort quests"
+                    value={questSort}
+                    onChange={(e) => {
+                      const next = e.target.value as QuestSortOption;
+                      playSound("tap");
+                      setQuestSort(next);
+                      try {
+                        window.localStorage.setItem(QUEST_SORT_STORAGE_KEY, next);
+                      } catch {
+                        // ignore storage errors
+                      }
+                    }}
+                    className="rounded-xl bg-slate-950 border border-white/15 px-2.5 py-1.5 text-xs font-bold text-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                  >
+                    {QUEST_SORT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+
             <QuestSection
               title="Daily Habits"
               subtitle="Personal routines you do every day"
               quests={habits}
               busyId={busyId}
               onComplete={openCheckInModal}
+              emptyText={
+                questStatusFilter === "todo"
+                  ? "All daily habits are done!"
+                  : questStatusFilter === "done"
+                    ? "No completed habits yet today."
+                    : undefined
+              }
             />
             <QuestSection
               title="Household Chores"
@@ -1955,6 +2111,13 @@ export default function KidDashboard() {
               quests={chores}
               busyId={busyId}
               onComplete={openCheckInModal}
+              emptyText={
+                questStatusFilter === "todo"
+                  ? "All household chores are done!"
+                  : questStatusFilter === "done"
+                    ? "No completed chores yet today."
+                    : undefined
+              }
             />
           </div>
         )}
@@ -3111,12 +3274,14 @@ function QuestSection({
   quests,
   busyId,
   onComplete,
+  emptyText,
 }: {
   title: string;
   subtitle: string;
   quests: QuestWithProgress[];
   busyId: string | null;
   onComplete: (q: QuestWithProgress) => void;
+  emptyText?: string;
 }) {
   return (
     <section className="space-y-3">
@@ -3128,11 +3293,13 @@ function QuestSection({
         <div className="bg-slate-900/75 rounded-2xl border border-white/10 p-6 text-center space-y-1.5">
           <div className="text-2xl">✨</div>
           <p className="text-sm font-semibold text-slate-200">
-            No quests here yet
+            {emptyText ?? "No quests here yet"}
           </p>
-          <p className="text-xs text-slate-400">
-            Ask a parent to add one or tap &ldquo;Suggest Quest&rdquo; to pitch your own!
-          </p>
+          {!emptyText && (
+            <p className="text-xs text-slate-400">
+              Ask a parent to add one or tap &ldquo;Suggest Quest&rdquo; to pitch your own!
+            </p>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -3149,7 +3316,9 @@ function QuestSection({
                 className={`animate-card-enter rounded-3xl border p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-4 transition duration-200 backdrop-blur-md ${
                   q.can_complete
                     ? "bg-slate-900/75 border-white/10 shadow-lg hover:border-indigo-400/50 hover:bg-slate-900/90 hover:-translate-y-0.5"
-                    : "bg-slate-950/75 border-white/5"
+                    : q.pending_count > 0
+                      ? "bg-slate-950/75 border-amber-400/20 opacity-85"
+                      : "bg-slate-950/65 border-white/5 opacity-65"
                 }`}
               >
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
