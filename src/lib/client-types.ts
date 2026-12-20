@@ -8,6 +8,7 @@ import type {
   KidWeeklyDigest,
   LedgerEntry,
   MessageReactionSummary,
+  OverdueParentReviewSummary,
   PasskeyCredentialSummary,
   PublicProfile,
   Quest,
@@ -115,6 +116,7 @@ export interface ParentDashboardData {
   unreadMessages: UnreadMessageSummary;
   reminders: KidReminder[];
   weeklyDigest?: FamilyWeeklyDigest;
+  overdueReviews?: OverdueParentReviewSummary;
   passkeys: PasskeyCredentialSummary[];
   recentLogs: (QuestLog & {
     quest_title: string;

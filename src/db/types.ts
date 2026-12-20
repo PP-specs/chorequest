@@ -345,6 +345,25 @@ export interface StreakPause {
   created_at: string;
 }
 
+export interface OverdueParentReviewItem {
+  id: number;
+  kind: "QUEST_CHECKIN" | "BONUS_REQUEST" | "QUEST_IDEA" | "REWARD_IDEA";
+  kid_name: string;
+  title: string;
+  detail: string;
+  submitted_at: string;
+  hours_waiting: number;
+}
+
+export interface OverdueParentReviewSummary {
+  questCheckIns: OverdueParentReviewItem[];
+  bonusRequests: OverdueParentReviewItem[];
+  questIdeas: OverdueParentReviewItem[];
+  rewardIdeas: OverdueParentReviewItem[];
+  total: number;
+  summaryText: string;
+}
+
 export interface PushSubscriptionRecord {
   id: number;
   household_id: number;

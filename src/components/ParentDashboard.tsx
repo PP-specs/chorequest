@@ -120,6 +120,7 @@ export default function ParentDashboard() {
     questReqIds: Set<number>;
     rewardReqIds: Set<number>;
     redemptionIds: Set<number>;
+    overdueTotal: number;
   } | null>(null);
 
   useEffect(() => {
@@ -342,6 +343,20 @@ export default function ParentDashboard() {
             onAction: () => setTab("queue"),
           });
         }
+        if (
+          typed.overdueReviews &&
+          typed.overdueReviews.total > 0 &&
+          typed.overdueReviews.total > prev.overdueTotal
+        ) {
+          pushPopup({
+            title: `⏰ ${typed.overdueReviews.total} ${
+              typed.overdueReviews.total === 1 ? "item" : "items"
+            } waiting 5h+ for review`,
+            body: typed.overdueReviews.summaryText.slice(0, 140),
+            actionLabel: "Review Now",
+            onAction: () => setTab("queue"),
+          });
+        }
       }
 
       prevSnapshotRef.current = {
@@ -351,6 +366,7 @@ export default function ParentDashboard() {
         questReqIds: nextQuestReqIds,
         rewardReqIds: nextRewardReqIds,
         redemptionIds: nextRedemptionIds,
+        overdueTotal: typed.overdueReviews?.total ?? 0,
       };
     },
     [pushPopup]
@@ -984,6 +1000,19 @@ export default function ParentDashboard() {
     pendingBonusRequests.length +
     pendingQuestRequests.length +
     pendingRewardRequests.length;
+  const overdueReviews = data.overdueReviews;
+  const overdueLogHours = new Map(
+    (overdueReviews?.questCheckIns ?? []).map((i) => [i.id, i.hours_waiting])
+  );
+  const overdueBonusHours = new Map(
+    (overdueReviews?.bonusRequests ?? []).map((i) => [i.id, i.hours_waiting])
+  );
+  const overdueQuestIdeaHours = new Map(
+    (overdueReviews?.questIdeas ?? []).map((i) => [i.id, i.hours_waiting])
+  );
+  const overdueRewardIdeaHours = new Map(
+    (overdueReviews?.rewardIdeas ?? []).map((i) => [i.id, i.hours_waiting])
+  );
 
   return (
     <div
@@ -1212,6 +1241,23 @@ export default function ParentDashboard() {
         {/* Tab 1: Action Queue */}
         {tab === "queue" && (
           <div className="space-y-6 animate-fade-slide-up">
+            {overdueReviews && overdueReviews.total > 0 && (
+              <section className="rounded-3xl border border-amber-400/40 bg-amber-500/12 p-4 sm:p-5 space-y-2.5 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm sm:text-base font-extrabold text-amber-200 flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+                    5h+ Overdue Review Reminder ({overdueReviews.total})
+                  </h2>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/35 text-amber-100">
+                    Waiting for parent check-in
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-amber-50/90 leading-relaxed">
+                  {overdueReviews.summaryText}
+                </p>
+              </section>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1225,9 +1271,15 @@ export default function ParentDashboard() {
                 </div>
 
                 {pendingDeliveries.length === 0 ? (
-                  <p className="text-sm text-slate-400 py-4">
-                    No pending reward purchases right now.
-                  </p>
+                  <div className="rounded-2xl bg-slate-950/45 border border-white/10 p-5 text-center space-y-1">
+                    <div className="text-2xl">🛍️</div>
+                    <p className="text-sm font-semibold text-slate-200">
+                      All caught up on deliveries!
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      Purchased rewards will show up here for handoff.
+                    </p>
+                  </div>
                 ) : (
                   <div className="space-y-3">
                     {pendingDeliveries.map((r, idx) => (
@@ -1337,9 +1389,15 @@ export default function ParentDashboard() {
                 </h2>
 
                 {pendingLogs.length === 0 ? (
-                  <p className="text-sm text-slate-400 py-4">
-                    No chores waiting for approval right now.
-                  </p>
+                  <div className="rounded-2xl bg-slate-950/45 border border-white/10 p-5 text-center space-y-1">
+                    <div className="text-2xl">✨</div>
+                    <p className="text-sm font-semibold text-slate-200">
+                      Zero chores waiting for approval!
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      New photo check-ins will appear here right away.
+                    </p>
+                  </div>
                 ) : (
                   <div className="space-y-3">
                     {pendingLogs.map((l, idx) => {
@@ -1376,14 +1434,20 @@ export default function ParentDashboard() {
                           style={{ "--stagger": idx } as React.CSSProperties}
                           className="animate-card-enter rounded-2xl border border-white/10 hover:border-white/20 p-4 space-y-3 bg-slate-950/60 transition"
                         >
-                          <div className="flex items-start justify-between gap-3">
+                          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                             <div className="flex items-start gap-3 min-w-0">
                               <span className="text-2xl shrink-0">
                                 {l.quest_icon}
                               </span>
                               <div className="min-w-0">
-                                <div className="font-bold text-white truncate">
-                                  {l.quest_title}
+                                <div className="font-bold text-white flex flex-wrap items-center gap-1.5">
+                                  <span>{l.quest_title}</span>
+                                  {overdueLogHours.has(l.id) && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 inline-flex items-center gap-1 whitespace-nowrap">
+                                      <Clock className="w-2.5 h-2.5 shrink-0" />
+                                      {overdueLogHours.get(l.id)}h+ overdue
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-xs text-slate-300">
                                   {l.kid_avatar} {l.kid_name} •{" "}
@@ -1398,7 +1462,7 @@ export default function ParentDashboard() {
                                   )}{" "}
                                   • {l.period_key}
                                 </div>
-                                <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200/90 bg-emerald-500/10 border border-emerald-400/20 px-2 py-0.5 rounded-full">
+                                <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-200/90 bg-emerald-500/10 border border-emerald-400/20 px-2 py-0.5 rounded-full whitespace-nowrap">
                                   <Clock className="w-3 h-3 text-emerald-300 shrink-0" />
                                   Completed{" "}
                                   {formatCompletedDateTime(
@@ -1592,8 +1656,14 @@ export default function ParentDashboard() {
                         <div className="flex items-start gap-3">
                           <span className="text-2xl shrink-0">{qr.icon}</span>
                           <div className="min-w-0">
-                            <div className="font-bold text-white">
-                              {qr.title}
+                            <div className="font-bold text-white flex flex-wrap items-center gap-1.5">
+                              <span>{qr.title}</span>
+                              {overdueQuestIdeaHours.has(qr.id) && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 inline-flex items-center gap-1">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  {overdueQuestIdeaHours.get(qr.id)}h+ overdue
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-slate-300">
                               Suggested by {qr.kid_avatar}{" "}
@@ -1715,8 +1785,14 @@ export default function ParentDashboard() {
                         <div className="flex items-start gap-3">
                           <span className="text-2xl shrink-0">{rr.icon}</span>
                           <div className="min-w-0">
-                            <div className="font-bold text-white">
-                              {rr.title}
+                            <div className="font-bold text-white flex flex-wrap items-center gap-1.5">
+                              <span>{rr.title}</span>
+                              {overdueRewardIdeaHours.has(rr.id) && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 inline-flex items-center gap-1">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  {overdueRewardIdeaHours.get(rr.id)}h+ overdue
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-slate-300">
                               Requested by {rr.kid_avatar}{" "}
@@ -1838,8 +1914,14 @@ export default function ParentDashboard() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="font-bold text-white">
-                              {br.title}
+                            <div className="font-bold text-white flex flex-wrap items-center gap-1.5">
+                              <span>{br.title}</span>
+                              {overdueBonusHours.has(br.id) && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 inline-flex items-center gap-1">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  {overdueBonusHours.get(br.id)}h+ overdue
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-slate-300 mt-0.5">
                               {br.kid_avatar} <strong>{br.kid_name}</strong>{" "}

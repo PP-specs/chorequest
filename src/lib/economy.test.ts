@@ -5,6 +5,7 @@ import {
   adjustCreditsManually,
   awardDailyStreakBonusIfEligible,
   claimDueRemindersForPush,
+  claimOverdueParentReviewItems,
   createBonusRequest,
   createKidCreditGoal,
   createKidReminder,
@@ -26,6 +27,7 @@ import {
   getKidReminders,
   getKidWallet,
   getMessagesVersionStamp,
+  getOverdueParentReviewSummary,
   getProfileById,
   getQuestsForKid,
   getSessionVersionStamp,
@@ -1534,5 +1536,131 @@ describe("ChoreQuest Economy & Escrow", () => {
     );
     expect(remaining.some((p) => p.kid_id === kid2Id)).toBe(true);
     expect(remaining.some((p) => p.kid_id === kid1Id)).toBe(false);
+  });
+
+  it("claims 5h+ overdue parent review items across check-ins, bonuses, quest ideas, and reward ideas exactly once", async () => {
+    const { db, household, parentId, kid1Id } = await setupTestContext();
+    const parent = (await getProfileById(db, household.id, parentId))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+
+    const qRes = await db.run(
+      `INSERT INTO quests (
+         household_id, title, description, icon, category, credit_reward,
+         verification_mode, scope, cadence, max_per_period
+       ) VALUES (?, 'Clean Room', '', '🧹', 'CHORE', 20, 'PARENT_APPROVAL', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+    const questId = qRes.lastInsertRowid;
+
+    const now = new Date("2026-12-20T12:00:00Z");
+    const sixHoursAgoSql = "2026-12-20 06:00:00";
+    const twoHoursAgoSql = "2026-12-20 10:00:00";
+
+    // 1. Overdue pending quest check-in (6h old)
+    const logRes = await db.run(
+      `INSERT INTO quest_logs (
+         household_id, quest_id, kid_id, period_key, status, credits_awarded, logged_at
+       ) VALUES (?, ?, ?, '2026-12-20', 'PENDING_APPROVAL', 0, ?)`,
+      household.id,
+      questId,
+      kid1.id,
+      sixHoursAgoSql
+    );
+    const logId = logRes.lastInsertRowid;
+
+    // 2. Overdue bonus request (6h old)
+    const bRes = await db.run(
+      `INSERT INTO bonus_requests (
+         household_id, kid_id, title, reason, requested_credits, status, created_at
+       ) VALUES (?, ?, 'Extra Folding', 'Helped fold laundry', 15, 'PENDING', ?)`,
+      household.id,
+      kid1.id,
+      sixHoursAgoSql
+    );
+    const bonusId = bRes.lastInsertRowid;
+
+    // 3. Overdue quest idea (6h old)
+    const qrRes = await db.run(
+      `INSERT INTO quest_requests (
+         household_id, kid_id, title, category, suggested_cadence, suggested_scope, status, created_at
+       ) VALUES (?, ?, 'Feed Dog', 'CHORE', 'DAILY', 'PERSONAL', 'PENDING', ?)`,
+      household.id,
+      kid1.id,
+      sixHoursAgoSql
+    );
+    const qReqId = qrRes.lastInsertRowid;
+
+    // 4. Overdue reward idea (6h old)
+    const rrRes = await db.run(
+      `INSERT INTO reward_requests (
+         household_id, kid_id, title, suggested_credits, status, created_at
+       ) VALUES (?, ?, 'Pizza Night', 120, 'PENDING', ?)`,
+      household.id,
+      kid1.id,
+      sixHoursAgoSql
+    );
+    const rReqId = rrRes.lastInsertRowid;
+
+    // 5. Recent bonus request (2h old -> must NOT be overdue)
+    await db.run(
+      `INSERT INTO bonus_requests (
+         household_id, kid_id, title, reason, requested_credits, status, created_at
+       ) VALUES (?, ?, 'Recent Bonus', '', 5, 'PENDING', ?)`,
+      household.id,
+      kid1.id,
+      twoHoursAgoSql
+    );
+
+    const beforeClaim = await getDashboardVersionStamp(
+      db,
+      household,
+      parent,
+      null,
+      new Date("2026-12-20T09:00:00Z")
+    );
+    const atSixHours = await getDashboardVersionStamp(
+      db,
+      household,
+      parent,
+      null,
+      now
+    );
+    expect(atSixHours).not.toBe(beforeClaim);
+
+    const claimed = await claimOverdueParentReviewItems(db, household.id, now);
+    expect(claimed.total).toBe(4);
+    expect(claimed.questCheckIns.map((i) => i.id)).toEqual([logId]);
+    expect(claimed.bonusRequests.map((i) => i.id)).toEqual([bonusId]);
+    expect(claimed.questIdeas.map((i) => i.id)).toEqual([qReqId]);
+    expect(claimed.rewardIdeas.map((i) => i.id)).toEqual([rReqId]);
+    expect(claimed.summaryText).toContain("Clean Room");
+    expect(claimed.summaryText).toContain("Extra Folding");
+    expect(claimed.summaryText).toContain("Feed Dog");
+    expect(claimed.summaryText).toContain("Pizza Night");
+    expect(claimed.summaryText).not.toContain("Recent Bonus");
+
+    // Claiming again returns 0 (no duplicate push spam)
+    const claimedAgain = await claimOverdueParentReviewItems(db, household.id, now);
+    expect(claimedAgain.total).toBe(0);
+
+    // Summary still reflects all 4 unreviewed overdue items for the UI
+    const summaryBeforeReview = await getOverdueParentReviewSummary(
+      db,
+      household.id,
+      now
+    );
+    expect(summaryBeforeReview.total).toBe(4);
+
+    // Approving one drops it from the overdue summary
+    await db.run(
+      "UPDATE bonus_requests SET status = 'APPROVED' WHERE id = ?",
+      bonusId
+    );
+    const summaryAfterReview = await getOverdueParentReviewSummary(
+      db,
+      household.id,
+      now
+    );
+    expect(summaryAfterReview.total).toBe(3);
   });
 });

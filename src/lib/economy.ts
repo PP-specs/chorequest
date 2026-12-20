@@ -14,6 +14,8 @@ import type {
   LedgerEntry,
   MessageChannelType,
   MessageReactionSummary,
+  OverdueParentReviewItem,
+  OverdueParentReviewSummary,
   Profile,
   PublicProfile,
   Quest,
@@ -2705,6 +2707,7 @@ export async function getDashboardVersionStamp(
     goals_sig: string;
     pauses_sig: string;
     streak_sig: number;
+    overdue_sig: string;
     pk_sig: string;
   }>(
     `SELECT
@@ -2723,6 +2726,10 @@ export async function getDashboardVersionStamp(
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM kid_credit_goals WHERE household_id = ?) AS goals_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(end_day_key),'') FROM streak_pauses WHERE household_id = ?) AS pauses_sig,
       (SELECT COUNT(*) FROM streak_bonus_claims WHERE household_id = ? AND day_key = ?) AS streak_sig,
+      ((SELECT COUNT(*) FROM quest_logs WHERE household_id = ? AND status = 'PENDING_APPROVAL' AND logged_at <= ?) || ':' ||
+       (SELECT COUNT(*) FROM bonus_requests WHERE household_id = ? AND status = 'PENDING' AND created_at <= ?) || ':' ||
+       (SELECT COUNT(*) FROM quest_requests WHERE household_id = ? AND status = 'PENDING' AND created_at <= ?) || ':' ||
+       (SELECT COUNT(*) FROM reward_requests WHERE household_id = ? AND status = 'PENDING' AND created_at <= ?)) AS overdue_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(last_used_at), '') FROM passkey_credentials WHERE household_id = ? AND profile_id = ?) AS pk_sig`,
     household.id,
     household.id,
@@ -2742,6 +2749,14 @@ export async function getDashboardVersionStamp(
     household.id,
     household.id,
     dayKey,
+    household.id,
+    toSqlUtcDateTime(new Date(now.getTime() - PARENT_REVIEW_OVERDUE_HOURS * 3600_000)),
+    household.id,
+    toSqlUtcDateTime(new Date(now.getTime() - PARENT_REVIEW_OVERDUE_HOURS * 3600_000)),
+    household.id,
+    toSqlUtcDateTime(new Date(now.getTime() - PARENT_REVIEW_OVERDUE_HOURS * 3600_000)),
+    household.id,
+    toSqlUtcDateTime(new Date(now.getTime() - PARENT_REVIEW_OVERDUE_HOURS * 3600_000)),
     household.id,
     profile.id
   );
@@ -2775,6 +2790,7 @@ export async function getDashboardVersionStamp(
     agg?.goals_sig ?? "",
     agg?.pauses_sig ?? "",
     agg?.streak_sig ?? 0,
+    agg?.overdue_sig ?? "",
     agg?.pk_sig ?? "",
   ].join("|");
 
@@ -2983,4 +2999,299 @@ export async function deleteStreakPause(
     throw new EconomyError("Pause not found", 404);
   }
   return true;
+}
+
+export const PARENT_REVIEW_OVERDUE_HOURS = 5;
+
+function toSqlUtcDateTime(date: Date): string {
+  return date.toISOString().replace("T", " ").slice(0, 19);
+}
+
+function parseSqlUtcMs(raw: string | null | undefined): number {
+  if (!raw) return Date.now();
+  const normalized = raw.includes("T") ? raw : raw.replace(" ", "T") + "Z";
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : Date.now();
+}
+
+function formatOverdueSummaryText(
+  questCheckIns: OverdueParentReviewItem[],
+  bonusRequests: OverdueParentReviewItem[],
+  questIdeas: OverdueParentReviewItem[],
+  rewardIdeas: OverdueParentReviewItem[]
+): string {
+  const parts: string[] = [];
+  if (questCheckIns.length > 0) {
+    parts.push(
+      `Quest check-ins: ${questCheckIns
+        .map((i) => `${i.kid_name}'s ${i.title}`)
+        .join(", ")}`
+    );
+  }
+  if (bonusRequests.length > 0) {
+    parts.push(
+      `Bonuses: ${bonusRequests
+        .map((i) => `${i.kid_name}'s ${i.title} (${i.detail})`)
+        .join(", ")}`
+    );
+  }
+  if (questIdeas.length > 0) {
+    parts.push(
+      `Quest ideas: ${questIdeas
+        .map((i) => `${i.kid_name}'s ${i.title}`)
+        .join(", ")}`
+    );
+  }
+  if (rewardIdeas.length > 0) {
+    parts.push(
+      `Reward ideas: ${rewardIdeas
+        .map((i) => `${i.kid_name}'s ${i.title}`)
+        .join(", ")}`
+    );
+  }
+  return parts.join(" • ");
+}
+
+async function queryOverdueItems(
+  db: DbExecutor,
+  householdId: number,
+  now: Date,
+  onlyUnreminded: boolean
+): Promise<OverdueParentReviewSummary> {
+  const cutoffSql = toSqlUtcDateTime(
+    new Date(now.getTime() - PARENT_REVIEW_OVERDUE_HOURS * 3600_000)
+  );
+  const nowMs = now.getTime();
+  const qlRemClause = onlyUnreminded ? " AND ql.parent_reminded_at IS NULL" : "";
+  const brRemClause = onlyUnreminded ? " AND br.parent_reminded_at IS NULL" : "";
+  const qrRemClause = onlyUnreminded ? " AND qr.parent_reminded_at IS NULL" : "";
+  const rrRemClause = onlyUnreminded ? " AND rr.parent_reminded_at IS NULL" : "";
+
+  const [logRows, bonusRows, qReqRows, rReqRows] = await Promise.all([
+    db.all<{
+      id: number;
+      kid_name: string;
+      title: string;
+      logged_at: string;
+    }>(
+      `SELECT ql.id, p.name AS kid_name, q.title, ql.logged_at
+       FROM quest_logs ql
+       JOIN quests q ON q.id = ql.quest_id
+       JOIN profiles p ON p.id = ql.kid_id
+       WHERE ql.household_id = ?
+         AND ql.status = 'PENDING_APPROVAL'
+         AND ql.logged_at <= ?${qlRemClause}
+       ORDER BY ql.logged_at ASC, ql.id ASC`,
+      householdId,
+      cutoffSql
+    ),
+    db.all<{
+      id: number;
+      kid_name: string;
+      title: string;
+      requested_credits: number;
+      created_at: string;
+    }>(
+      `SELECT br.id, p.name AS kid_name, br.title, br.requested_credits, br.created_at
+       FROM bonus_requests br
+       JOIN profiles p ON p.id = br.kid_id
+       WHERE br.household_id = ?
+         AND br.status = 'PENDING'
+         AND br.created_at <= ?${brRemClause}
+       ORDER BY br.created_at ASC, br.id ASC`,
+      householdId,
+      cutoffSql
+    ),
+    db.all<{
+      id: number;
+      kid_name: string;
+      title: string;
+      category: string;
+      created_at: string;
+    }>(
+      `SELECT qr.id, p.name AS kid_name, qr.title, qr.category, qr.created_at
+       FROM quest_requests qr
+       JOIN profiles p ON p.id = qr.kid_id
+       WHERE qr.household_id = ?
+         AND qr.status = 'PENDING'
+         AND qr.created_at <= ?${qrRemClause}
+       ORDER BY qr.created_at ASC, qr.id ASC`,
+      householdId,
+      cutoffSql
+    ),
+    db.all<{
+      id: number;
+      kid_name: string;
+      title: string;
+      suggested_credits: number | null;
+      created_at: string;
+    }>(
+      `SELECT rr.id, p.name AS kid_name, rr.title, rr.suggested_credits, rr.created_at
+       FROM reward_requests rr
+       JOIN profiles p ON p.id = rr.kid_id
+       WHERE rr.household_id = ?
+         AND rr.status = 'PENDING'
+         AND rr.created_at <= ?${rrRemClause}
+       ORDER BY rr.created_at ASC, rr.id ASC`,
+      householdId,
+      cutoffSql
+    ),
+  ]);
+
+  const toHours = (ts: string) =>
+    Math.max(
+      PARENT_REVIEW_OVERDUE_HOURS,
+      Math.floor((nowMs - parseSqlUtcMs(ts)) / 3600_000)
+    );
+
+  const questCheckIns: OverdueParentReviewItem[] = logRows.map((r) => ({
+    id: r.id,
+    kind: "QUEST_CHECKIN",
+    kid_name: r.kid_name,
+    title: r.title,
+    detail: "Photo check-in",
+    submitted_at: r.logged_at,
+    hours_waiting: toHours(r.logged_at),
+  }));
+  const bonusRequests: OverdueParentReviewItem[] = bonusRows.map((r) => ({
+    id: r.id,
+    kind: "BONUS_REQUEST",
+    kid_name: r.kid_name,
+    title: r.title,
+    detail: `+${r.requested_credits} cr`,
+    submitted_at: r.created_at,
+    hours_waiting: toHours(r.created_at),
+  }));
+  const questIdeas: OverdueParentReviewItem[] = qReqRows.map((r) => ({
+    id: r.id,
+    kind: "QUEST_IDEA",
+    kid_name: r.kid_name,
+    title: r.title,
+    detail: r.category === "HABIT" ? "Habit idea" : "Chore idea",
+    submitted_at: r.created_at,
+    hours_waiting: toHours(r.created_at),
+  }));
+  const rewardIdeas: OverdueParentReviewItem[] = rReqRows.map((r) => ({
+    id: r.id,
+    kind: "REWARD_IDEA",
+    kid_name: r.kid_name,
+    title: r.title,
+    detail:
+      r.suggested_credits !== null ? `${r.suggested_credits} cr` : "Reward idea",
+    submitted_at: r.created_at,
+    hours_waiting: toHours(r.created_at),
+  }));
+
+  const total =
+    questCheckIns.length +
+    bonusRequests.length +
+    questIdeas.length +
+    rewardIdeas.length;
+
+  return {
+    questCheckIns,
+    bonusRequests,
+    questIdeas,
+    rewardIdeas,
+    total,
+    summaryText: formatOverdueSummaryText(
+      questCheckIns,
+      bonusRequests,
+      questIdeas,
+      rewardIdeas
+    ),
+  };
+}
+
+export async function getOverdueParentReviewSummary(
+  db: DbExecutor,
+  householdId: number,
+  now: Date = new Date()
+): Promise<OverdueParentReviewSummary> {
+  return queryOverdueItems(db, householdId, now, false);
+}
+
+/**
+ * Atomically marks any pending quest check-ins, bonus requests, quest ideas, or
+ * reward ideas waiting >= 5 hours so each overdue item triggers at most one
+ * batched parent push reminder.
+ */
+export async function claimOverdueParentReviewItems(
+  db: DbExecutor,
+  householdId: number,
+  now: Date = new Date()
+): Promise<OverdueParentReviewSummary> {
+  const stamped = toSqlUtcDateTime(now);
+  return withTransaction(db, async (tx) => {
+    const candidates = await queryOverdueItems(tx, householdId, now, true);
+    if (candidates.total === 0) return candidates;
+
+    const claimedLogs: OverdueParentReviewItem[] = [];
+    for (const item of candidates.questCheckIns) {
+      const res = await tx.run(
+        `UPDATE quest_logs SET parent_reminded_at = ?
+         WHERE id = ? AND household_id = ? AND status = 'PENDING_APPROVAL' AND parent_reminded_at IS NULL`,
+        stamped,
+        item.id,
+        householdId
+      );
+      if (res.rowsAffected === 1) claimedLogs.push(item);
+    }
+
+    const claimedBonuses: OverdueParentReviewItem[] = [];
+    for (const item of candidates.bonusRequests) {
+      const res = await tx.run(
+        `UPDATE bonus_requests SET parent_reminded_at = ?
+         WHERE id = ? AND household_id = ? AND status = 'PENDING' AND parent_reminded_at IS NULL`,
+        stamped,
+        item.id,
+        householdId
+      );
+      if (res.rowsAffected === 1) claimedBonuses.push(item);
+    }
+
+    const claimedQuestIdeas: OverdueParentReviewItem[] = [];
+    for (const item of candidates.questIdeas) {
+      const res = await tx.run(
+        `UPDATE quest_requests SET parent_reminded_at = ?
+         WHERE id = ? AND household_id = ? AND status = 'PENDING' AND parent_reminded_at IS NULL`,
+        stamped,
+        item.id,
+        householdId
+      );
+      if (res.rowsAffected === 1) claimedQuestIdeas.push(item);
+    }
+
+    const claimedRewardIdeas: OverdueParentReviewItem[] = [];
+    for (const item of candidates.rewardIdeas) {
+      const res = await tx.run(
+        `UPDATE reward_requests SET parent_reminded_at = ?
+         WHERE id = ? AND household_id = ? AND status = 'PENDING' AND parent_reminded_at IS NULL`,
+        stamped,
+        item.id,
+        householdId
+      );
+      if (res.rowsAffected === 1) claimedRewardIdeas.push(item);
+    }
+
+    const total =
+      claimedLogs.length +
+      claimedBonuses.length +
+      claimedQuestIdeas.length +
+      claimedRewardIdeas.length;
+
+    return {
+      questCheckIns: claimedLogs,
+      bonusRequests: claimedBonuses,
+      questIdeas: claimedQuestIdeas,
+      rewardIdeas: claimedRewardIdeas,
+      total,
+      summaryText: formatOverdueSummaryText(
+        claimedLogs,
+        claimedBonuses,
+        claimedQuestIdeas,
+        claimedRewardIdeas
+      ),
+    };
+  });
 }

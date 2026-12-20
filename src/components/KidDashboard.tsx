@@ -65,6 +65,7 @@ import {
 } from "@/lib/client-types";
 import { compressImageFileToDataUrl } from "@/lib/photo-utils";
 import { playCoinCascade, playSound } from "@/lib/sounds";
+import { getLocalClockHHMM } from "@/lib/time";
 import { useDeviceProfile } from "@/lib/device";
 import { useAdaptivePoll } from "@/lib/use-adaptive-poll";
 import type {
@@ -112,6 +113,7 @@ export default function KidDashboard() {
     deliveredIds: Set<number>;
     reminderIds: Set<number>;
     completedGoalIds: Set<number>;
+    allDailyDone: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -299,6 +301,13 @@ export default function KidDashboard() {
         (typed.creditGoals || []).filter((g) => g.is_completed).map((g) => g.id)
       );
 
+      const nextDailyQuests = typed.quests.filter((q) => q.cadence === "DAILY");
+      const nextAllDailyDone =
+        nextDailyQuests.length > 0 &&
+        nextDailyQuests.every(
+          (q) => !q.can_complete && q.completed_count >= q.max_per_period
+        );
+
       const prev = prevSnapshotRef.current;
       const nowMs = Date.now();
       if (!prev) {
@@ -407,6 +416,13 @@ export default function KidDashboard() {
             body: `${newlyCompletedGoal.title}: ${newlyCompletedGoal.earned_credits}/${newlyCompletedGoal.target_credits} credits earned!`,
           });
         }
+        if (nextAllDailyDone && !prev.allDailyDone) {
+          playSound("celebrate");
+          pushPopup({
+            title: "🎉 Daily Sweep Complete!",
+            body: "You finished every single daily habit & chore today — incredible work!",
+          });
+        }
       }
 
       prevSnapshotRef.current = {
@@ -415,6 +431,7 @@ export default function KidDashboard() {
         deliveredIds: nextDeliveredIds,
         reminderIds: nextReminderIds,
         completedGoalIds: nextCompletedGoalIds,
+        allDailyDone: nextAllDailyDone,
       };
     },
     [pushPopup]
@@ -1250,6 +1267,29 @@ export default function KidDashboard() {
 
   const habits = quests.filter((q) => q.category === "HABIT");
   const chores = quests.filter((q) => q.category === "CHORE");
+  const dailyQuests = quests.filter((q) => q.cadence === "DAILY");
+  const dailyCompletedAny = dailyQuests.some(
+    (q) => q.completed_count > 0 || q.pending_count > 0
+  );
+  const allDailyDone =
+    dailyQuests.length > 0 &&
+    dailyQuests.every(
+      (q) => !q.can_complete && q.completed_count >= q.max_per_period
+    );
+  const allDailyAccountedFor =
+    dailyQuests.length > 0 &&
+    !allDailyDone &&
+    dailyQuests.every(
+      (q) =>
+        !q.can_complete &&
+        q.completed_count + q.pending_count >= q.max_per_period
+    );
+  const localClockHHMM = getLocalClockHHMM(household.timezone);
+  const isStreakAtRisk =
+    !data.activePause &&
+    wallet.streak_days >= 1 &&
+    !dailyCompletedAny &&
+    localClockHHMM >= "18:00";
   const activeRedemptions = redemptions.filter(
     (r) => r.status === "REQUESTED" || r.status === "PARENT_DELIVERED"
   );
@@ -1823,6 +1863,48 @@ export default function KidDashboard() {
         {/* Tab 1: Quests & Habits */}
         {tab === "quests" && (
           <div className="space-y-8 animate-fade-slide-up">
+            {allDailyDone && (
+              <section className="rounded-3xl border border-amber-300/45 bg-gradient-to-r from-amber-500/20 via-emerald-500/15 to-amber-500/20 p-4 sm:p-5 shadow-lg shadow-amber-500/10 flex items-center gap-3.5">
+                <div className="text-3xl shrink-0">🎉</div>
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-extrabold text-amber-200">
+                    Daily Sweep Complete!
+                  </h2>
+                  <p className="text-xs sm:text-sm text-emerald-100/90">
+                    Every daily habit and chore is checked off today — awesome consistency!
+                  </p>
+                </div>
+              </section>
+            )}
+
+            {allDailyAccountedFor && (
+              <section className="rounded-3xl border border-indigo-400/35 bg-indigo-500/12 p-4 sm:p-5 shadow-lg flex items-center gap-3.5">
+                <div className="text-2xl shrink-0">⏳</div>
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-bold text-indigo-100">
+                    All daily quests submitted!
+                  </h2>
+                  <p className="text-xs text-slate-300">
+                    Waiting on a parent to check in your remaining submissions.
+                  </p>
+                </div>
+              </section>
+            )}
+
+            {isStreakAtRisk && (
+              <section className="rounded-3xl border border-orange-400/40 bg-orange-500/15 p-4 shadow-lg flex items-center gap-3">
+                <Flame className="w-6 h-6 text-orange-400 shrink-0" />
+                <div className="min-w-0">
+                  <h2 className="text-sm font-extrabold text-orange-200">
+                    Keep your {wallet.streak_days}-day streak alive!
+                  </h2>
+                  <p className="text-xs text-orange-100/90">
+                    Complete at least 1 daily habit before midnight to protect your streak.
+                  </p>
+                </div>
+              </section>
+            )}
+
             {(data.reminders || []).length > 0 && (
               <section className="rounded-3xl border border-amber-400/25 bg-slate-900/75 backdrop-blur-md p-4 sm:p-5 space-y-3 shadow-lg">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2152,7 +2234,15 @@ export default function KidDashboard() {
             <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
               <h3 className="font-bold text-white">All Purchases</h3>
               {redemptions.length === 0 ? (
-                <p className="text-sm text-slate-400">No rewards bought yet.</p>
+                <div className="rounded-2xl bg-slate-950/45 border border-white/10 p-5 text-center space-y-1">
+                  <div className="text-2xl">🎁</div>
+                  <p className="text-sm font-semibold text-slate-200">
+                    No rewards bought yet
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Save up credits and visit the Reward Shop anytime!
+                  </p>
+                </div>
               ) : (
                 <div className="space-y-2.5">
                   {redemptions.map((r) => (
@@ -3019,8 +3109,14 @@ function QuestSection({
         <p className="text-xs text-slate-400">{subtitle}</p>
       </div>
       {quests.length === 0 ? (
-        <div className="bg-slate-900/75 rounded-2xl border border-white/10 p-6 text-sm text-slate-400">
-          No quests in this category yet. Ask a parent or suggest one!
+        <div className="bg-slate-900/75 rounded-2xl border border-white/10 p-6 text-center space-y-1.5">
+          <div className="text-2xl">✨</div>
+          <p className="text-sm font-semibold text-slate-200">
+            No quests here yet
+          </p>
+          <p className="text-xs text-slate-400">
+            Ask a parent to add one or tap &ldquo;Suggest Quest&rdquo; to pitch your own!
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

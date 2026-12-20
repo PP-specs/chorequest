@@ -120,7 +120,8 @@ CREATE TABLE IF NOT EXISTS quest_logs (
   logged_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT,
   reviewed_at TEXT,
-  reviewed_by INTEGER REFERENCES profiles(id) ON DELETE SET NULL
+  reviewed_by INTEGER REFERENCES profiles(id) ON DELETE SET NULL,
+  parent_reminded_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS bonus_requests (
@@ -135,7 +136,8 @@ CREATE TABLE IF NOT EXISTS bonus_requests (
   parent_note TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   reviewed_at TEXT,
-  reviewed_by INTEGER REFERENCES profiles(id) ON DELETE SET NULL
+  reviewed_by INTEGER REFERENCES profiles(id) ON DELETE SET NULL,
+  parent_reminded_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS quest_requests (
@@ -153,7 +155,8 @@ CREATE TABLE IF NOT EXISTS quest_requests (
   parent_note TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   reviewed_at TEXT,
-  reviewed_by INTEGER REFERENCES profiles(id) ON DELETE SET NULL
+  reviewed_by INTEGER REFERENCES profiles(id) ON DELETE SET NULL,
+  parent_reminded_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS reward_requests (
@@ -169,7 +172,8 @@ CREATE TABLE IF NOT EXISTS reward_requests (
   parent_note TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   reviewed_at TEXT,
-  reviewed_by INTEGER REFERENCES profiles(id) ON DELETE SET NULL
+  reviewed_by INTEGER REFERENCES profiles(id) ON DELETE SET NULL,
+  parent_reminded_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -434,6 +438,16 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
     await db.exec(
       "ALTER TABLE quest_logs ADD COLUMN early_bird_awarded INTEGER NOT NULL DEFAULT 0;"
     );
+  }
+  if (!logCols.some((c) => c.name === "parent_reminded_at")) {
+    await db.exec("ALTER TABLE quest_logs ADD COLUMN parent_reminded_at TEXT;");
+  }
+
+  for (const tbl of ["bonus_requests", "quest_requests", "reward_requests"]) {
+    const cols = await db.all<{ name: string }>(`PRAGMA table_info(${tbl})`);
+    if (!cols.some((c) => c.name === "parent_reminded_at")) {
+      await db.exec(`ALTER TABLE ${tbl} ADD COLUMN parent_reminded_at TEXT;`);
+    }
   }
   await db.exec(
     `UPDATE quest_logs

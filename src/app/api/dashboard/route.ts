@@ -17,6 +17,7 @@ import {
   getKidCreditGoalsWithProgress,
   getKidReminders,
   getKidWallet,
+  getOverdueParentReviewSummary,
   getProfiles,
   getQuestsForKid,
   getUnreadMessageSummary,
@@ -27,7 +28,10 @@ import {
   toPublicProfile,
 } from "@/lib/economy";
 import { getLocalDateKey } from "@/lib/time";
-import { dispatchDueRemindersForHousehold } from "@/lib/reminders";
+import {
+  dispatchDueRemindersForHousehold,
+  dispatchOverdueParentReminders,
+} from "@/lib/reminders";
 import { getPasskeysForProfile } from "@/lib/webauthn";
 import type {
   BonusRequest,
@@ -70,7 +74,10 @@ export async function GET(req: Request) {
 
     const kidProfiles = allProfiles.filter((p) => p.role === "KID");
     const rolledCount = await rollExpiredRecurringReminders(db, household);
-    const dispatched = await dispatchDueRemindersForHousehold(db, household.id);
+    const [dispatched, overdueDispatched] = await Promise.all([
+      dispatchDueRemindersForHousehold(db, household.id),
+      dispatchOverdueParentReminders(db, household.id),
+    ]);
 
     let dailyStreakBonus: {
       credits: number;
@@ -93,7 +100,10 @@ export async function GET(req: Request) {
     }
 
     const effectiveVersion =
-      rolledCount > 0 || dispatched.length > 0 || anyStreakAwarded
+      rolledCount > 0 ||
+      dispatched.length > 0 ||
+      overdueDispatched.total > 0 ||
+      anyStreakAwarded
         ? await getDashboardVersionStamp(
             db,
             household,
@@ -239,6 +249,7 @@ export async function GET(req: Request) {
       reminders,
       passkeys,
       streakPauses,
+      overdueReviews,
     ] = await Promise.all([
       Promise.all(
         kidProfiles.map(async (k) => ({
@@ -330,6 +341,7 @@ export async function GET(req: Request) {
       getHouseholdReminders(db, household.id),
       getPasskeysForProfile(db, household.id, profile.id),
       listStreakPausesForHousehold(db, household.id, todayKey),
+      getOverdueParentReviewSummary(db, household.id),
     ]);
     const weeklyDigest = await getFamilyWeeklyDigest(
       db,
@@ -359,6 +371,7 @@ export async function GET(req: Request) {
       weeklyDigest,
       passkeys,
       streakPauses,
+      overdueReviews,
       recentLogs: recentLogs.map((row) => ({
         ...row,
         photos_json: toPhotoUrlReferences("quest-log", row.id, row.photos_json),
