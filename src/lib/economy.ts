@@ -3,6 +3,8 @@ import { withTransaction, type DbExecutor } from "@/db";
 import type {
   BonusRequest,
   CreditGoalPeriod,
+  EarningsBucket,
+  EarningsStatsResponse,
   FamilyMessage,
   FamilyWeeklyDigest,
   Household,
@@ -29,6 +31,7 @@ import type {
   ReminderRepeatRule,
   Reward,
   RewardRequest,
+  StatsRange,
   StreakPause,
   StreakPauseReason,
   UnreadMessageSummary,
@@ -3382,4 +3385,223 @@ export async function claimOverdueParentReviewItems(
       ),
     };
   });
+}
+
+const MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function shiftMonthKey(monthKey: string, deltaMonths: number): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function formatDayShort(dayKey: string): string {
+  const [, m, d] = dayKey.split("-").map(Number);
+  return `${d} ${MONTH_SHORT[m - 1] ?? ""}`.trim();
+}
+
+function formatMonthShort(monthKey: string): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  return `${MONTH_SHORT[m - 1] ?? ""} '${String(y).slice(-2)}`;
+}
+
+/**
+ * Computes time-bucketed net earned credits, rupee values, and quest counts
+ * for Week (7d), Month (30d), Year (12m), or All Time (monthly or yearly).
+ */
+export async function getEarningsStats(
+  db: DbExecutor,
+  household: Household,
+  options: { range: StatsRange; kidId: number | "ALL" },
+  now: Date = new Date()
+): Promise<EarningsStatsResponse> {
+  const { range, kidId } = options;
+  const kidFilterSql = kidId === "ALL" ? "" : " AND kid_id = ?";
+  const baseArgs: (number | string)[] =
+    kidId === "ALL" ? [household.id] : [household.id, kidId];
+
+  const [ledgerRows, logRows] = await Promise.all([
+    db.all<{
+      entry_type: string;
+      available_delta: number;
+      reference_type: string | null;
+      created_at: string;
+    }>(
+      `SELECT entry_type, available_delta, reference_type, created_at
+       FROM credit_ledger
+       WHERE household_id = ?${kidFilterSql}
+       ORDER BY id ASC`,
+      ...baseArgs
+    ),
+    db.all<{
+      period_key: string;
+      completed_at: string | null;
+      logged_at: string;
+    }>(
+      `SELECT period_key, completed_at, logged_at
+       FROM quest_logs
+       WHERE household_id = ? AND status = 'CREDITED'${kidFilterSql}`,
+      ...baseArgs
+    ),
+  ]);
+
+  const todayKey = getLocalDateKey(household.timezone, now);
+  const currentMonthKey = todayKey.slice(0, 7);
+  const currentYear = Number(todayKey.slice(0, 4));
+
+  const toLocalDay = (ts: string | null | undefined) => {
+    if (!ts) return todayKey;
+    const ms = parseSqlUtcMs(ts);
+    return getLocalDateKey(household.timezone, new Date(ms));
+  };
+
+  let bucketMode: "DAY" | "MONTH" | "YEAR" = "DAY";
+  const keys: string[] = [];
+
+  if (range === "WEEK") {
+    bucketMode = "DAY";
+    for (let i = 6; i >= 0; i--) keys.push(shiftDateKey(todayKey, -i));
+  } else if (range === "MONTH") {
+    bucketMode = "DAY";
+    for (let i = 29; i >= 0; i--) keys.push(shiftDateKey(todayKey, -i));
+  } else if (range === "YEAR") {
+    bucketMode = "MONTH";
+    for (let i = 11; i >= 0; i--) keys.push(shiftMonthKey(currentMonthKey, -i));
+  } else {
+    // ALL_TIME: span from earliest ledger/log record to today
+    const allDays: string[] = [];
+    for (const r of ledgerRows) allDays.push(toLocalDay(r.created_at));
+    for (const r of logRows) allDays.push(toLocalDay(r.completed_at || r.logged_at));
+    allDays.sort();
+    const firstDay = allDays[0] ?? shiftDateKey(todayKey, -150);
+    const firstMonth = firstDay.slice(0, 7);
+    const firstYear = Number(firstDay.slice(0, 4));
+    const monthsSpan =
+      (currentYear - firstYear) * 12 +
+      (Number(currentMonthKey.slice(5, 7)) - Number(firstMonth.slice(5, 7))) +
+      1;
+    if (monthsSpan > 24) {
+      bucketMode = "YEAR";
+      for (let y = firstYear; y <= currentYear; y++) keys.push(String(y));
+    } else {
+      bucketMode = "MONTH";
+      const startMonth =
+        monthsSpan < 6 ? shiftMonthKey(currentMonthKey, -5) : firstMonth;
+      let cursor = startMonth;
+      let guard = 0;
+      while (cursor <= currentMonthKey && guard < 36) {
+        keys.push(cursor);
+        cursor = shiftMonthKey(cursor, 1);
+        guard += 1;
+      }
+    }
+  }
+
+  const keySet = new Set(keys);
+  const creditsByKey = new Map<string, number>();
+  const questsByKey = new Map<string, number>();
+  for (const k of keys) {
+    creditsByKey.set(k, 0);
+    questsByKey.set(k, 0);
+  }
+
+  const toBucketKey = (dayKey: string) => {
+    if (bucketMode === "DAY") return dayKey;
+    if (bucketMode === "MONTH") return dayKey.slice(0, 7);
+    return dayKey.slice(0, 4);
+  };
+
+  let totalSpentCredits = 0;
+  let totalStreakBonusCredits = 0;
+  let totalRoundUpCredits = 0;
+
+  for (const row of ledgerRows) {
+    const dk = toLocalDay(row.created_at);
+    const bk = toBucketKey(dk);
+    if (!keySet.has(bk)) continue;
+
+    if (
+      row.entry_type === "EARN" ||
+      row.entry_type === "REVOKE" ||
+      (row.entry_type === "MANUAL_ADJUST" && row.available_delta > 0)
+    ) {
+      creditsByKey.set(bk, (creditsByKey.get(bk) ?? 0) + row.available_delta);
+      if (row.entry_type === "EARN" && row.reference_type === "STREAK_BONUS") {
+        totalStreakBonusCredits += row.available_delta;
+      }
+      if (row.entry_type === "EARN" && row.reference_type === "ROUND_UP") {
+        totalRoundUpCredits += row.available_delta;
+      }
+    } else if (row.entry_type === "ESCROW_SETTLE") {
+      totalSpentCredits += Math.abs(row.available_delta);
+    }
+  }
+
+  for (const row of logRows) {
+    const dk = toLocalDay(row.completed_at || row.logged_at);
+    const bk = toBucketKey(dk);
+    if (!keySet.has(bk)) continue;
+    questsByKey.set(bk, (questsByKey.get(bk) ?? 0) + 1);
+  }
+
+  const buckets: EarningsBucket[] = keys.map((k) => {
+    const credits = Math.max(0, creditsByKey.get(k) ?? 0);
+    const label =
+      bucketMode === "DAY"
+        ? range === "WEEK"
+          ? (() => {
+              const [yy, mm, dd] = k.split("-").map(Number);
+              return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][
+                new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay()
+              ];
+            })()
+          : formatDayShort(k)
+        : bucketMode === "MONTH"
+          ? formatMonthShort(k)
+          : k;
+    return {
+      key: k,
+      label,
+      credits,
+      money_minor: creditsToMoneyMinor(
+        credits,
+        household.rate_credits,
+        household.rate_money_minor
+      ),
+      quests: questsByKey.get(k) ?? 0,
+    };
+  });
+
+  const totalCredits = buckets.reduce((s, b) => s + b.credits, 0);
+  const totalQuests = buckets.reduce((s, b) => s + b.quests, 0);
+
+  return {
+    range,
+    kid_id: kidId,
+    currency_symbol: household.currency_symbol,
+    total_credits: totalCredits,
+    total_money_minor: creditsToMoneyMinor(
+      totalCredits,
+      household.rate_credits,
+      household.rate_money_minor
+    ),
+    total_quests: totalQuests,
+    total_spent_credits: totalSpentCredits,
+    total_streak_bonus_credits: totalStreakBonusCredits,
+    total_round_up_credits: totalRoundUpCredits,
+    buckets,
+  };
 }

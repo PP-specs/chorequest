@@ -110,6 +110,25 @@ export default function SavingsLockControl({
     return null;
   }
 
+  if (lockedCredits === 0 && !openLockInput) {
+    return (
+      <div className="flex items-center justify-start">
+        <button
+          type="button"
+          onClick={() => {
+            playSound("tap");
+            setAmountInput(String(Math.min(50, spendableCredits)));
+            setOpenLockInput(true);
+          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/70 hover:bg-indigo-500/20 border border-white/15 hover:border-indigo-400/35 text-xs font-semibold text-slate-200 transition"
+        >
+          <Lock className="w-3.5 h-3.5 text-indigo-300" />
+          Lock Credits
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -138,9 +157,9 @@ export default function SavingsLockControl({
               </span>
             </button>
           ) : (
-            <span className="text-slate-300 inline-flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-slate-400" />
-              <span>Keep savings safe from impulse spending</span>
+            <span className="text-slate-300 inline-flex items-center gap-1.5 font-semibold">
+              <Lock className="w-3.5 h-3.5 text-indigo-300" />
+              <span>Lock credits from spending</span>
             </span>
           )}
         </div>

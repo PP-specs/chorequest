@@ -42,19 +42,16 @@ export function KidWeeklyDigestCard({ digest }: KidWeeklyDigestCardProps) {
           icon={<Award className="w-3.5 h-3.5 text-emerald-300" />}
           label="Quests Done"
           value={String(digest.quests_7d)}
-          sub="Last 7 days"
         />
         <StatChip
           icon={<Sunrise className="w-3.5 h-3.5 text-sky-300" />}
           label="Early Birds"
           value={String(digest.early_birds_7d)}
-          sub="On-time bonuses"
         />
         <StatChip
           icon={<Flame className="w-3.5 h-3.5 text-orange-300" />}
           label="Free Streak"
           value={`+${digest.streak_bonus_7d}`}
-          sub="Bonus credits"
         />
       </div>
     </section>
@@ -90,25 +87,21 @@ export function ParentWeeklyDigestCard({ digest }: ParentWeeklyDigestCardProps) 
           icon={<Coins className="w-3.5 h-3.5 text-amber-300" />}
           label="Family Earned"
           value={`+${digest.total_earned_7d}`}
-          sub="Total credits"
         />
         <StatChip
           icon={<BarChart3 className="w-3.5 h-3.5 text-indigo-300" />}
           label="Rewards Settled"
           value={String(digest.total_spent_7d)}
-          sub="Credits spent"
         />
         <StatChip
           icon={<Award className="w-3.5 h-3.5 text-emerald-300" />}
           label="Quests Completed"
           value={String(digest.total_quests_7d)}
-          sub="Last 7 days"
         />
         <StatChip
           icon={<Sunrise className="w-3.5 h-3.5 text-sky-300" />}
           label="Early Bird Hits"
           value={String(digest.total_early_birds_7d)}
-          sub="Completed early"
         />
       </div>
 
@@ -164,7 +157,7 @@ function StatChip({
   icon: React.ReactNode;
   label: string;
   value: string;
-  sub: string;
+  sub?: string;
 }) {
   return (
     <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-3">
@@ -175,7 +168,7 @@ function StatChip({
       <div className="text-lg sm:text-xl font-extrabold text-white mt-0.5 tabular-nums">
         {value}
       </div>
-      <div className="text-[10px] text-slate-400 truncate">{sub}</div>
+      {sub && <div className="text-[10px] text-slate-400 truncate">{sub}</div>}
     </div>
   );
 }

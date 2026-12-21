@@ -130,17 +130,14 @@ export default function CreditGoalsCard({
 
   return (
     <>
-      <section className="rounded-3xl border border-indigo-400/20 bg-slate-900/80 p-4 sm:p-5 space-y-3 shadow-lg">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-              <Target className="w-4 h-4 text-amber-300" />
+      <section className="rounded-2xl border border-indigo-400/20 bg-slate-900/80 p-3.5 sm:p-4 space-y-2.5 shadow-lg">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2 min-w-0">
+            <Target className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="truncate">
               My Credit Goals {goals.length > 0 ? `(${goals.length})` : ""}
-            </h2>
-            <p className="text-[11px] text-slate-400">
-              Personal credit milestones (no extra reward credits)
-            </p>
-          </div>
+            </span>
+          </h2>
           <button
             type="button"
             onClick={() => {
@@ -148,7 +145,7 @@ export default function CreditGoalsCard({
               setLocalError(null);
               setModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/35 text-xs font-bold text-indigo-100 transition"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/35 text-xs font-bold text-indigo-100 transition shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             Set Goal
@@ -157,7 +154,7 @@ export default function CreditGoalsCard({
 
         {goals.length === 0 ? (
           <p className="text-xs text-slate-400">
-            No personal credit goals yet. Set a daily, weekly, monthly, or custom date goal to track your pace!
+            No credit goals yet — track a daily, weekly, monthly, or custom target.
           </p>
         ) : (
           <div className="space-y-2.5">

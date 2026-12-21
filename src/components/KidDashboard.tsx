@@ -19,24 +19,22 @@ import {
   HandHeart,
   History,
   ImagePlus,
-  Laptop,
   Lightbulb,
   Lock,
   MessageCircle,
   Pencil,
   ShoppingBag,
-  Smartphone,
   Snowflake,
   Sparkles,
   Sunrise,
   Trash2,
   Trophy,
   VolumeX,
-  Wallet,
   XCircle,
 } from "lucide-react";
 import CustomIconPicker from "@/components/CustomIconPicker";
 import CreditGoalsCard from "@/components/CreditGoalsCard";
+import EarningsChart from "@/components/EarningsChart";
 import FamilyMessages from "@/components/FamilyMessages";
 import Modal from "@/components/Modal";
 import NotificationManager, {
@@ -223,6 +221,10 @@ export default function KidDashboard() {
 
   const dismissPopup = useCallback((id: string) => {
     setPopups((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const dismissAllPopups = useCallback(() => {
+    setPopups([]);
   }, []);
 
   const pushPopup = useCallback((alert: Omit<InAppPopupAlert, "id">) => {
@@ -1429,16 +1431,6 @@ export default function KidDashboard() {
             <div className="min-w-0">
               <div className="font-bold text-white leading-tight truncate flex items-center gap-1.5">
                 <span className="truncate">Hi, {profile.name}!</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-white/10 text-indigo-200 border border-white/10 shrink-0">
-                  {isPhone ? (
-                    <Smartphone className="w-2.5 h-2.5 text-amber-300" />
-                  ) : (
-                    <Laptop className="w-2.5 h-2.5 text-amber-300" />
-                  )}
-                  <span className="hidden xs:inline">
-                    {isPhone ? "Mobile" : "Laptop"}
-                  </span>
-                </span>
               </div>
               <div className="text-xs text-slate-400 truncate">
                 {household.icon || "🏆"} {household.name}
@@ -1447,57 +1439,6 @@ export default function KidDashboard() {
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {!isPhone && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSound("tap");
-                    setReminderModalOpen(true);
-                  }}
-                  aria-label="Set a reminder"
-                  title="Set a reminder (e.g. 20 mins before class)"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-xs font-bold text-amber-200 transition"
-                >
-                  <AlarmClock className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Set Reminder</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSuggestOpen(true)}
-                  aria-label="Suggest a habit or chore"
-                  title="Suggest a habit or chore"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-bold text-emerald-300 transition"
-                >
-                  <Lightbulb className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Suggest Quest</span>
-                </button>
-                {isBonusMuted ? (
-                  <span
-                    title={
-                      profile.bonus_muted_until
-                        ? `Paused until ${new Date(profile.bonus_muted_until).toLocaleString()}`
-                        : "Paused by parent"
-                    }
-                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/30 text-xs font-semibold text-amber-200"
-                  >
-                    <VolumeX className="w-3.5 h-3.5" />
-                    Bonus Paused
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setBonusOpen(true)}
-                    aria-label="Ask for bonus credits"
-                    title="Ask for bonus credits"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-xs font-bold text-indigo-200 transition"
-                  >
-                    <HandHeart className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Ask Bonus</span>
-                  </button>
-                )}
-              </>
-            )}
             <SoundToggle compact={isPhone} />
             <button
               type="button"
@@ -1689,24 +1630,8 @@ export default function KidDashboard() {
           onSetMainDevice={handleSetMainDevice}
           popups={popups}
           onDismissPopup={dismissPopup}
+          onDismissAllPopups={dismissAllPopups}
         />
-
-        {data.activePause && (
-          <div className="rounded-2xl bg-sky-500/15 border border-sky-400/30 px-4 py-3 text-xs sm:text-sm text-sky-100 flex items-center gap-2.5">
-            <Snowflake className="w-4 h-4 text-sky-300 shrink-0" />
-            <span>
-              <strong>
-                {PAUSE_REASON_LABELS[data.activePause.reason] ?? "Pause"} mode is
-                active
-              </strong>{" "}
-              (until {data.activePause.end_day_key}). Your{" "}
-              <strong>{wallet.streak_days}-day streak</strong> is safely frozen and
-              won&rsquo;t reset. Daily free streak credits are paused until you&rsquo;re
-              back — quests are optional!
-              {data.activePause.note ? ` Note: "${data.activePause.note}"` : ""}
-            </span>
-          </div>
-        )}
 
         {isBonusMuted && (
           <div className="rounded-2xl bg-amber-500/15 border border-amber-400/30 px-4 py-3 text-xs sm:text-sm text-amber-100 flex items-center gap-2.5">
@@ -1743,7 +1668,7 @@ export default function KidDashboard() {
         )}
 
         {/* Prominent Pending Receipt Confirmation Strip */}
-        {activeRedemptions.length > 0 && (
+        {activeRedemptions.length > 0 && tab !== "purchases" && (
           <section className="rounded-3xl bg-amber-500/10 border border-amber-400/35 p-4 sm:p-5 space-y-3 shadow-xs animate-fade-slide-up">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-bold text-amber-200 flex items-center gap-2 text-sm sm:text-base">
@@ -1904,53 +1829,65 @@ export default function KidDashboard() {
             </div>
           )}
 
-          <div className={`${isPhone ? "grid grid-cols-2 sm:grid-cols-4 w-full" : "flex flex-wrap w-full sm:w-auto"} gap-2`}>
+          <div className={`${isPhone ? `grid ${isBonusMuted ? "grid-cols-3" : "grid-cols-4"} w-full gap-1.5` : "flex flex-wrap w-full sm:w-auto gap-2"}`}>
             <button
               onClick={() => {
                 playSound("tap");
                 setReminderModalOpen(true);
               }}
-              className="min-h-[42px] px-3 py-2 rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
+              className={`${
+                isPhone
+                  ? "min-h-[46px] flex-col gap-0.5 px-1.5 py-1.5 text-[10px]"
+                  : "min-h-[40px] px-3 py-2 text-xs gap-1.5"
+              } rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 font-bold shadow-xs transition flex items-center justify-center`}
             >
               <AlarmClock className="w-3.5 h-3.5 shrink-0" />
-              <span>Set Reminder</span>
-              {(data.reminders || []).filter((r) => Boolean(r.event_at)).length > 0 && (
-                <span className="bg-slate-950/80 text-amber-300 text-[10px] px-1.5 py-0.5 rounded-full">
-                  {(data.reminders || []).filter((r) => Boolean(r.event_at)).length}
-                </span>
-              )}
+              <span className="truncate">
+                {isPhone ? "Remind" : "Set Reminder"}
+                {(data.reminders || []).length > 0 ? ` (${(data.reminders || []).length})` : ""}
+              </span>
             </button>
             <button
               onClick={() => setSuggestOpen(true)}
-              className="min-h-[42px] px-3 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
+              className={`${
+                isPhone
+                  ? "min-h-[46px] flex-col gap-0.5 px-1.5 py-1.5 text-[10px]"
+                  : "min-h-[40px] px-3 py-2 text-xs gap-1.5"
+              } rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold shadow-xs transition flex items-center justify-center`}
             >
               <Lightbulb className="w-3.5 h-3.5 shrink-0" />
-              <span>{isPhone ? "Suggest Quest" : "Suggest Habit / Chore"}</span>
+              <span className="truncate">
+                {isPhone ? "Suggest" : "Suggest Quest"}
+              </span>
             </button>
             <button
               onClick={() => setRewardReqOpen(true)}
-              className="min-h-[42px] px-3 py-2 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
+              className={`${
+                isPhone
+                  ? "min-h-[46px] flex-col gap-0.5 px-1.5 py-1.5 text-[10px]"
+                  : "min-h-[40px] px-3 py-2 text-xs gap-1.5"
+              } rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white font-bold shadow-xs transition flex items-center justify-center`}
             >
               <Gift className="w-3.5 h-3.5 shrink-0" />
-              <span>Request Reward</span>
-              {pendingRewardReqs.length > 0 && (
-                <span className="bg-slate-950/80 text-indigo-200 text-[10px] px-1.5 py-0.5 rounded-full">
-                  {pendingRewardReqs.length}
-                </span>
-              )}
+              <span className="truncate">
+                {isPhone ? "Wish" : "Request Reward"}
+                {pendingRewardReqs.length > 0 ? ` (${pendingRewardReqs.length})` : ""}
+              </span>
             </button>
             {!isBonusMuted && (
               <button
                 onClick={() => setBonusOpen(true)}
-                className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5"
+                className={`${
+                  isPhone
+                    ? "min-h-[46px] flex-col gap-0.5 px-1.5 py-1.5 text-[10px]"
+                    : "min-h-[40px] px-3.5 py-2 text-xs gap-1.5"
+                } rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 font-bold shadow-xs transition flex items-center justify-center`}
               >
                 <HandHeart className="w-3.5 h-3.5 shrink-0" />
-                <span>Ask Bonus</span>
-                {pendingBonuses.length > 0 && (
-                  <span className="bg-slate-950 text-amber-300 text-[10px] px-1.5 py-0.5 rounded-full">
-                    {pendingBonuses.length}
-                  </span>
-                )}
+                <span className="truncate">
+                  {isPhone ? "Bonus" : "Ask Bonus"}
+                  {pendingBonuses.length > 0 ? ` (${pendingBonuses.length})` : ""}
+                </span>
               </button>
             )}
           </div>
@@ -2124,123 +2061,60 @@ export default function KidDashboard() {
 
         {/* Tab 2: Stats */}
         {tab === "stats" && (
-          <div className="space-y-5 animate-fade-slide-up">
-            <section className="rounded-3xl border border-indigo-400/20 bg-slate-900/80 p-4 sm:p-5 space-y-4 shadow-lg">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
-                    <BarChart3 className="w-5 h-5 text-indigo-300" />
-                    My Statistics
-                  </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Lifetime totals, savings breakdown, and streak status
-                  </p>
-                </div>
-                {data.activePause ? (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-500/20 border border-sky-300/35 text-[11px] font-bold text-sky-100">
-                    <Snowflake className="w-3.5 h-3.5 text-sky-300" />
-                    Streak Frozen until {data.activePause.end_day_key}
-                  </span>
-                ) : wallet.streak_days > 0 ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/25 text-[11px] font-bold text-amber-200">
-                    <Flame className="w-3 h-3 text-orange-400" />+
-                    {Math.min(wallet.streak_days, 30)}/day free streak
-                  </span>
-                ) : null}
-              </div>
+          <div className="space-y-4 animate-fade-slide-up">
+            <EarningsChart
+              currencySymbol={household.currency_symbol}
+              fixedKidId={profile.id}
+              title="My Earnings Chart"
+            />
 
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="rounded-2xl bg-slate-950/65 p-3.5 sm:p-4 border border-amber-400/20">
-                  <div className="text-xs text-slate-300 flex items-center gap-1.5">
+            <section className="rounded-2xl border border-indigo-400/20 bg-slate-900/80 p-3.5 sm:p-5 space-y-3 shadow-lg">
+              <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-indigo-300" />
+                My Statistics
+              </h2>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="rounded-2xl bg-slate-950/65 p-3 border border-amber-400/20">
+                  <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
                     <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                     All-Time Earned
                   </div>
-                  <div className="text-2xl font-extrabold mt-1.5 tabular-nums text-amber-300">
+                  <div className="text-xl sm:text-2xl font-extrabold mt-1 tabular-nums text-amber-300">
                     {wallet.lifetime_earned}
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    Total credits earned
-                  </div>
                 </div>
 
-                <div className="rounded-2xl bg-slate-950/65 p-3.5 sm:p-4 border border-white/10">
-                  <div className="text-xs text-slate-300 flex items-center gap-1.5">
-                    <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                    Daily Streak
-                  </div>
-                  <div className="text-2xl font-extrabold mt-1.5 tabular-nums text-white flex items-baseline gap-1.5">
-                    <span>{wallet.streak_days}</span>
-                    <span className="text-sm font-semibold text-slate-300">
-                      {wallet.streak_days === 1 ? "day" : "days"}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    {data.activePause
-                      ? "Frozen — protected"
-                      : "Keep doing 1 daily habit!"}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-slate-950/65 p-3.5 sm:p-4 border border-white/10">
-                  <div className="text-xs text-slate-300 flex items-center gap-1.5">
+                <div className="rounded-2xl bg-slate-950/65 p-3 border border-white/10">
+                  <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
                     <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                     In Escrow
                   </div>
-                  <div className="text-2xl font-extrabold mt-1.5 tabular-nums text-white">
+                  <div className="text-xl sm:text-2xl font-extrabold mt-1 tabular-nums text-white">
                     {wallet.escrow_credits}
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    Deducted when ticked Received
-                  </div>
                 </div>
 
-                <div className="rounded-2xl bg-slate-950/65 p-3.5 sm:p-4 border border-white/10">
-                  <div className="text-xs text-slate-300 flex items-center gap-1.5">
-                    <Wallet className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                    Total Saved
+                <div className="rounded-2xl bg-slate-950/65 p-3 border border-white/10">
+                  <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    Completed Today
                   </div>
-                  <div className="text-2xl font-extrabold mt-1.5 tabular-nums text-emerald-300">
-                    {wallet.saved_credits}
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-                    Worth{" "}
-                    {formatMoney(
-                      wallet.saved_money_minor,
-                      household.currency_symbol
-                    )}
-                    {wallet.locked_credits > 0
-                      ? ` · ${wallet.locked_credits} locked`
-                      : ""}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2.5 pt-1">
-                <div className="rounded-2xl bg-slate-950/50 p-3 border border-white/10 text-center">
-                  <div className="text-lg font-extrabold text-white tabular-nums">
+                  <div className="text-xl sm:text-2xl font-extrabold mt-1 tabular-nums text-white">
                     {quests
                       .filter((q) => q.cadence === "DAILY")
                       .reduce((sum, q) => sum + q.completed_count, 0)}
                   </div>
-                  <div className="text-[10px] sm:text-xs text-slate-400">
-                    Completed Today
-                  </div>
                 </div>
-                <div className="rounded-2xl bg-slate-950/50 p-3 border border-white/10 text-center">
-                  <div className="text-lg font-extrabold text-white tabular-nums">
-                    {(data.creditGoals || []).filter((g) => g.is_completed).length} /{" "}
-                    {(data.creditGoals || []).length}
-                  </div>
-                  <div className="text-[10px] sm:text-xs text-slate-400">
+
+                <div className="rounded-2xl bg-slate-950/65 p-3 border border-white/10">
+                  <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
                     Goals Reached
                   </div>
-                </div>
-                <div className="rounded-2xl bg-slate-950/50 p-3 border border-white/10 text-center">
-                  <div className="text-lg font-extrabold text-white tabular-nums">
-                    {wallet.locked_credits}
-                  </div>
-                  <div className="text-[10px] sm:text-xs text-slate-400">
-                    Locked Credits
+                  <div className="text-xl sm:text-2xl font-extrabold mt-1 tabular-nums text-indigo-200">
+                    {(data.creditGoals || []).filter((g) => g.is_completed).length} /{" "}
+                    {(data.creditGoals || []).length}
                   </div>
                 </div>
               </div>

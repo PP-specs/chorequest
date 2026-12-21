@@ -8,7 +8,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellRing, CheckCircle2, Smartphone, Star, X } from "lucide-react";
+import { Bell, BellRing, Smartphone, Star, X } from "lucide-react";
 import type { PublicProfile } from "@/db/types";
 import {
   isPushEndpointSynced,
@@ -63,6 +63,7 @@ interface NotificationManagerProps {
   onSetMainDevice?: () => Promise<void>;
   popups: InAppPopupAlert[];
   onDismissPopup: (id: string) => void;
+  onDismissAllPopups?: () => void;
 }
 
 export default function NotificationManager({
@@ -73,6 +74,7 @@ export default function NotificationManager({
   onSetMainDevice,
   popups,
   onDismissPopup,
+  onDismissAllPopups,
 }: NotificationManagerProps) {
   const { isPhone } = useDeviceProfile();
   const isClient = useIsClient();
@@ -81,6 +83,7 @@ export default function NotificationManager({
   const [settingMain, setSettingMain] = useState(false);
   const [iosHelpOpen, setIosHelpOpen] = useState(false);
   const seenPopupIdsRef = useRef<Set<string>>(new Set());
+  const lastPopupAtRef = useRef<number>(0);
 
   useEffect(() => {
     let hasNewPopup = false;
@@ -91,13 +94,42 @@ export default function NotificationManager({
       }
     }
     if (hasNewPopup) {
+      lastPopupAtRef.current = Date.now();
       playSound("alert");
     }
   }, [popups]);
+
+  // Dismiss in-app popup alerts after any singular user input anywhere in the app
+  useEffect(() => {
+    if (popups.length === 0) return;
+
+    const dismissAll = () => {
+      if (onDismissAllPopups) {
+        onDismissAllPopups();
+      } else {
+        for (const p of popups) onDismissPopup(p.id);
+      }
+    };
+
+    const handleUserInput = (ev: Event) => {
+      // Tiny grace period so the tap/click that triggered the popup doesn't instantly kill it
+      if (Date.now() - lastPopupAtRef.current < 250) return;
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest?.("[data-popup-alert]")) return;
+      dismissAll();
+    };
+
+    window.addEventListener("pointerdown", handleUserInput, { passive: true });
+    window.addEventListener("keydown", handleUserInput, { passive: true });
+    window.addEventListener("touchstart", handleUserInput, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleUserInput);
+      window.removeEventListener("keydown", handleUserInput);
+      window.removeEventListener("touchstart", handleUserInput);
+    };
+  }, [popups, onDismissAllPopups, onDismissPopup]);
+
   const isThisMain = primaryProfile?.id === profileId;
-  const pushOwnerLabel = primaryProfile
-    ? `${primaryProfile.avatar_emoji} ${primaryProfile.name}`
-    : profileName || "this profile";
 
   const syncSubscriptionToServer = useCallback(
     async (sub: PushSubscription, force = false) => {
@@ -226,6 +258,7 @@ export default function NotificationManager({
             {popups.map((popup) => (
               <div
                 key={popup.id}
+                data-popup-alert="true"
                 className={`pointer-events-auto rounded-2xl border border-amber-400/45 shadow-2xl shadow-black/60 px-3.5 py-3 flex items-start gap-3 animate-pop-in ${
                   isPhone ? "bg-slate-900" : "bg-slate-900/95 backdrop-blur-xl"
                 }`}
@@ -312,36 +345,8 @@ export default function NotificationManager({
         </div>
       )}
 
-      {status === "subscribed" && (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/20 px-2.5 py-1 rounded-full">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>
-              Mobile Push Alerts Active • Linked to{" "}
-              <strong className="text-emerald-200">{pushOwnerLabel}</strong>
-            </span>
-          </div>
-          {!isThisMain && canSetMain && onSetMainDevice && (
-            <button
-              type="button"
-              disabled={settingMain}
-              onClick={async () => {
-                setSettingMain(true);
-                try {
-                  await onSetMainDevice();
-                } finally {
-                  setSettingMain(false);
-                }
-              }}
-              className="ui-press inline-flex items-center gap-1 text-[11px] font-bold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-2.5 py-1 rounded-full"
-            >
-              <Star className="w-3 h-3" />
-              {settingMain ? "Saving..." : "Make This My Main Device"}
-            </button>
-          )}
-        </div>
-      )}
-      {status !== "subscribed" && !isThisMain && canSetMain && onSetMainDevice && (
+      {/* Only offer Main Device setup button when this profile is not yet main */}
+      {!isThisMain && canSetMain && onSetMainDevice && (
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -361,12 +366,6 @@ export default function NotificationManager({
               ? "Saving..."
               : `Make ${profileName || "this"} Main Account on This Device`}
           </button>
-        </div>
-      )}
-      {isThisMain && status !== "subscribed" && (
-        <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-200 bg-amber-400/10 border border-amber-400/25 px-2.5 py-1 rounded-full">
-          <Star className="w-3 h-3 text-amber-300 fill-amber-300" />
-          Main Account on This Device
         </div>
       )}
     </>

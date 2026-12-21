@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import {
   AlarmClock,
   ArrowLeftRight,
+  BarChart3,
   BellRing,
   Check,
   Clock,
@@ -18,7 +19,6 @@ import {
   Fingerprint,
   Gift,
   HandHeart,
-  Laptop,
   Lightbulb,
   ListChecks,
   MessageCircle,
@@ -28,7 +28,6 @@ import {
   Settings,
   Shield,
   ShieldCheck,
-  Smartphone,
   Snowflake,
   Sunrise,
   Trash2,
@@ -38,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import CustomIconPicker from "@/components/CustomIconPicker";
+import EarningsChart from "@/components/EarningsChart";
 import FamilyMessages from "@/components/FamilyMessages";
 import Modal from "@/components/Modal";
 import NotificationManager, {
@@ -82,7 +82,7 @@ import type {
   UnreadMessageSummary,
 } from "@/db/types";
 
-type ParentTab = "queue" | "quests" | "rewards" | "messages" | "kids";
+type ParentTab = "queue" | "stats" | "quests" | "rewards" | "messages" | "kids";
 
 const FAMILY_ICONS = ["🏆", "🏡", "🦁", "🚀", "🌟", "💎", "🏰", "🌈"];
 const QUEST_ICONS = ["🦷", "🛁", "🎒", "💧", "🪴", "👕", "📚", "🧹", "🛏️", "⭐"];
@@ -133,6 +133,7 @@ export default function ParentDashboard() {
     const t = params.get("tab");
     if (
       t === "queue" ||
+      t === "stats" ||
       t === "quests" ||
       t === "rewards" ||
       t === "messages" ||
@@ -149,6 +150,10 @@ export default function ParentDashboard() {
 
   const dismissPopup = useCallback((id: string) => {
     setPopups((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const dismissAllPopups = useCallback(() => {
+    setPopups([]);
   }, []);
 
   const pushPopup = useCallback((alert: Omit<InAppPopupAlert, "id">) => {
@@ -1056,25 +1061,18 @@ export default function ParentDashboard() {
                 <span className="hidden sm:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
                   {profile.name} (Parent)
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-white/10 text-indigo-200 border border-white/10 shrink-0">
-                  {isPhone ? (
-                    <Smartphone className="w-2.5 h-2.5 text-amber-300" />
-                  ) : (
-                    <Laptop className="w-2.5 h-2.5 text-amber-300" />
-                  )}
-                  <span className="hidden xs:inline">
-                    {isPhone ? "Mobile" : "Laptop"}
-                  </span>
-                </span>
               </div>
-              <div className="text-xs text-slate-400 truncate">
-                Code:{" "}
-                <span className="font-mono text-amber-300">
-                  {household.family_code}
-                </span>
-                {!isPhone && (
+              <div className="text-[11px] sm:text-xs text-slate-400 truncate">
+                {isPhone ? (
+                  <span className="font-mono text-amber-300">
+                    {household.family_code}
+                  </span>
+                ) : (
                   <>
-                    {" "}
+                    Code:{" "}
+                    <span className="font-mono text-amber-300">
+                      {household.family_code}
+                    </span>{" "}
                     • {household.rate_credits} Credits ={" "}
                     {formatMoney(
                       household.rate_money_minor,
@@ -1105,40 +1103,7 @@ export default function ParentDashboard() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-3.5 sm:px-4 pt-4 sm:pt-6 space-y-5 sm:space-y-6">
-        {/* Quick Stats Strip */}
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-          <StatCard
-            index={0}
-            label="Pending Deliveries"
-            value={pendingDeliveries.length}
-            accent="text-indigo-200 bg-indigo-500/15 border-indigo-400/25"
-          />
-          <StatCard
-            index={1}
-            label="Chore Approvals"
-            value={pendingLogs.length}
-            accent="text-emerald-200 bg-emerald-500/15 border-emerald-400/25"
-          />
-          <StatCard
-            index={2}
-            label={isPhone ? "Kid Requests" : "Kid Requests (Bonus, Quests & Rewards)"}
-            value={
-              pendingBonusRequests.length +
-              pendingQuestRequests.length +
-              pendingRewardRequests.length
-            }
-            accent="text-amber-200 bg-amber-500/15 border-amber-400/25"
-          />
-          <StatCard
-            index={3}
-            label="Household Members"
-            value={parents.length + kids.length}
-            sub={`${parents.length} parent${parents.length > 1 ? "s" : ""}, ${kids.length} kid${kids.length > 1 ? "s" : ""}`}
-            accent="text-slate-100 bg-slate-900/75 border-white/10"
-          />
-        </section>
-
+      <main className="max-w-6xl mx-auto px-3.5 sm:px-4 pt-3.5 sm:pt-5 space-y-4 sm:space-y-5">
         <NotificationManager
           profileId={profile.id}
           profileName={profile.name}
@@ -1147,6 +1112,7 @@ export default function ParentDashboard() {
           onSetMainDevice={handleSetMainDevice}
           popups={popups}
           onDismissPopup={dismissPopup}
+          onDismissAllPopups={dismissAllPopups}
         />
 
         {passkeySupported && (data.passkeys || []).length === 0 && (
@@ -1210,7 +1176,13 @@ export default function ParentDashboard() {
               active={tab === "queue"}
               onClick={() => setTab("queue")}
               icon={<ShieldCheck className="w-4 h-4" />}
-              label={`Action Queue (${totalQueueCount})`}
+              label={`Queue (${totalQueueCount})`}
+            />
+            <TabBtn
+              active={tab === "stats"}
+              onClick={() => setTab("stats")}
+              icon={<BarChart3 className="w-4 h-4" />}
+              label="Stats"
             />
             <TabBtn
               active={tab === "quests"}
@@ -1222,37 +1194,46 @@ export default function ParentDashboard() {
               active={tab === "rewards"}
               onClick={() => setTab("rewards")}
               icon={<Gift className="w-4 h-4" />}
-              label="Rewards & Settings"
+              label="Shop"
             />
             <TabBtn
               active={tab === "messages"}
               onClick={() => setTab("messages")}
               icon={<MessageCircle className="w-4 h-4" />}
-              label="Messages"
+              label="Chat"
               badge={unreadSummary.total}
             />
             <TabBtn
               active={tab === "kids"}
               onClick={() => setTab("kids")}
               icon={<Users className="w-4 h-4" />}
-              label="Family & Audit"
+              label="Family"
             />
           </div>
         )}
 
-        {/* Tab 1: Action Queue */}
+        {/* Tab 1: Action Queue (Quest Approvals first, zero-count sections hidden) */}
         {tab === "queue" && (
-          <div className="space-y-6 animate-fade-slide-up">
+          <div className="flex flex-col gap-4 sm:gap-5 animate-fade-slide-up">
+            {totalQueueCount === 0 && (
+              <section className="rounded-2xl border border-white/10 bg-slate-900/75 p-8 text-center space-y-2 shadow-lg">
+                <div className="text-3xl">✨</div>
+                <h2 className="text-base sm:text-lg font-bold text-white">
+                  All caught up!
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-400">
+                  Nothing waiting for review or delivery right now.
+                </p>
+              </section>
+            )}
+
             {overdueReviews && overdueReviews.total > 0 && (
-              <section className="rounded-3xl border border-amber-400/40 bg-amber-500/12 p-4 sm:p-5 space-y-2.5 shadow-lg">
+              <section className="order-0 rounded-2xl border border-amber-400/40 bg-amber-500/12 p-3.5 sm:p-4 space-y-1.5 shadow-lg">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm sm:text-base font-extrabold text-amber-200 flex items-center gap-2">
                     <Clock className="w-4 h-4 text-amber-300 shrink-0" />
                     5h+ Overdue Review Reminder ({overdueReviews.total})
                   </h2>
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/35 text-amber-100">
-                    Waiting for parent check-in
-                  </span>
                 </div>
                 <p className="text-xs sm:text-sm text-amber-50/90 leading-relaxed">
                   {overdueReviews.summaryText}
@@ -1260,16 +1241,13 @@ export default function ParentDashboard() {
               </section>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+            <div className="contents">
+              <section className={`order-2 bg-slate-900/75 backdrop-blur-md rounded-2xl border border-white/10 p-4 sm:p-5 space-y-3 shadow-lg ${pendingDeliveries.length === 0 ? "hidden" : ""}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Gift className="w-5 h-5 text-indigo-400" />
+                  <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                    <Gift className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-400" />
                     Bought Rewards ({pendingDeliveries.length})
                   </h2>
-                  <span className="text-xs text-slate-400">
-                    Escrow settles on kid receipt tick
-                  </span>
                 </div>
 
                 {pendingDeliveries.length === 0 ? (
@@ -1384,9 +1362,9 @@ export default function ParentDashboard() {
                 )}
               </section>
 
-              <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <ListChecks className="w-5 h-5 text-emerald-400" />
+              <section className={`order-1 bg-slate-900/75 backdrop-blur-md rounded-2xl border border-white/10 p-4 sm:p-5 space-y-3 shadow-lg ${pendingLogs.length === 0 ? "hidden" : ""}`}>
+                <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                  <ListChecks className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
                   Quest Approvals ({pendingLogs.length})
                 </h2>
 
@@ -1713,15 +1691,12 @@ export default function ParentDashboard() {
             </div>
 
             {/* Kid Quest Suggestions */}
-            <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+            <section className={`order-4 bg-slate-900/75 backdrop-blur-md rounded-2xl border border-white/10 p-4 sm:p-5 space-y-3 shadow-lg ${pendingQuestRequests.length === 0 ? "hidden" : ""}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Lightbulb className="w-5 h-5 text-emerald-400" />
-                  Kid Habit & Chore Suggestions ({pendingQuestRequests.length})
+                <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                  <Lightbulb className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
+                  Quest Suggestions ({pendingQuestRequests.length})
                 </h2>
-                <span className="text-xs text-slate-400">
-                  Set the credit reward price and approve to add it to the quest board
-                </span>
               </div>
 
               {pendingQuestRequests.length === 0 ? (
@@ -1842,15 +1817,12 @@ export default function ParentDashboard() {
             </section>
 
             {/* Kid Reward Requests */}
-            <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+            <section className={`order-5 bg-slate-900/75 backdrop-blur-md rounded-2xl border border-white/10 p-4 sm:p-5 space-y-3 shadow-lg ${pendingRewardRequests.length === 0 ? "hidden" : ""}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Gift className="w-5 h-5 text-indigo-400" />
-                  Kid Reward Requests ({pendingRewardRequests.length})
+                <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                  <Gift className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-400" />
+                  Reward Requests ({pendingRewardRequests.length})
                 </h2>
-                <span className="text-xs text-slate-400">
-                  Set the credit cost and approve to add the prize to the Reward Shop
-                </span>
               </div>
 
               {pendingRewardRequests.length === 0 ? (
@@ -1971,15 +1943,12 @@ export default function ParentDashboard() {
             </section>
 
             {/* Bonus Credit Requests */}
-            <section className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 sm:p-6 space-y-4 shadow-lg">
+            <section className={`order-3 bg-slate-900/75 backdrop-blur-md rounded-2xl border border-white/10 p-4 sm:p-5 space-y-3 shadow-lg ${pendingBonusRequests.length === 0 ? "hidden" : ""}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <HandHeart className="w-5 h-5 text-amber-400" />
-                  Bonus Credit Requests ({pendingBonusRequests.length})
+                <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                  <HandHeart className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
+                  Bonus Requests ({pendingBonusRequests.length})
                 </h2>
-                <span className="text-xs text-slate-400">
-                  Adjust amount before approving, or mute a kid for 24h if they ask too often
-                </span>
               </div>
 
               {pendingBonusRequests.length === 0 ? (
@@ -2106,6 +2075,17 @@ export default function ParentDashboard() {
               )}
             </section>
 
+          </div>
+        )}
+
+        {/* Tab: Stats */}
+        {tab === "stats" && (
+          <div className="space-y-4 sm:space-y-5 animate-fade-slide-up">
+            <EarningsChart
+              currencySymbol={household.currency_symbol}
+              kids={kids}
+              title="Family & Child Earnings"
+            />
             {data.weeklyDigest && (
               <ParentWeeklyDigestCard digest={data.weeklyDigest} />
             )}
@@ -3053,53 +3033,34 @@ export default function ParentDashboard() {
               ))}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-amber-400/20 p-6 space-y-3 shadow-lg">
-                <div>
-                  <h3 className="font-bold text-white flex items-center gap-2">
-                    <AlarmClock className="w-5 h-5 text-amber-400" />
-                    Schedule Kid Reminder
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Set timed alerts like &ldquo;20 mins before Class&rdquo; so kids know when to leave.
-                  </p>
-                </div>
-                {kids.length === 0 ? (
-                  <p className="text-xs text-slate-400">
-                    Add a kid profile below first to schedule reminders.
-                  </p>
-                ) : (
-                  <ReminderComposerForm
-                    kids={kids}
-                    defaultKidId={kids[0]?.id}
-                    onCreated={async (rem) => {
-                      setBanner({
-                        type: "success",
-                        text: `Scheduled "${rem.title}" for ${rem.kid_name || "kid"}!`,
-                      });
-                      await loadDashboard();
+            <div className="bg-slate-900/75 backdrop-blur-md rounded-2xl border border-white/10 p-4 sm:p-5 space-y-3 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-white flex items-center gap-2 text-sm sm:text-base">
+                  <BellRing className="w-4 h-4 text-indigo-400" />
+                  Active Kid Reminders ({(data.reminders || []).length})
+                </h3>
+                {kids.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      playSound("tap");
+                      setScheduleKidId(kids[0].id);
                     }}
-                    onError={(msg) => setBanner({ type: "error", text: msg })}
-                  />
+                    className="ui-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-xs font-bold text-amber-200"
+                  >
+                    <AlarmClock className="w-3.5 h-3.5" />+ Schedule
+                  </button>
                 )}
               </div>
-
-              <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-3 shadow-lg">
-                <h3 className="font-bold text-white flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2">
-                    <BellRing className="w-5 h-5 text-indigo-400" />
-                    Active Kid Reminders ({(data.reminders || []).length})
-                  </span>
-                </h3>
-                <div className="max-h-96 overflow-y-auto pr-1">
-                  <ActiveRemindersList
-                    reminders={data.reminders || []}
-                    showKidBadge
-                    busyId={dismissingRemId}
-                    onDismiss={handleDismissReminder}
-                    emptyText="No active reminders scheduled for your kids yet."
-                  />
-                </div>
+              <div className="max-h-96 overflow-y-auto pr-1">
+                <ActiveRemindersList
+                  reminders={data.reminders || []}
+                  showKidBadge
+                  busyId={dismissingRemId}
+                  onDismiss={handleDismissReminder}
+                  emptyText="No active reminders scheduled for your kids yet."
+                />
               </div>
             </div>
 
@@ -3815,7 +3776,7 @@ export default function ParentDashboard() {
       {isPhone && (
         <nav
           aria-label="Parent navigation"
-          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18] [backface-visibility:hidden] border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18] [backface-visibility:hidden] border-t border-white/15 px-1 pt-1 pb-[calc(0.4rem+env(safe-area-inset-bottom))] grid grid-cols-6 gap-0.5 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
         >
           {(
             [
@@ -3825,6 +3786,13 @@ export default function ParentDashboard() {
                 Icon: ShieldCheck,
                 badge: totalQueueCount,
                 badgeColor: "bg-amber-400 text-slate-950",
+              },
+              {
+                id: "stats",
+                label: "Stats",
+                Icon: BarChart3,
+                badge: 0,
+                badgeColor: "",
               },
               {
                 id: "quests",
@@ -3865,60 +3833,36 @@ export default function ParentDashboard() {
                   playSound("tap");
                   setTab(id);
                 }}
-                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[10px] font-bold transition ${
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[9.5px] tracking-tight font-bold transition ${
                   active
-                    ? "bg-indigo-500/25 text-indigo-200 border border-indigo-400/35"
+                    ? "bg-indigo-500/20 text-indigo-100"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                <Icon className={`w-4 h-4 ${active ? "text-amber-300" : ""}`} />
-                <span>{label}</span>
-                {badge > 0 && (
-                  <span
-                    aria-label={
-                      id === "messages"
-                        ? `${badge} unread messages`
-                        : `${badge} pending queue items`
-                    }
-                    className={`absolute top-1 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center animate-badge-pop ${badgeColor}`}
-                  >
-                    {badge > 99 ? "99+" : badge}
-                  </span>
+                {active && (
+                  <span className="absolute top-0 inset-x-3 h-0.5 rounded-full bg-amber-300" />
                 )}
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon className={`w-4 h-4 ${active ? "text-amber-300" : ""}`} />
+                  {badge > 0 && (
+                    <span
+                      aria-label={
+                        id === "messages"
+                          ? `${badge} unread messages`
+                          : `${badge} pending queue items`
+                      }
+                      className={`absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center animate-badge-pop ${badgeColor}`}
+                    >
+                      {badge > 99 ? "99+" : badge}
+                    </span>
+                  )}
+                </span>
+                <span>{label}</span>
               </button>
             );
           })}
         </nav>
       )}
-    </div>
-  );
-}
-
-function StatCard({
-  index = 0,
-  label,
-  value,
-  sub,
-  accent,
-}: {
-  index?: number;
-  label: string;
-  value: number;
-  sub?: string;
-  accent: string;
-}) {
-  return (
-    <div
-      style={{ "--stagger": index } as React.CSSProperties}
-      className={`animate-card-enter rounded-2xl border p-3 sm:p-4 shadow-lg backdrop-blur-md hover:-translate-y-0.5 transition duration-200 ${accent}`}
-    >
-      <div className="text-[11px] sm:text-xs font-semibold opacity-85 leading-snug">
-        {label}
-      </div>
-      <div className="text-xl sm:text-2xl font-extrabold mt-0.5 tabular-nums">
-        {value}
-      </div>
-      {sub && <div className="text-[10px] sm:text-[11px] opacity-75 mt-0.5">{sub}</div>}
     </div>
   );
 }

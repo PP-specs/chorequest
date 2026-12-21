@@ -20,6 +20,7 @@ import {
   ensureBalanceRoundedUp,
   getActiveStreakPauseForKid,
   getDashboardVersionStamp,
+  getEarningsStats,
   getFamilyWeeklyDigest,
   getHousehold,
   getHouseholdByCode,
@@ -1844,5 +1845,61 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(oddFirst).toBe(3); // 1 -> 4 cr (₹1.20)
     const oddSecond = await ensureBalanceRoundedUp(db, oddHousehold, kid2Id);
     expect(oddSecond).toBe(0); // stops cleanly because last entry is ROUND_UP
+  });
+
+  it("computes Week, Month, Year, and All-Time earnings stats for family and individual kid", async () => {
+    const { db, household, kid1Id, kid2Id } = await setupTestContext();
+    await db.run(
+      `INSERT INTO credit_ledger (
+         household_id, kid_id, entry_type, available_delta, escrow_delta, reference_type, description, created_at
+       ) VALUES
+         (?, ?, 'EARN', 50, 0, 'QUEST_LOG', 'Today kid1', '2026-12-21 06:00:00'),
+         (?, ?, 'EARN', 30, 0, 'QUEST_LOG', 'Last week kid1', '2026-12-10 06:00:00'),
+         (?, ?, 'EARN', 100, 0, 'QUEST_LOG', 'Last year kid2', '2026-02-10 06:00:00')`,
+      household.id,
+      kid1Id,
+      household.id,
+      kid1Id,
+      household.id,
+      kid2Id
+    );
+
+    const now = new Date("2026-12-21T12:00:00Z");
+    const weekKid1 = await getEarningsStats(
+      db,
+      household,
+      { range: "WEEK", kidId: kid1Id },
+      now
+    );
+    expect(weekKid1.buckets).toHaveLength(7);
+    expect(weekKid1.total_credits).toBe(50);
+    expect(weekKid1.total_money_minor).toBe(2500);
+
+    const monthKid1 = await getEarningsStats(
+      db,
+      household,
+      { range: "MONTH", kidId: kid1Id },
+      now
+    );
+    expect(monthKid1.buckets).toHaveLength(30);
+    expect(monthKid1.total_credits).toBe(80);
+
+    const yearAll = await getEarningsStats(
+      db,
+      household,
+      { range: "YEAR", kidId: "ALL" },
+      now
+    );
+    expect(yearAll.buckets).toHaveLength(12);
+    expect(yearAll.total_credits).toBe(180);
+
+    const allTimeKid2 = await getEarningsStats(
+      db,
+      household,
+      { range: "ALL_TIME", kidId: kid2Id },
+      now
+    );
+    expect(allTimeKid2.total_credits).toBe(100);
+    expect(allTimeKid2.total_money_minor).toBe(5000);
   });
 });

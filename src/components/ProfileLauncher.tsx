@@ -1325,18 +1325,6 @@ export default function ProfileLauncher() {
               {household.rate_credits} Credits ={" "}
               {formatMoney(household.rate_money_minor, household.currency_symbol)}
             </span>
-            <span className="text-slate-600">•</span>
-            <span className="inline-flex items-center gap-1 text-indigo-200">
-              {isPhone ? (
-                <>
-                  <Smartphone className="w-3 h-3 text-amber-300" /> Phone View
-                </>
-              ) : (
-                <>
-                  <Laptop className="w-3 h-3 text-amber-300" /> Laptop View
-                </>
-              )}
-            </span>
           </div>
           <h1 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight flex items-center justify-center gap-2.5 sm:gap-3">
             <span>{household.icon || "🏆"}</span>
@@ -1933,96 +1921,6 @@ export default function ProfileLauncher() {
                 className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-sm font-bold text-white"
               >
                 {submitting ? "Adding..." : "Create Profile"}
-              </button>
-            </div>
-          </form>
-        )}
-      </Modal>
-
-      {/* Main Device Account PIN Authorization Modal */}
-      <Modal
-        open={Boolean(primaryPinTarget)}
-        onClose={() => {
-          setPrimaryPinTarget(null);
-          setPrimaryPinInput("");
-          setError(null);
-        }}
-        maxWidthClass="max-w-sm"
-        title={
-          <span>
-            <Star className="w-4 h-4 text-amber-300 inline mr-1.5" />
-            Authorize Main Device Account
-          </span>
-        }
-      >
-        {primaryPinTarget && (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              await saveMainDeviceProfile(
-                primaryPinTarget.profile ? primaryPinTarget.profile.id : null,
-                primaryPinInput
-              );
-            }}
-            className="space-y-4"
-          >
-            <p className="text-xs text-slate-300 leading-relaxed">
-              {primaryPinTarget.profile ? (
-                <>
-                  Enter the 4-digit <strong className="text-white">Family PIN</strong> to set{" "}
-                  <strong className="text-amber-200">
-                    {primaryPinTarget.profile.avatar_emoji}{" "}
-                    {primaryPinTarget.profile.name}
-                  </strong>{" "}
-                  as this device&apos;s main account.
-                </>
-              ) : (
-                <>
-                  Enter the 4-digit <strong className="text-white">Family PIN</strong> to clear the Parent main account lock on this device.
-                </>
-              )}
-            </p>
-            {error && (
-              <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-200 text-center font-medium animate-shake">
-                {error}
-              </div>
-            )}
-            <input
-              type="password"
-              inputMode="numeric"
-              autoFocus={!isPhone}
-              maxLength={4}
-              pattern="\d{4}"
-              required
-              value={primaryPinInput}
-              onChange={(e) =>
-                updatePinDigits(
-                  e.target.value,
-                  primaryPinInput,
-                  setPrimaryPinInput
-                )
-              }
-              placeholder="••••"
-              className="w-full text-center text-2xl font-mono tracking-[0.75em] rounded-2xl bg-slate-950 border border-white/15 text-white placeholder:text-slate-500 py-3 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPrimaryPinTarget(null);
-                  setPrimaryPinInput("");
-                  setError(null);
-                }}
-                className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300 hover:bg-white/5"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || primaryPinInput.length !== 4}
-                className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-sm font-extrabold text-slate-950"
-              >
-                {submitting ? "Saving..." : "Confirm"}
               </button>
             </div>
           </form>

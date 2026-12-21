@@ -365,6 +365,29 @@ export interface OverdueParentReviewSummary {
   summaryText: string;
 }
 
+export type StatsRange = "WEEK" | "MONTH" | "YEAR" | "ALL_TIME";
+
+export interface EarningsBucket {
+  key: string;
+  label: string;
+  credits: number;
+  money_minor: number;
+  quests: number;
+}
+
+export interface EarningsStatsResponse {
+  range: StatsRange;
+  kid_id: number | "ALL";
+  currency_symbol: string;
+  total_credits: number;
+  total_money_minor: number;
+  total_quests: number;
+  total_spent_credits: number;
+  total_streak_bonus_credits: number;
+  total_round_up_credits: number;
+  buckets: EarningsBucket[];
+}
+
 export interface PushSubscriptionRecord {
   id: number;
   household_id: number;
