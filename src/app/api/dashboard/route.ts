@@ -10,6 +10,7 @@ import {
 } from "@/lib/api-helpers";
 import {
   awardDailyStreakBonusIfEligible,
+  ensureBalanceRoundedUp,
   getActiveStreakPauseForKid,
   getDashboardVersionStamp,
   getFamilyWeeklyDigest,
@@ -85,6 +86,7 @@ export async function GET(req: Request) {
       dayKey: string;
     } | null = null;
     let anyStreakAwarded = false;
+    let anyRoundedUp = false;
     if (profile.role === "KID") {
       dailyStreakBonus = await awardDailyStreakBonusIfEligible(
         db,
@@ -92,10 +94,14 @@ export async function GET(req: Request) {
         profile.id
       );
       anyStreakAwarded = Boolean(dailyStreakBonus);
+      const rounded = await ensureBalanceRoundedUp(db, household, profile.id);
+      if (rounded > 0) anyRoundedUp = true;
     } else {
       for (const k of kidProfiles) {
         const awarded = await awardDailyStreakBonusIfEligible(db, household, k.id);
         if (awarded) anyStreakAwarded = true;
+        const rounded = await ensureBalanceRoundedUp(db, household, k.id);
+        if (rounded > 0) anyRoundedUp = true;
       }
     }
 
@@ -103,7 +109,8 @@ export async function GET(req: Request) {
       rolledCount > 0 ||
       dispatched.length > 0 ||
       overdueDispatched.total > 0 ||
-      anyStreakAwarded
+      anyStreakAwarded ||
+      anyRoundedUp
         ? await getDashboardVersionStamp(
             db,
             household,

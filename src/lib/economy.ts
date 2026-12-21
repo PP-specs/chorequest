@@ -299,6 +299,36 @@ async function applyRoundUpToWholeMajor(
 }
 
 /**
+ * Ensures an existing kid balance (e.g. before the round-up rule shipped, or
+ * right after a household rate change) is rounded up to the next whole rupee
+ * without looping infinitely on indivisible conversion rates.
+ */
+export async function ensureBalanceRoundedUp(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  options?: { force?: boolean }
+): Promise<number> {
+  return withTransaction(db, async (tx) => {
+    if (!options?.force) {
+      const lastEntry = await tx.get<{ reference_type: string | null }>(
+        `SELECT reference_type
+         FROM credit_ledger
+         WHERE kid_id = ? AND household_id = ? AND available_delta != 0
+         ORDER BY id DESC
+         LIMIT 1`,
+        kidId,
+        household.id
+      );
+      if (lastEntry?.reference_type === "ROUND_UP") {
+        return 0;
+      }
+    }
+    return applyRoundUpToWholeMajor(tx, household, kidId);
+  });
+}
+
+/**
  * Automatically grants `min(streak_days, 30)` free credits once per local day
  * when a kid has an active daily streak (`streak_days >= 1`).
  * Paused while the kid is inside an active Sick Day / Vacation streak freeze.
@@ -2818,6 +2848,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
+    "ru1",
     household.id,
     household.name,
     household.icon,
@@ -2896,6 +2927,7 @@ export async function getSessionVersionStamp(
   );
 
   const raw = [
+    "ru1",
     household.id,
     household.name,
     household.icon,

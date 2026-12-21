@@ -17,6 +17,7 @@ import {
   deleteStreakPause,
   dismissKidReminder,
   EconomyError,
+  ensureBalanceRoundedUp,
   getActiveStreakPauseForKid,
   getDashboardVersionStamp,
   getFamilyWeeklyDigest,
@@ -1797,5 +1798,51 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(roundUpEntries[0].description).toContain("₹11");
     expect(roundUpEntries[1].available_delta).toBe(3);
     expect(roundUpEntries[1].description).toContain("₹12");
+  });
+
+  it("immediately rounds pre-existing decimal balances like 1133 cr (₹226.60) on startup without looping", async () => {
+    const { db, household, kid1Id, kid2Id } = await setupTestContext();
+    await db.run(
+      "UPDATE households SET rate_credits = 5, rate_money_minor = 100 WHERE id = ?",
+      household.id
+    );
+    const updatedHousehold = (await getHousehold(db))!;
+
+    // Simulate pre-existing legacy balance of 1133 credits (₹226.60) inserted before round-up existed
+    await db.run(
+      `INSERT INTO credit_ledger (
+         household_id, kid_id, entry_type, available_delta, escrow_delta, reference_type, description
+       ) VALUES (?, ?, 'EARN', 1133, 0, 'QUEST_LOG', 'Legacy balance')`,
+      updatedHousehold.id,
+      kid1Id
+    );
+
+    const addedFirst = await ensureBalanceRoundedUp(db, updatedHousehold, kid1Id);
+    expect(addedFirst).toBe(2);
+    const walletAfter = await getKidWallet(db, kid1Id, updatedHousehold);
+    expect(walletAfter.available_credits).toBe(1135);
+    expect(walletAfter.available_money_minor).toBe(22700);
+
+    // Subsequent loads are clean no-ops
+    const addedSecond = await ensureBalanceRoundedUp(db, updatedHousehold, kid1Id);
+    expect(addedSecond).toBe(0);
+
+    // Indivisible rate (10 cr = ₹3): rounds once, never infinite-loops on repeated loads
+    await db.run(
+      "UPDATE households SET rate_credits = 10, rate_money_minor = 300 WHERE id = ?",
+      household.id
+    );
+    const oddHousehold = (await getHousehold(db))!;
+    await db.run(
+      `INSERT INTO credit_ledger (
+         household_id, kid_id, entry_type, available_delta, escrow_delta, reference_type, description
+       ) VALUES (?, ?, 'EARN', 1, 0, 'QUEST_LOG', 'Odd rate legacy')`,
+      oddHousehold.id,
+      kid2Id
+    );
+    const oddFirst = await ensureBalanceRoundedUp(db, oddHousehold, kid2Id);
+    expect(oddFirst).toBe(3); // 1 -> 4 cr (₹1.20)
+    const oddSecond = await ensureBalanceRoundedUp(db, oddHousehold, kid2Id);
+    expect(oddSecond).toBe(0); // stops cleanly because last entry is ROUND_UP
   });
 });

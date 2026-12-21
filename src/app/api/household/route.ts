@@ -7,7 +7,12 @@ import {
   requireParent,
   sanitizeHousehold,
 } from "@/lib/api-helpers";
-import { EconomyError, getHouseholdById } from "@/lib/economy";
+import {
+  EconomyError,
+  ensureBalanceRoundedUp,
+  getHouseholdById,
+  getProfiles,
+} from "@/lib/economy";
 
 export async function GET() {
   try {
@@ -99,6 +104,17 @@ export async function PATCH(req: Request) {
     );
 
     const updated = (await getHouseholdById(db, ctx.household.id))!;
+    const rateChanged =
+      updated.rate_credits !== ctx.household.rate_credits ||
+      updated.rate_money_minor !== ctx.household.rate_money_minor;
+    const profiles = await getProfiles(db, updated.id);
+    for (const p of profiles) {
+      if (p.role === "KID") {
+        await ensureBalanceRoundedUp(db, updated, p.id, {
+          force: rateChanged,
+        });
+      }
+    }
     return NextResponse.json({ household: sanitizeHousehold(updated) });
   } catch (err) {
     return handleApiError(err);
