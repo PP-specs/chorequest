@@ -57,6 +57,7 @@ import {
   upsertPushSubscription,
 } from "@/lib/push";
 import { seedStarterData } from "@/lib/seed";
+import { computeRoundUpToWholeMajor } from "@/lib/currency";
 import { computeStreak, expandDateRangesToKeys } from "@/lib/time";
 import type { Household, Quest, Reward } from "@/db/types";
 
@@ -197,7 +198,9 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(approved.status).toBe("CREDITED");
 
     const after = await getKidWallet(db, kid1Id, household);
-    expect(after.available_credits).toBe(waterPlants.credit_reward);
+    // 25 cr at 100 cr = ₹50 is ₹12.50 -> always rounds UP to ₹13 (26 cr)
+    expect(after.available_credits).toBe(26);
+    expect(after.available_money_minor).toBe(1300);
   });
 
   it("prevents double-spend via escrow and finalizes only on receipt confirmation", async () => {
@@ -374,7 +377,8 @@ describe("ChoreQuest Economy & Escrow", () => {
     );
     expect(approved.status).toBe("APPROVED");
     expect(approved.approved_credits).toBe(35);
-    expect((await getKidWallet(db, kid1Id, household)).available_credits).toBe(35);
+    // 35 cr at 100 cr = ₹50 is ₹17.50 -> rounds UP to ₹18 (36 cr)
+    expect((await getKidWallet(db, kid1Id, household)).available_credits).toBe(36);
 
     // Parent mutes kid for 24h
     const mutedKid = await setKidBonusMute(db, household, kid1Id, parentId, true, t0);
@@ -391,7 +395,8 @@ describe("ChoreQuest Economy & Escrow", () => {
       "SELECT * FROM quests WHERE title LIKE 'Brush Teeth%'"
     ))!;
     const regular = await logQuestCompletion(db, household, kid1Id, brushQuest.id, undefined, t12h);
-    expect(regular.wallet.available_credits).toBe(45);
+    // 36 (rounded up from 35) + 10 = 46 cr (₹23)
+    expect(regular.wallet.available_credits).toBe(46);
 
     // After 24h + 1 min, mute expires automatically
     const t25h = new Date("2026-12-14T11:00:00Z");
@@ -1178,7 +1183,9 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(claim2).toBeNull();
 
     const afterClaim = await getKidWallet(db, kid1.id, household, new Date("2026-12-18T10:00:00Z"));
-    expect(afterClaim.available_credits).toBe(beforeClaim.available_credits + 3);
+    // 30 + 3 = 33 cr (₹16.50) -> rounds UP to 34 cr (₹17)
+    expect(afterClaim.available_credits).toBe(beforeClaim.available_credits + 4);
+    expect(afterClaim.available_money_minor).toBe(1700);
 
     // Build a 35-day streak for kid2 -> capped at 30/day!
     const kid2 = (await getProfileById(db, household.id, kid2Id))!;
@@ -1718,5 +1725,77 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(rejectedWithoutReason.status).toBe("REJECTED");
     expect(rejectedWithoutReason.note).toBe("Second try");
     expect(rejectedWithoutReason.parent_note).toBeNull();
+  });
+
+  it("always rounds total credits UP to whole rupees when converted amount has decimals", async () => {
+    // User's example rate: 5 credits = ₹1 (100 minor units)
+    expect(computeRoundUpToWholeMajor(50, 5, 100)).toEqual({
+      bonusCredits: 0,
+      roundedCredits: 50,
+      targetMajor: 10,
+      targetMinor: 1000,
+    });
+    expect(computeRoundUpToWholeMajor(51, 5, 100)).toEqual({
+      bonusCredits: 4,
+      roundedCredits: 55,
+      targetMajor: 11,
+      targetMinor: 1100,
+    });
+    expect(computeRoundUpToWholeMajor(52, 5, 100)).toEqual({
+      bonusCredits: 3,
+      roundedCredits: 55,
+      targetMajor: 11,
+      targetMinor: 1100,
+    });
+    // Zero and negative debt never round up
+    expect(computeRoundUpToWholeMajor(0, 5, 100).bonusCredits).toBe(0);
+    expect(computeRoundUpToWholeMajor(-12, 5, 100).bonusCredits).toBe(0);
+
+    // End-to-end across additions using 5 credits = ₹1
+    const { db, household, parentId, kid1Id } = await setupTestContext();
+    await db.run(
+      "UPDATE households SET rate_credits = 5, rate_money_minor = 100 WHERE id = ?",
+      household.id
+    );
+    const updatedHousehold = (await getHousehold(db))!;
+
+    // Start with exact 50 credits (₹10) -> stays 50
+    await adjustCreditsManually(db, updatedHousehold, kid1Id, parentId, 50, "Start");
+    expect((await getKidWallet(db, kid1Id, updatedHousehold)).available_credits).toBe(50);
+
+    // Add +2 -> total 52 (₹10.40) -> rounds UP to 55 (₹11) with +3 ROUND_UP entry
+    await adjustCreditsManually(db, updatedHousehold, kid1Id, parentId, 2, "Small bonus");
+    const afterManual = await getKidWallet(db, kid1Id, updatedHousehold);
+    expect(afterManual.available_credits).toBe(55);
+    expect(afterManual.available_money_minor).toBe(1100);
+
+    // Complete AUTO_TRUST quest (+2) -> total 57 (₹11.40) -> rounds UP to 60 (₹12)
+    const qRes = await db.run(
+      `INSERT INTO quests (
+         household_id, title, description, icon, category, credit_reward,
+         verification_mode, scope, cadence, max_per_period
+       ) VALUES (?, 'Mini Task', '', '⭐', 'HABIT', 2, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 2)`,
+      updatedHousehold.id
+    );
+    const { wallet: afterQuest } = await logQuestCompletion(
+      db,
+      updatedHousehold,
+      kid1Id,
+      qRes.lastInsertRowid
+    );
+    expect(afterQuest.available_credits).toBe(60);
+    expect(afterQuest.available_money_minor).toBe(1200);
+
+    // Verify transparent ROUND_UP ledger entries exist
+    const roundUpEntries = await db.all<{ available_delta: number; description: string }>(
+      `SELECT available_delta, description FROM credit_ledger
+       WHERE kid_id = ? AND reference_type = 'ROUND_UP' ORDER BY id ASC`,
+      kid1Id
+    );
+    expect(roundUpEntries).toHaveLength(2);
+    expect(roundUpEntries[0].available_delta).toBe(3);
+    expect(roundUpEntries[0].description).toContain("₹11");
+    expect(roundUpEntries[1].available_delta).toBe(3);
+    expect(roundUpEntries[1].description).toContain("₹12");
   });
 });

@@ -34,7 +34,10 @@ import type {
   UnreadMessageSummary,
   VerificationMode,
 } from "@/db/types";
-import { creditsToMoneyMinor } from "@/lib/currency";
+import {
+  computeRoundUpToWholeMajor,
+  creditsToMoneyMinor,
+} from "@/lib/currency";
 import {
   computeNextRecurrence,
   computeStreak,
@@ -257,6 +260,45 @@ export async function getKidWallet(
 }
 
 /**
+ * Whenever credits are added to a kid's balance, check the kid's TOTAL credit
+ * balance and, if its converted currency value has a decimal fraction, round
+ * UP to the next whole rupee/currency unit by adding the required whole credits.
+ */
+async function applyRoundUpToWholeMajor(
+  tx: DbExecutor,
+  household: Household,
+  kidId: number
+): Promise<number> {
+  const row = await tx.get<{ total: number }>(
+    `SELECT COALESCE(SUM(available_delta), 0) AS total
+     FROM credit_ledger
+     WHERE kid_id = ? AND household_id = ?`,
+    kidId,
+    household.id
+  );
+  const total = row?.total ?? 0;
+  const result = computeRoundUpToWholeMajor(
+    total,
+    household.rate_credits,
+    household.rate_money_minor
+  );
+  if (result.bonusCredits <= 0) return 0;
+
+  await tx.run(
+    `INSERT INTO credit_ledger (
+       household_id, kid_id, entry_type, available_delta, escrow_delta,
+       reference_type, reference_id, description
+     ) VALUES (?, ?, 'EARN', ?, 0, 'ROUND_UP', ?, ?)`,
+    household.id,
+    kidId,
+    result.bonusCredits,
+    result.roundedCredits,
+    `⬆️ Rounded up to ${household.currency_symbol}${result.targetMajor} (+${result.bonusCredits} cr)`
+  );
+  return result.bonusCredits;
+}
+
+/**
  * Automatically grants `min(streak_days, 30)` free credits once per local day
  * when a kid has an active daily streak (`streak_days >= 1`).
  * Paused while the kid is inside an active Sick Day / Vacation streak freeze.
@@ -297,6 +339,8 @@ export async function awardDailyStreakBonusIfEligible(
       wallet.streak_days,
       `🔥 Free ${wallet.streak_days}-day streak bonus (+${bonusCredits} cr)`
     );
+
+    await applyRoundUpToWholeMajor(tx, household, kidId);
 
     return {
       credits: bonusCredits,
@@ -638,6 +682,7 @@ export async function logQuestCompletion(
           ? `Completed quest: ${quest.title} (🌅 +${earlyBirdBonus} Early Bird)`
           : `Completed quest: ${quest.title}`
       );
+      await applyRoundUpToWholeMajor(tx, household, kidId);
     }
 
     const log = (await tx.get<QuestLog>(
@@ -731,6 +776,7 @@ export async function reviewQuestLog(
             ? `Approved quest: ${quest.title} (🌅 +${earlyBirdExtra} Early Bird)`
             : `Approved quest: ${quest.title}`
       );
+      await applyRoundUpToWholeMajor(tx, household, log.kid_id);
     } else if (action === "REJECT") {
       if (log.status !== "PENDING_APPROVAL") {
         throw new EconomyError("Only pending quests can be rejected", 409);
@@ -1090,6 +1136,10 @@ export async function adjustCreditsManually(
       description.trim() || (delta > 0 ? "Parent bonus" : "Parent deduction")
     );
 
+    if (delta > 0) {
+      await applyRoundUpToWholeMajor(tx, household, kidId);
+    }
+
     return (await tx.get<LedgerEntry>(
       "SELECT * FROM credit_ledger WHERE id = ?",
       res.lastInsertRowid
@@ -1220,6 +1270,7 @@ export async function reviewBonusRequest(
         reqRow.id,
         `Bonus approved: ${reqRow.title}`
       );
+      await applyRoundUpToWholeMajor(tx, household, reqRow.kid_id);
     } else {
       await tx.run(
         `UPDATE bonus_requests
