@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { BarChart3, Coins, Sparkles, TrendingUp } from "lucide-react";
+import { BarChart3, Coins, LineChart, Sparkles, TrendingUp } from "lucide-react";
 import type {
   EarningsStatsResponse,
   PublicProfile,
@@ -18,6 +18,9 @@ const RANGE_OPTIONS: { value: StatsRange; label: string }[] = [
 ];
 
 type ChartUnit = "CREDITS" | "MONEY";
+type ChartType = "BAR" | "LINE";
+
+const CHART_TYPE_STORAGE_KEY = "chorequest_chart_type";
 
 interface EarningsChartProps {
   currencySymbol: string;
@@ -37,12 +40,40 @@ export default function EarningsChart({
 }: EarningsChartProps) {
   const [range, setRange] = useState<StatsRange>("WEEK");
   const [unit, setUnit] = useState<ChartUnit>("CREDITS");
+  const [chartType, setChartType] = useState<ChartType>("BAR");
   const [selectedKidId, setSelectedKidId] = useState<number | "ALL">(
     fixedKidId ?? "ALL"
   );
   const [stats, setStats] = useState<EarningsStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    try {
+      const saved = window.localStorage.getItem(CHART_TYPE_STORAGE_KEY);
+      if (saved === "BAR" || saved === "LINE") {
+        queueMicrotask(() => {
+          if (active) setChartType(saved);
+        });
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSetChartType = (next: ChartType) => {
+    playSound("tap");
+    setChartType(next);
+    try {
+      window.localStorage.setItem(CHART_TYPE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const effectiveKidId = fixedKidId ?? selectedKidId;
 
@@ -271,34 +302,77 @@ export default function EarningsChart({
         </div>
       )}
 
-      {/* Selected / Hovered Tooltip Bar */}
-      <div className="min-h-[22px] flex items-center justify-between text-[11px] text-slate-300 px-1">
-        {activeBucket ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-            <span className="font-bold text-white">{activeBucket.label}:</span>
-            <span className="font-bold text-amber-300">
-              {formatVal(getVal(activeBucket))}
+      {/* Selected / Hovered Tooltip Bar + Bar / Line Toggle */}
+      <div className="min-h-[28px] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 px-1">
+        <div className="min-w-0 flex-1">
+          {activeBucket ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+              <span className="font-bold text-white">{activeBucket.label}:</span>
+              <span className="font-bold text-amber-300">
+                {formatVal(getVal(activeBucket))}
+              </span>
+              <span className="text-slate-400">
+                ({activeBucket.credits} cr ·{" "}
+                {formatMoney(activeBucket.money_minor, currencySymbol)} ·{" "}
+                {activeBucket.quests} quest{activeBucket.quests === 1 ? "" : "s"})
+              </span>
+            </div>
+          ) : (
+            <span className="text-slate-500 inline-flex items-center gap-1">
+              {chartType === "LINE" ? (
+                <LineChart className="w-3 h-3" />
+              ) : (
+                <BarChart3 className="w-3 h-3" />
+              )}
+              <span>
+                Tap or hover a {chartType === "LINE" ? "point" : "bar"} to inspect
+              </span>
             </span>
-            <span className="text-slate-400">
-              ({activeBucket.credits} cr ·{" "}
-              {formatMoney(activeBucket.money_minor, currencySymbol)} ·{" "}
-              {activeBucket.quests} quest{activeBucket.quests === 1 ? "" : "s"})
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {stats && stats.total_streak_bonus_credits > 0 && (
+            <span className="hidden sm:inline-flex items-center gap-1 text-orange-300/90 font-semibold tabular-nums">
+              <Sparkles className="w-3 h-3" />+{stats.total_streak_bonus_credits} streak
             </span>
+          )}
+          <div
+            role="group"
+            aria-label="Chart type"
+            className="inline-flex items-center bg-slate-950/85 border border-white/10 rounded-xl p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => handleSetChartType("BAR")}
+              aria-pressed={chartType === "BAR"}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                chartType === "BAR"
+                  ? "bg-indigo-500 text-white shadow-xs"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <BarChart3 className="w-3 h-3" />
+              Bar
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetChartType("LINE")}
+              aria-pressed={chartType === "LINE"}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                chartType === "LINE"
+                  ? "bg-indigo-500 text-white shadow-xs"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <LineChart className="w-3 h-3" />
+              Line
+            </button>
           </div>
-        ) : (
-          <span className="text-slate-500 inline-flex items-center gap-1">
-            <BarChart3 className="w-3 h-3" />
-            Tap or hover a bar to inspect exact values
-          </span>
-        )}
-        {stats && stats.total_streak_bonus_credits > 0 && (
-          <span className="hidden sm:inline-flex items-center gap-1 text-orange-300/90 font-semibold tabular-nums">
-            <Sparkles className="w-3 h-3" />+{stats.total_streak_bonus_credits} streak
-          </span>
-        )}
+        </div>
       </div>
 
-      {/* Responsive Bar Chart */}
+      {/* Responsive Bar / Line Chart */}
       <div className="relative rounded-2xl bg-slate-950/65 border border-white/10 p-3 pt-4">
         {loading && !stats ? (
           <div className="h-44 flex items-center justify-center text-xs text-slate-400">
@@ -317,64 +391,243 @@ export default function EarningsChart({
               <span className="translate-y-0.5">{formatAxisTick(0)}</span>
             </div>
 
-            {/* Bars + Gridlines */}
+            {/* Chart Plot + Gridlines */}
             <div className="space-y-1.5 min-w-0">
-              <div className="relative h-40 flex items-end gap-[2px] sm:gap-1.5">
-                {/* Horizontal gridlines */}
-                <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
-                  <div className="border-t border-white/10 border-dashed" />
-                  <div className="border-t border-white/10 border-dashed" />
-                  <div className="border-t border-white/15" />
-                </div>
+              {chartType === "BAR" ? (
+                <div className="relative h-40 flex items-end gap-[2px] sm:gap-1.5">
+                  {/* Horizontal gridlines */}
+                  <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+                    <div className="border-t border-white/10 border-dashed" />
+                    <div className="border-t border-white/10 border-dashed" />
+                    <div className="border-t border-white/15" />
+                  </div>
 
-                {buckets.map((b, i) => {
-                  const v = getVal(b);
-                  const pct = v > 0 ? Math.max(4, Math.min(100, (v / chartMax) * 100)) : 0;
-                  const isActive = activeIdx === i;
-                  return (
-                    <button
-                      key={b.key}
-                      type="button"
-                      onClick={() => setActiveIdx(isActive ? null : i)}
-                      onMouseEnter={() => setActiveIdx(i)}
-                      onMouseLeave={() => setActiveIdx(null)}
-                      aria-label={`${b.label}: ${formatVal(v)}`}
-                      className="relative z-10 flex-1 h-full flex items-end justify-center group focus:outline-none"
-                    >
-                      <div
-                        style={{ height: `${pct}%` }}
-                        className={`w-full max-w-[34px] rounded-t-md transition-all duration-300 ${
-                          v === 0
-                            ? "bg-white/5 min-h-[2px]"
-                            : unit === "MONEY"
-                              ? isActive
-                                ? "bg-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.45)]"
-                                : "bg-gradient-to-t from-emerald-600/80 to-emerald-300 group-hover:from-emerald-500 group-hover:to-emerald-200"
-                              : isActive
-                                ? "bg-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.45)]"
-                                : "bg-gradient-to-t from-indigo-500/85 via-amber-400/90 to-yellow-300 group-hover:brightness-110"
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
+                  {buckets.map((b, i) => {
+                    const v = getVal(b);
+                    const pct = v > 0 ? Math.max(4, Math.min(100, (v / chartMax) * 100)) : 0;
+                    const isActive = activeIdx === i;
+                    return (
+                      <button
+                        key={b.key}
+                        type="button"
+                        onClick={() => setActiveIdx(isActive ? null : i)}
+                        onMouseEnter={() => setActiveIdx(i)}
+                        onMouseLeave={() => setActiveIdx(null)}
+                        aria-label={`${b.label}: ${formatVal(v)}`}
+                        className="relative z-10 flex-1 h-full flex items-end justify-center group focus:outline-none"
+                      >
+                        <div
+                          style={{ height: `${pct}%` }}
+                          className={`w-full max-w-[34px] rounded-t-md transition-all duration-300 ${
+                            v === 0
+                              ? "bg-white/5 min-h-[2px]"
+                              : unit === "MONEY"
+                                ? isActive
+                                  ? "bg-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.45)]"
+                                  : "bg-gradient-to-t from-emerald-600/80 to-emerald-300 group-hover:from-emerald-500 group-hover:to-emerald-200"
+                                : isActive
+                                  ? "bg-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.45)]"
+                                  : "bg-gradient-to-t from-indigo-500/85 via-amber-400/90 to-yellow-300 group-hover:brightness-110"
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <LineChartPlot
+                  buckets={buckets}
+                  getVal={getVal}
+                  chartMax={chartMax}
+                  unit={unit}
+                  activeIdx={activeIdx}
+                  setActiveIdx={setActiveIdx}
+                  formatVal={formatVal}
+                />
+              )}
 
               {/* X-axis labels */}
-              <div className="flex items-center gap-[2px] sm:gap-1.5 text-[9px] sm:text-[10px] text-slate-400 select-none">
-                {buckets.map((b, i) => (
-                  <div
-                    key={b.key}
-                    className="flex-1 text-center truncate tabular-nums"
-                  >
-                    {i % labelStride === 0 || i === buckets.length - 1 ? b.label : ""}
-                  </div>
-                ))}
-              </div>
+              {buckets.length > 12 ? (
+                <div className="relative h-4 text-[9px] sm:text-[10px] text-slate-400 select-none">
+                  {[0, 1, 2, 3, 4].map((step) => {
+                    const idx = Math.round((step * (buckets.length - 1)) / 4);
+                    const b = buckets[idx];
+                    if (!b) return null;
+                    const isFirst = step === 0;
+                    const isLast = step === 4;
+                    const leftPct = ((idx + 0.5) / buckets.length) * 100;
+                    return (
+                      <span
+                        key={b.key}
+                        style={{ left: `${leftPct}%` }}
+                        className={`absolute top-0 whitespace-nowrap tabular-nums ${
+                          isFirst
+                            ? "translate-x-0"
+                            : isLast
+                              ? "-translate-x-full"
+                              : "-translate-x-1/2"
+                        }`}
+                      >
+                        {b.label}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="flex items-center gap-[2px] sm:gap-1.5 text-[9px] sm:text-[10px] text-slate-400 select-none">
+                  {buckets.map((b, i) => (
+                    <div
+                      key={b.key}
+                      className="flex-1 text-center truncate tabular-nums"
+                    >
+                      {i % labelStride === 0 || i === buckets.length - 1 ? b.label : ""}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
       </div>
     </section>
+  );
+}
+
+function LineChartPlot({
+  buckets,
+  getVal,
+  chartMax,
+  unit,
+  activeIdx,
+  setActiveIdx,
+  formatVal,
+}: {
+  buckets: EarningsStatsResponse["buckets"];
+  getVal: (b: { credits: number; money_minor: number }) => number;
+  chartMax: number;
+  unit: ChartUnit;
+  activeIdx: number | null;
+  setActiveIdx: (idx: number | null) => void;
+  formatVal: (val: number) => string;
+}) {
+  const n = buckets.length;
+  const points = buckets.map((b, i) => {
+    const v = getVal(b);
+    // Align each point to the horizontal center of its X-axis label column
+    const xPct = ((i + 0.5) / Math.max(1, n)) * 100;
+    const yPct = 100 - Math.max(0, Math.min(100, (v / chartMax) * 100));
+    return { xPct, yPct, value: v, label: b.label, key: b.key };
+  });
+
+  const linePath = points
+    .map((p, i) => `${i === 0 ? "M" : "L"} ${p.xPct.toFixed(3)} ${p.yPct.toFixed(3)}`)
+    .join(" ");
+
+  const first = points[0];
+  const last = points[points.length - 1];
+  const areaPath =
+    points.length > 0
+      ? `${linePath} L ${last.xPct.toFixed(3)} 100 L ${first.xPct.toFixed(3)} 100 Z`
+      : "";
+
+  const isMoney = unit === "MONEY";
+  const strokeColor = isMoney ? "#6ee7b7" : "#fcd34d";
+  const gradId = isMoney ? "cq-line-grad-money" : "cq-line-grad-credits";
+  const activePoint =
+    activeIdx !== null && points[activeIdx] ? points[activeIdx] : null;
+
+  return (
+    <div className="relative h-40 w-full">
+      {/* Horizontal gridlines */}
+      <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+        <div className="border-t border-white/10 border-dashed" />
+        <div className="border-t border-white/10 border-dashed" />
+        <div className="border-t border-white/15" />
+      </div>
+
+      {/* Area fill + Line stroke */}
+      <svg
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop
+              offset="0%"
+              stopColor={isMoney ? "#34d399" : "#fbbf24"}
+              stopOpacity="0.38"
+            />
+            <stop
+              offset="100%"
+              stopColor={isMoney ? "#059669" : "#6366f1"}
+              stopOpacity="0.02"
+            />
+          </linearGradient>
+        </defs>
+        {points.length > 1 && <path d={areaPath} fill={`url(#${gradId})`} />}
+        {points.length > 1 && (
+          <path
+            d={linePath}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+      </svg>
+
+      {/* Active vertical crosshair */}
+      {activePoint && (
+        <div
+          style={{ left: `${activePoint.xPct}%` }}
+          className="pointer-events-none absolute inset-y-0 -translate-x-1/2 border-l border-dashed border-white/25"
+        />
+      )}
+
+      {/* Perfectly circular HTML points (unaffected by SVG aspect scaling) */}
+      {points.map((p, i) => {
+        const isActive = activeIdx === i;
+        const showDot = n <= 14 || isActive || p.value > 0;
+        if (!showDot) return null;
+        return (
+          <span
+            key={p.key}
+            style={{ left: `${p.xPct}%`, top: `${p.yPct}%` }}
+            className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150 ${
+              isActive
+                ? isMoney
+                  ? "w-3 h-3 bg-emerald-200 ring-4 ring-emerald-400/35"
+                  : "w-3 h-3 bg-amber-200 ring-4 ring-amber-400/35"
+                : n > 14
+                  ? isMoney
+                    ? "w-1.5 h-1.5 bg-emerald-300"
+                    : "w-1.5 h-1.5 bg-amber-300"
+                  : isMoney
+                    ? "w-2 h-2 bg-emerald-300 ring-2 ring-slate-950"
+                    : "w-2 h-2 bg-amber-300 ring-2 ring-slate-950"
+            }`}
+          />
+        );
+      })}
+
+      {/* Full-height interactive hover/tap hit columns */}
+      <div className="relative z-10 flex h-full w-full">
+        {points.map((p, i) => (
+          <button
+            key={p.key}
+            type="button"
+            onClick={() => setActiveIdx(activeIdx === i ? null : i)}
+            onMouseEnter={() => setActiveIdx(i)}
+            onMouseLeave={() => setActiveIdx(null)}
+            aria-label={`${p.label}: ${formatVal(p.value)}`}
+            className="flex-1 h-full focus:outline-none"
+          />
+        ))}
+      </div>
+    </div>
   );
 }
