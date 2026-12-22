@@ -1902,4 +1902,109 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(allTimeKid2.total_credits).toBe(100);
     expect(allTimeKid2.total_money_minor).toBe(5000);
   });
+
+  it("counts pending quests and bonus requests approved on a later day toward the original submission day's goal only", async () => {
+    const { db, household, parentId, kid1Id } = await setupTestContext();
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+
+    // Seed a PARENT_APPROVAL quest (25 cr — odd rupee value to trigger ROUND_UP on approval!)
+    const qPendingRes = await db.run(
+      `INSERT INTO quests (
+         household_id, title, description, icon, category, credit_reward,
+         verification_mode, scope, cadence, max_per_period
+       ) VALUES (?, 'Wash Car', '', '🚗', 'CHORE', 25, 'PARENT_APPROVAL', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+    const qTodayRes = await db.run(
+      `INSERT INTO quests (
+         household_id, title, description, icon, category, credit_reward,
+         verification_mode, scope, cadence, max_per_period
+       ) VALUES (?, 'Make Bed', '', '🛏️', 'HABIT', 10, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+
+    // Kid submitted quest + bonus request on Dec 20 (IST midday)
+    const dec20 = new Date("2026-12-20T08:00:00Z"); // 1:30 PM IST
+    const dec21 = new Date("2026-12-21T08:00:00Z"); // 1:30 PM IST
+
+    const pendingLog = await db.run(
+      `INSERT INTO quest_logs (
+         household_id, quest_id, kid_id, period_key, status, credits_awarded, logged_at, completed_at
+       ) VALUES (?, ?, ?, '2026-12-20', 'PENDING_APPROVAL', 0, '2026-12-20 08:00:00', ?)`,
+      household.id,
+      qPendingRes.lastInsertRowid,
+      kid1Id,
+      dec20.toISOString()
+    );
+    const pendingBonus = await db.run(
+      `INSERT INTO bonus_requests (
+         household_id, kid_id, title, reason, requested_credits, status, created_at
+       ) VALUES (?, ?, 'Extra Help', 'Carried bags', 15, 'PENDING', '2026-12-20 09:00:00')`,
+      household.id,
+      kid1Id
+    );
+
+    // Parent approves both on Dec 21
+    await reviewQuestLog(db, household, pendingLog.lastInsertRowid, parentId, "APPROVE");
+    await reviewBonusRequest(db, household, pendingBonus.lastInsertRowid, parentId, "APPROVE", 15);
+    // Stamp ledger created_at explicitly to Dec 21 so test is deterministic
+    await db.run(
+      "UPDATE credit_ledger SET created_at = '2026-12-21 08:00:00' WHERE kid_id = ?",
+      kid1Id
+    );
+
+    // Kid creates a Daily Goal on Dec 21 and a Custom Goal for Dec 20
+    const todayGoal = await createKidCreditGoal(db, household, kid1, {
+      title: "Today Goal",
+      periodType: "DAILY",
+      targetCredits: 30,
+      now: dec21,
+    });
+    const dec20Goal = await createKidCreditGoal(db, household, kid1, {
+      title: "Yesterday Goal",
+      periodType: "CUSTOM",
+      targetCredits: 40,
+      startDayKey: "2026-12-20",
+      endDayKey: "2026-12-20",
+      now: dec21,
+    });
+
+    const goalsBeforeTodayQuest = await getKidCreditGoalsWithProgress(
+      db,
+      household,
+      kid1Id,
+      dec21
+    );
+    const map1 = new Map(goalsBeforeTodayQuest.map((g) => [g.id, g]));
+    // Dec 21 daily goal MUST be 0 (not 25, 40, or ROUND_UP credits!)
+    expect(map1.get(todayGoal.id)?.earned_credits).toBe(0);
+    // Dec 20 goal MUST receive the full 25 + 15 = 40 credits!
+    expect(map1.get(dec20Goal.id)?.earned_credits).toBe(40);
+    expect(map1.get(dec20Goal.id)?.is_completed).toBe(true);
+
+    // Now kid completes a 10 cr quest on Dec 21 -> Today Goal shows strictly 10
+    await logQuestCompletion(
+      db,
+      household,
+      kid1Id,
+      qTodayRes.lastInsertRowid,
+      undefined,
+      dec21
+    );
+    await db.run(
+      "UPDATE quest_logs SET logged_at = '2026-12-21 08:30:00', completed_at = ? WHERE quest_id = ?",
+      dec21.toISOString(),
+      qTodayRes.lastInsertRowid
+    );
+
+    const goalsAfterTodayQuest = await getKidCreditGoalsWithProgress(
+      db,
+      household,
+      kid1Id,
+      dec21
+    );
+    const map2 = new Map(goalsAfterTodayQuest.map((g) => [g.id, g]));
+    expect(map2.get(todayGoal.id)?.earned_credits).toBe(10);
+    expect(map2.get(dec20Goal.id)?.earned_credits).toBe(40);
+  });
 });

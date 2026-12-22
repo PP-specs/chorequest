@@ -2599,15 +2599,36 @@ export async function getKidCreditGoalsWithProgress(
         .slice(0, 19)
         .replace("T", " ");
 
+      const effectiveTsExpr = `substr(replace(
+        CASE
+          WHEN cl.reference_type = 'QUEST_LOG' AND ql.id IS NOT NULL
+            THEN COALESCE(ql.completed_at, ql.logged_at, cl.created_at)
+          WHEN cl.reference_type = 'BONUS_REQUEST' AND br.id IS NOT NULL
+            THEN COALESCE(br.created_at, cl.created_at)
+          ELSE cl.created_at
+        END,
+        'T',
+        ' '
+      ), 1, 19)`;
+
       const row = await db.get<{ total: number }>(
         `SELECT COALESCE(SUM(CASE
-           WHEN entry_type IN ('EARN', 'REVOKE') OR (entry_type = 'MANUAL_ADJUST' AND available_delta > 0)
-           THEN available_delta ELSE 0 END), 0) AS total
-         FROM credit_ledger
-         WHERE household_id = ?
-           AND kid_id = ?
-           AND substr(replace(created_at, 'T', ' '), 1, 19) >= ?
-           AND substr(replace(created_at, 'T', ' '), 1, 19) < ?`,
+           WHEN cl.entry_type IN ('EARN', 'REVOKE') OR (cl.entry_type = 'MANUAL_ADJUST' AND cl.available_delta > 0)
+           THEN cl.available_delta ELSE 0 END), 0) AS total
+         FROM credit_ledger cl
+         LEFT JOIN quest_logs ql
+           ON cl.reference_type = 'QUEST_LOG'
+          AND ql.id = cl.reference_id
+          AND ql.household_id = cl.household_id
+         LEFT JOIN bonus_requests br
+           ON cl.reference_type = 'BONUS_REQUEST'
+          AND br.id = cl.reference_id
+          AND br.household_id = cl.household_id
+         WHERE cl.household_id = ?
+           AND cl.kid_id = ?
+           AND COALESCE(cl.reference_type, '') != 'ROUND_UP'
+           AND ${effectiveTsExpr} >= ?
+           AND ${effectiveTsExpr} < ?`,
         household.id,
         kidId,
         startSql,
