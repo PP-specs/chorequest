@@ -9,6 +9,7 @@ import {
   LineChart,
   Sparkles,
   TrendingUp,
+  Wallet,
 } from "lucide-react";
 import type {
   EarningsStatsResponse,
@@ -28,7 +29,8 @@ const RANGE_OPTIONS: { value: StatsRange; label: string }[] = [
 
 type ChartUnit = "CREDITS" | "MONEY";
 type ChartType = "BAR" | "LINE";
-type AnalyticsSubTab = "OVERVIEW" | "CHORE_TIMES";
+type AnalyticsSubTab = "OVERVIEW" | "TOTALS" | "CHORE_TIMES";
+type TotalSeriesMode = "BALANCE" | "EARNED";
 type ChoreTimeFilter = "ALL" | "CHORE" | "HABIT";
 
 const CHART_TYPE_STORAGE_KEY = "chorequest_chart_type";
@@ -53,6 +55,7 @@ export default function EarningsChart({
   const [unit, setUnit] = useState<ChartUnit>("CREDITS");
   const [chartType, setChartType] = useState<ChartType>("BAR");
   const [subTab, setSubTab] = useState<AnalyticsSubTab>("OVERVIEW");
+  const [totalMode, setTotalMode] = useState<TotalSeriesMode>("BALANCE");
   const [choreFilter, setChoreFilter] = useState<ChoreTimeFilter>("ALL");
   const [selectedKidId, setSelectedKidId] = useState<number | "ALL">(
     fixedKidId ?? "ALL"
@@ -121,8 +124,19 @@ export default function EarningsChart({
   }, [range, effectiveKidId]);
 
   const buckets = stats?.buckets ?? [];
-  const getVal = (b: { credits: number; money_minor: number }) =>
-    unit === "MONEY" ? b.money_minor / 100 : b.credits;
+  const getVal = (b: EarningsStatsResponse["buckets"][number]) => {
+    if (subTab === "TOTALS") {
+      if (totalMode === "EARNED") {
+        return unit === "MONEY"
+          ? b.cumulative_earned_money_minor / 100
+          : b.cumulative_earned_credits;
+      }
+      return unit === "MONEY"
+        ? b.cumulative_money_minor / 100
+        : b.cumulative_credits;
+    }
+    return unit === "MONEY" ? b.money_minor / 100 : b.credits;
+  };
 
   const maxRaw = Math.max(0, ...buckets.map(getVal));
   const chartMax = maxRaw <= 0 ? (unit === "MONEY" ? 10 : 10) : maxRaw;
@@ -346,11 +360,11 @@ export default function EarningsChart({
         </div>
       )}
 
-      {/* Analytics Sub-Tab Switcher: Overview Chart vs Avg Chore Times */}
+      {/* Analytics Sub-Tab Switcher: Overview Chart vs Total Credits vs Avg Chore Times */}
       <div
         role="tablist"
         aria-label="Analytics sections"
-        className="inline-flex items-center gap-1 bg-slate-950/80 border border-white/10 rounded-xl p-1"
+        className="flex flex-wrap items-center gap-1 bg-slate-950/80 border border-white/10 rounded-xl p-1 w-fit max-w-full"
       >
         <button
           type="button"
@@ -360,14 +374,31 @@ export default function EarningsChart({
             playSound("tap");
             setSubTab("OVERVIEW");
           }}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition ${
+          className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap ${
             subTab === "OVERVIEW"
               ? "bg-indigo-500 text-white shadow-xs"
               : "text-slate-300 hover:bg-white/5"
           }`}
         >
           <BarChart3 className="w-3.5 h-3.5" />
-          Earnings Chart
+          Per Day
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "TOTALS"}
+          onClick={() => {
+            playSound("tap");
+            setSubTab("TOTALS");
+          }}
+          className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap ${
+            subTab === "TOTALS"
+              ? "bg-indigo-500 text-white shadow-xs"
+              : "text-slate-300 hover:bg-white/5"
+          }`}
+        >
+          <Wallet className="w-3.5 h-3.5" />
+          Total Credits
         </button>
         <button
           type="button"
@@ -377,7 +408,7 @@ export default function EarningsChart({
             playSound("tap");
             setSubTab("CHORE_TIMES");
           }}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition ${
+          className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap ${
             subTab === "CHORE_TIMES"
               ? "bg-indigo-500 text-white shadow-xs"
               : "text-slate-300 hover:bg-white/5"
@@ -402,6 +433,15 @@ export default function EarningsChart({
         />
       ) : (
         <>
+          {subTab === "TOTALS" && stats && (
+            <TotalCreditsSummary
+              stats={stats}
+              unit={unit}
+              currencySymbol={currencySymbol}
+              totalMode={totalMode}
+              setTotalMode={setTotalMode}
+            />
+          )}
           {/* Selected / Hovered Tooltip Bar + Bar / Line Toggle */}
       <div className="min-h-[28px] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 px-1">
         <div className="min-w-0 flex-1">
@@ -412,9 +452,19 @@ export default function EarningsChart({
                 {formatVal(getVal(activeBucket))}
               </span>
               <span className="text-slate-400">
-                ({activeBucket.credits} cr ·{" "}
-                {formatMoney(activeBucket.money_minor, currencySymbol)} ·{" "}
-                {activeBucket.quests} quest{activeBucket.quests === 1 ? "" : "s"})
+                {subTab === "TOTALS" ? (
+                  <>
+                    (delta +{activeBucket.credits} cr ·{" "}
+                    {formatMoney(activeBucket.money_minor, currencySymbol)} ·{" "}
+                    {activeBucket.quests} quest{activeBucket.quests === 1 ? "" : "s"})
+                  </>
+                ) : (
+                  <>
+                    ({activeBucket.credits} cr ·{" "}
+                    {formatMoney(activeBucket.money_minor, currencySymbol)} ·{" "}
+                    {activeBucket.quests} quest{activeBucket.quests === 1 ? "" : "s"})
+                  </>
+                )}
               </span>
             </div>
           ) : (
@@ -592,6 +642,192 @@ export default function EarningsChart({
         </>
       )}
     </section>
+  );
+}
+
+function TotalCreditsSummary({
+  stats,
+  unit,
+  currencySymbol,
+  totalMode,
+  setTotalMode,
+}: {
+  stats: EarningsStatsResponse;
+  unit: ChartUnit;
+  currencySymbol: string;
+  totalMode: TotalSeriesMode;
+  setTotalMode: (m: TotalSeriesMode) => void;
+}) {
+  const sources = [
+    {
+      key: "quests",
+      label: "Quests & Chores",
+      credits: stats.total_quest_credits,
+      barClass: "bg-amber-400",
+      dotClass: "bg-amber-400",
+    },
+    {
+      key: "streak",
+      label: "Daily Streak",
+      credits: stats.total_streak_bonus_credits,
+      barClass: "bg-orange-400",
+      dotClass: "bg-orange-400",
+    },
+    {
+      key: "roundup",
+      label: "Round-Ups",
+      credits: stats.total_round_up_credits,
+      barClass: "bg-emerald-400",
+      dotClass: "bg-emerald-400",
+    },
+    {
+      key: "bonus",
+      label: "Bonuses / Other",
+      credits: stats.total_bonus_credits,
+      barClass: "bg-indigo-400",
+      dotClass: "bg-indigo-400",
+    },
+  ];
+  const sourceSum = Math.max(
+    1,
+    sources.reduce((s, item) => s + Math.max(0, item.credits), 0)
+  );
+  const hasAnySource = sources.some((s) => s.credits > 0);
+
+  return (
+    <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-3 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+          <Wallet className="w-3.5 h-3.5 text-amber-300" />
+          Cumulative Total Credits
+        </div>
+        <div
+          role="group"
+          aria-label="Total series mode"
+          className="inline-flex items-center bg-slate-900 border border-white/10 rounded-lg p-0.5"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              playSound("tap");
+              setTotalMode("BALANCE");
+            }}
+            className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition ${
+              totalMode === "BALANCE"
+                ? "bg-amber-400 text-slate-950"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            Total Balance
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playSound("tap");
+              setTotalMode("EARNED");
+            }}
+            className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition ${
+              totalMode === "EARNED"
+                ? "bg-indigo-500 text-white"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            Total Earned
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+        <div className="rounded-xl bg-slate-900/75 border border-amber-400/20 px-2.5 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Current Balance
+          </div>
+          <div className="text-base font-extrabold text-amber-300 tabular-nums">
+            {unit === "MONEY"
+              ? formatMoney(stats.current_balance_money_minor, currencySymbol)
+              : `${stats.current_balance_credits} cr`}
+          </div>
+          <div className="text-[10px] text-slate-400 tabular-nums">
+            {unit === "MONEY"
+              ? `${stats.current_balance_credits} cr`
+              : formatMoney(stats.current_balance_money_minor, currencySymbol)}
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-900/75 border border-emerald-400/20 px-2.5 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Lifetime Earned
+          </div>
+          <div className="text-base font-extrabold text-emerald-300 tabular-nums">
+            {unit === "MONEY"
+              ? formatMoney(stats.lifetime_earned_money_minor, currencySymbol)
+              : `${stats.lifetime_earned_credits} cr`}
+          </div>
+          <div className="text-[10px] text-slate-400 tabular-nums">
+            All time gross
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-900/75 border border-white/10 px-2.5 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Lifetime Spent
+          </div>
+          <div className="text-base font-extrabold text-indigo-200 tabular-nums">
+            {stats.lifetime_spent_credits} cr
+          </div>
+          <div className="text-[10px] text-slate-400 tabular-nums">
+            In range: {stats.total_spent_credits} cr
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-slate-900/75 border border-white/10 px-2.5 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Opening ({stats.days_in_range}d ago)
+          </div>
+          <div className="text-base font-extrabold text-white tabular-nums">
+            {totalMode === "EARNED"
+              ? `${stats.opening_earned_credits} cr`
+              : `${stats.opening_balance_credits} cr`}
+          </div>
+          <div className="text-[10px] text-emerald-300/90 tabular-nums">
+            +{stats.total_credits} cr earned in range
+          </div>
+        </div>
+      </div>
+
+      {/* Breakdown of where earned credits in this range came from */}
+      {hasAnySource && (
+        <div className="space-y-1.5 pt-0.5">
+          <div className="flex items-center justify-between text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+            <span>Credits Breakdown ({stats.days_in_range}d)</span>
+            <span className="tabular-nums text-slate-300">{stats.total_credits} cr total</span>
+          </div>
+          <div className="flex h-2 w-full rounded-full overflow-hidden bg-slate-800 border border-white/10">
+            {sources.map((s) =>
+              s.credits > 0 ? (
+                <div
+                  key={s.key}
+                  style={{ width: `${(s.credits / sourceSum) * 100}%` }}
+                  className={s.barClass}
+                  title={`${s.label}: ${s.credits} cr`}
+                />
+              ) : null
+            )}
+          </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-300 tabular-nums">
+            {sources.map((s) =>
+              s.credits > 0 ? (
+                <span key={s.key} className="inline-flex items-center gap-1">
+                  <span className={`w-2 h-2 rounded-full ${s.dotClass}`} />
+                  <span className="text-slate-400">{s.label}:</span>
+                  <strong className="text-white">+{s.credits} cr</strong>
+                </span>
+              ) : null
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -787,7 +1023,7 @@ function LineChartPlot({
   formatVal,
 }: {
   buckets: EarningsStatsResponse["buckets"];
-  getVal: (b: { credits: number; money_minor: number }) => number;
+  getVal: (b: EarningsStatsResponse["buckets"][number]) => number;
   chartMax: number;
   unit: ChartUnit;
   activeIdx: number | null;

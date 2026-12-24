@@ -1951,9 +1951,10 @@ describe("ChoreQuest Economy & Escrow", () => {
     // Parent approves both on Dec 21
     await reviewQuestLog(db, household, pendingLog.lastInsertRowid, parentId, "APPROVE");
     await reviewBonusRequest(db, household, pendingBonus.lastInsertRowid, parentId, "APPROVE", 15);
-    // Stamp ledger created_at explicitly to Dec 21 so test is deterministic
+    // Stamp base QUEST_LOG/BONUS_REQUEST ledger rows to Dec 21 to simulate approval day,
+    // verifying both base credits and their auto-stamped ROUND_UP credits still belong to Dec 20!
     await db.run(
-      "UPDATE credit_ledger SET created_at = '2026-12-21 08:00:00' WHERE kid_id = ?",
+      "UPDATE credit_ledger SET created_at = '2026-12-21 08:00:00' WHERE kid_id = ? AND reference_type IN ('QUEST_LOG', 'BONUS_REQUEST')",
       kid1Id
     );
 
@@ -1980,10 +1981,10 @@ describe("ChoreQuest Economy & Escrow", () => {
       dec21
     );
     const map1 = new Map(goalsBeforeTodayQuest.map((g) => [g.id, g]));
-    // Dec 21 daily goal MUST be 0 (not 25, 40, or ROUND_UP credits!)
+    // Dec 21 daily goal MUST be 0 (not 25, 40, or ROUND_UP credits from Dec 20!)
     expect(map1.get(todayGoal.id)?.earned_credits).toBe(0);
-    // Dec 20 goal MUST receive the full 25 + 15 = 40 credits!
-    expect(map1.get(dec20Goal.id)?.earned_credits).toBe(40);
+    // Dec 20 goal MUST receive the full 25 + 15 + ROUND_UP (26 + 16 = 42 cr)!
+    expect(map1.get(dec20Goal.id)?.earned_credits).toBe(42);
     expect(map1.get(dec20Goal.id)?.is_completed).toBe(true);
 
     // Now kid completes a 10 cr quest on Dec 21 -> Today Goal shows strictly 10
@@ -2009,7 +2010,90 @@ describe("ChoreQuest Economy & Escrow", () => {
     );
     const map2 = new Map(goalsAfterTodayQuest.map((g) => [g.id, g]));
     expect(map2.get(todayGoal.id)?.earned_credits).toBe(10);
-    expect(map2.get(dec20Goal.id)?.earned_credits).toBe(40);
+    expect(map2.get(dec20Goal.id)?.earned_credits).toBe(42);
+  });
+
+  it("includes daily streak bonuses and round-up credits in goals and computes cumulative total analytics", async () => {
+    // Configure 5 cr = ₹1 so 12 cr = ₹2.40 -> rounds UP to 15 cr (₹3, +3 ROUND_UP)
+    await db.run(
+      "UPDATE households SET rate_credits = 5, rate_money_minor = 100 WHERE id = ?",
+      household.id
+    );
+    const ruHousehold = (await getHousehold(db))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+    await db.run("UPDATE quests SET is_active = 0 WHERE household_id = ?", household.id);
+
+    const qDaily = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Read Book', '📚', 'HABIT', 10, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+
+    // Seed prior day (Dec 23) + Dec 10 opening balance for cumulative stats
+    await db.run(
+      `INSERT INTO credit_ledger (household_id, kid_id, entry_type, available_delta, escrow_delta, reference_type, description, created_at)
+       VALUES
+         (?, ?, 'EARN', 100, 0, 'MANUAL_SEED', 'Opening earned', '2026-12-10 06:00:00'),
+         (?, ?, 'ESCROW_SETTLE', -30, 0, 'REDEMPTION', 'Old spend', '2026-12-12 06:00:00')`,
+      household.id,
+      kid1.id,
+      household.id,
+      kid1.id
+    );
+    await db.run(
+      `INSERT INTO quest_logs (household_id, quest_id, kid_id, period_key, status, credits_awarded, logged_at, completed_at)
+       VALUES (?, ?, ?, '2026-12-23', 'CREDITED', 10, '2026-12-23 06:00:00', '2026-12-23T06:00:00.000Z')`,
+      household.id,
+      qDaily.lastInsertRowid,
+      kid1.id
+    );
+    await db.run(
+      `INSERT INTO credit_ledger (household_id, kid_id, entry_type, available_delta, escrow_delta, reference_type, reference_id, description, created_at)
+       VALUES (?, ?, 'EARN', 10, 0, 'QUEST_LOG', 1, 'Dec 23 quest', '2026-12-23 06:00:00')`,
+      household.id,
+      kid1.id
+    );
+
+    const dec24 = new Date("2026-12-24T10:00:00.000Z");
+    // Daily goal of 20 cr on Dec 24
+    const goal = await createKidCreditGoal(db, ruHousehold, kid1, {
+      title: "Daily 20",
+      periodType: "DAILY",
+      targetCredits: 20,
+      now: dec24,
+    });
+
+    // Kid earns 1-day streak bonus (+1 cr) -> total 81 cr (₹16.20) -> ROUND_UP (+4 cr) -> 85 cr (₹17)!
+    const streak = await awardDailyStreakBonusIfEligible(db, ruHousehold, kid1.id, dec24);
+    expect(streak?.credits).toBe(1);
+
+    // Goal MUST include BOTH +1 streak bonus AND +4 round-up = 5 cr!
+    const goalsAfterStreak = await getKidCreditGoalsWithProgress(db, ruHousehold, kid1.id, dec24);
+    const g1 = goalsAfterStreak.find((g) => g.id === goal.id)!;
+    expect(g1.earned_credits).toBe(5);
+    expect(g1.remaining_credits).toBe(15);
+
+    // Kid completes 10 cr quest on Dec 24 -> total 95 cr (₹19 exact) -> goal = 15 cr (5 remaining)
+    await logQuestCompletion(db, ruHousehold, kid1.id, qDaily.lastInsertRowid, undefined, dec24);
+    const goalsAfterQuest = await getKidCreditGoalsWithProgress(db, ruHousehold, kid1.id, dec24);
+    const g2 = goalsAfterQuest.find((g) => g.id === goal.id)!;
+    expect(g2.earned_credits).toBe(15);
+    expect(g2.remaining_credits).toBe(5);
+
+    // Verify Total Credits cumulative stats over WEEK (Dec 18..Dec 24)
+    const stats = await getEarningsStats(db, ruHousehold, { range: "WEEK", kidId: kid1.id }, dec24);
+    expect(stats.opening_balance_credits).toBe(70); // 100 - 30 before Dec 18
+    expect(stats.opening_earned_credits).toBe(100);
+    expect(stats.total_quest_credits).toBe(20); // 10 Dec 23 + 10 Dec 24
+    expect(stats.total_streak_bonus_credits).toBe(1);
+    expect(stats.total_round_up_credits).toBe(4);
+    expect(stats.total_credits).toBe(25);
+    expect(stats.current_balance_credits).toBe(95); // 70 + 25
+    expect(stats.lifetime_earned_credits).toBe(125); // 100 + 25
+    expect(stats.lifetime_spent_credits).toBe(30);
+    expect(stats.buckets[0].cumulative_credits).toBe(70);
+    expect(stats.buckets[stats.buckets.length - 1].cumulative_credits).toBe(95);
+    expect(stats.buckets[stats.buckets.length - 1].cumulative_earned_credits).toBe(125);
   });
 
   it("computes daily streak activity flags, goal expected completion times, and chore avg times analytics", async () => {

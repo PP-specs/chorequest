@@ -347,7 +347,8 @@ export async function getKidWallet(
 async function applyRoundUpToWholeMajor(
   tx: DbExecutor,
   household: Household,
-  kidId: number
+  kidId: number,
+  effectiveCreatedAt?: string | Date | null
 ): Promise<number> {
   const row = await tx.get<{ total: number }>(
     `SELECT COALESCE(SUM(available_delta), 0) AS total
@@ -364,17 +365,38 @@ async function applyRoundUpToWholeMajor(
   );
   if (result.bonusCredits <= 0) return 0;
 
-  await tx.run(
-    `INSERT INTO credit_ledger (
-       household_id, kid_id, entry_type, available_delta, escrow_delta,
-       reference_type, reference_id, description
-     ) VALUES (?, ?, 'EARN', ?, 0, 'ROUND_UP', ?, ?)`,
-    household.id,
-    kidId,
-    result.bonusCredits,
-    result.roundedCredits,
-    `⬆️ Rounded up to ${household.currency_symbol}${result.targetMajor} (+${result.bonusCredits} cr)`
-  );
+  const createdAtSql = effectiveCreatedAt
+    ? typeof effectiveCreatedAt === "string"
+      ? toSqlUtcDateTime(new Date(parseSqlUtcMs(effectiveCreatedAt)))
+      : toSqlUtcDateTime(effectiveCreatedAt)
+    : null;
+
+  if (createdAtSql) {
+    await tx.run(
+      `INSERT INTO credit_ledger (
+         household_id, kid_id, entry_type, available_delta, escrow_delta,
+         reference_type, reference_id, description, created_at
+       ) VALUES (?, ?, 'EARN', ?, 0, 'ROUND_UP', ?, ?, ?)`,
+      household.id,
+      kidId,
+      result.bonusCredits,
+      result.roundedCredits,
+      `⬆️ Rounded up to ${household.currency_symbol}${result.targetMajor} (+${result.bonusCredits} cr)`,
+      createdAtSql
+    );
+  } else {
+    await tx.run(
+      `INSERT INTO credit_ledger (
+         household_id, kid_id, entry_type, available_delta, escrow_delta,
+         reference_type, reference_id, description
+       ) VALUES (?, ?, 'EARN', ?, 0, 'ROUND_UP', ?, ?)`,
+      household.id,
+      kidId,
+      result.bonusCredits,
+      result.roundedCredits,
+      `⬆️ Rounded up to ${household.currency_symbol}${result.targetMajor} (+${result.bonusCredits} cr)`
+    );
+  }
   return result.bonusCredits;
 }
 
@@ -441,16 +463,17 @@ export async function awardDailyStreakBonusIfEligible(
     await tx.run(
       `INSERT INTO credit_ledger (
          household_id, kid_id, entry_type, available_delta, escrow_delta,
-         reference_type, reference_id, description
-       ) VALUES (?, ?, 'EARN', ?, 0, 'STREAK_BONUS', ?, ?)`,
+         reference_type, reference_id, description, created_at
+       ) VALUES (?, ?, 'EARN', ?, 0, 'STREAK_BONUS', ?, ?, ?)`,
       household.id,
       kidId,
       bonusCredits,
       wallet.streak_days,
-      `🔥 Free ${wallet.streak_days}-day streak bonus (+${bonusCredits} cr)`
+      `🔥 Free ${wallet.streak_days}-day streak bonus (+${bonusCredits} cr)`,
+      toSqlUtcDateTime(now)
     );
 
-    await applyRoundUpToWholeMajor(tx, household, kidId);
+    await applyRoundUpToWholeMajor(tx, household, kidId, now);
 
     return {
       credits: bonusCredits,
@@ -792,7 +815,7 @@ export async function logQuestCompletion(
           ? `Completed quest: ${quest.title} (🌅 +${earlyBirdBonus} Early Bird)`
           : `Completed quest: ${quest.title}`
       );
-      await applyRoundUpToWholeMajor(tx, household, kidId);
+      await applyRoundUpToWholeMajor(tx, household, kidId, completedIso);
     }
 
     const log = (await tx.get<QuestLog>(
@@ -886,7 +909,12 @@ export async function reviewQuestLog(
             ? `Approved quest: ${quest.title} (🌅 +${earlyBirdExtra} Early Bird)`
             : `Approved quest: ${quest.title}`
       );
-      await applyRoundUpToWholeMajor(tx, household, log.kid_id);
+      await applyRoundUpToWholeMajor(
+        tx,
+        household,
+        log.kid_id,
+        log.completed_at || log.logged_at
+      );
     } else if (action === "REJECT") {
       if (log.status !== "PENDING_APPROVAL") {
         throw new EconomyError("Only pending quests can be rejected", 409);
@@ -1380,7 +1408,12 @@ export async function reviewBonusRequest(
         reqRow.id,
         `Bonus approved: ${reqRow.title}`
       );
-      await applyRoundUpToWholeMajor(tx, household, reqRow.kid_id);
+      await applyRoundUpToWholeMajor(
+        tx,
+        household,
+        reqRow.kid_id,
+        reqRow.created_at
+      );
     } else {
       await tx.run(
         `UPDATE bonus_requests
@@ -2700,7 +2733,6 @@ export async function getKidCreditGoalsWithProgress(
       AND br.household_id = cl.household_id
      WHERE cl.household_id = ?
        AND cl.kid_id = ?
-       AND COALESCE(cl.reference_type, '') != 'ROUND_UP'
        AND ${effectiveTsExpr} >= ?
        AND ${effectiveTsExpr} < ?`,
     household.id,
@@ -2780,7 +2812,6 @@ export async function getKidCreditGoalsWithProgress(
           AND br.household_id = cl.household_id
          WHERE cl.household_id = ?
            AND cl.kid_id = ?
-           AND COALESCE(cl.reference_type, '') != 'ROUND_UP'
            AND ${effectiveTsExpr} >= ?
            AND ${effectiveTsExpr} < ?`,
         household.id,
@@ -3090,7 +3121,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
-    "st1",
+    "st2",
     household.id,
     household.name,
     household.icon,
@@ -3169,7 +3200,7 @@ export async function getSessionVersionStamp(
   );
 
   const raw = [
-    "st1",
+    "st2",
     household.id,
     household.name,
     household.icon,
@@ -3792,10 +3823,13 @@ export async function getEarningsStats(
   }
 
   const keySet = new Set(keys);
+  const firstKey = keys[0] ?? "";
   const creditsByKey = new Map<string, number>();
+  const netDeltaByKey = new Map<string, number>();
   const questsByKey = new Map<string, number>();
   for (const k of keys) {
     creditsByKey.set(k, 0);
+    netDeltaByKey.set(k, 0);
     questsByKey.set(k, 0);
   }
 
@@ -3806,25 +3840,50 @@ export async function getEarningsStats(
   };
 
   let totalSpentCredits = 0;
+  let totalQuestCredits = 0;
+  let totalBonusCredits = 0;
   let totalStreakBonusCredits = 0;
   let totalRoundUpCredits = 0;
 
-  for (const row of ledgerRows) {
-    const dk = toLocalDay(row.created_at);
-    const bk = toBucketKey(dk);
-    if (!keySet.has(bk)) continue;
+  let currentBalanceCredits = 0;
+  let lifetimeEarnedCredits = 0;
+  let lifetimeSpentCredits = 0;
+  let openingBalanceCredits = 0;
+  let openingEarnedCredits = 0;
 
-    if (
+  for (const row of ledgerRows) {
+    currentBalanceCredits += row.available_delta;
+    const isEarnEntry =
       row.entry_type === "EARN" ||
       row.entry_type === "REVOKE" ||
-      (row.entry_type === "MANUAL_ADJUST" && row.available_delta > 0)
-    ) {
+      (row.entry_type === "MANUAL_ADJUST" && row.available_delta > 0);
+    if (isEarnEntry) {
+      lifetimeEarnedCredits += row.available_delta;
+    } else if (row.entry_type === "ESCROW_SETTLE") {
+      lifetimeSpentCredits += Math.abs(row.available_delta);
+    }
+
+    const dk = toLocalDay(row.created_at);
+    const bk = toBucketKey(dk);
+    if (bk < firstKey) {
+      openingBalanceCredits += row.available_delta;
+      if (isEarnEntry) openingEarnedCredits += row.available_delta;
+      continue;
+    }
+    if (!keySet.has(bk)) continue;
+
+    netDeltaByKey.set(bk, (netDeltaByKey.get(bk) ?? 0) + row.available_delta);
+
+    if (isEarnEntry) {
       creditsByKey.set(bk, (creditsByKey.get(bk) ?? 0) + row.available_delta);
       if (row.entry_type === "EARN" && row.reference_type === "STREAK_BONUS") {
         totalStreakBonusCredits += row.available_delta;
-      }
-      if (row.entry_type === "EARN" && row.reference_type === "ROUND_UP") {
+      } else if (row.entry_type === "EARN" && row.reference_type === "ROUND_UP") {
         totalRoundUpCredits += row.available_delta;
+      } else if (row.reference_type === "QUEST_LOG") {
+        totalQuestCredits += row.available_delta;
+      } else {
+        totalBonusCredits += row.available_delta;
       }
     } else if (row.entry_type === "ESCROW_SETTLE") {
       totalSpentCredits += Math.abs(row.available_delta);
@@ -3838,8 +3897,15 @@ export async function getEarningsStats(
     questsByKey.set(bk, (questsByKey.get(bk) ?? 0) + 1);
   }
 
+  let runningBalance = openingBalanceCredits;
+  let runningEarned = Math.max(0, openingEarnedCredits);
+
   const buckets: EarningsBucket[] = keys.map((k) => {
     const credits = Math.max(0, creditsByKey.get(k) ?? 0);
+    runningBalance += netDeltaByKey.get(k) ?? 0;
+    runningEarned = Math.max(0, runningEarned + (creditsByKey.get(k) ?? 0));
+    const cumulative_credits = Math.max(0, runningBalance);
+    const cumulative_earned_credits = Math.max(0, runningEarned);
     const label =
       bucketMode === "DAY"
         ? range === "WEEK"
@@ -3863,8 +3929,23 @@ export async function getEarningsStats(
         household.rate_money_minor
       ),
       quests: questsByKey.get(k) ?? 0,
+      cumulative_credits,
+      cumulative_money_minor: creditsToMoneyMinor(
+        cumulative_credits,
+        household.rate_credits,
+        household.rate_money_minor
+      ),
+      cumulative_earned_credits,
+      cumulative_earned_money_minor: creditsToMoneyMinor(
+        cumulative_earned_credits,
+        household.rate_credits,
+        household.rate_money_minor
+      ),
     };
   });
+
+  const safeLifetimeEarned = Math.max(0, lifetimeEarnedCredits);
+  const safeCurrentBalance = Math.max(0, currentBalanceCredits);
 
   const totalCredits = buckets.reduce((s, b) => s + b.credits, 0);
   const totalQuests = buckets.reduce((s, b) => s + b.quests, 0);
@@ -3965,8 +4046,25 @@ export async function getEarningsStats(
     ),
     total_quests: totalQuests,
     total_spent_credits: totalSpentCredits,
+    total_quest_credits: Math.max(0, totalQuestCredits),
+    total_bonus_credits: Math.max(0, totalBonusCredits),
     total_streak_bonus_credits: totalStreakBonusCredits,
     total_round_up_credits: totalRoundUpCredits,
+    current_balance_credits: safeCurrentBalance,
+    current_balance_money_minor: creditsToMoneyMinor(
+      safeCurrentBalance,
+      household.rate_credits,
+      household.rate_money_minor
+    ),
+    lifetime_earned_credits: safeLifetimeEarned,
+    lifetime_earned_money_minor: creditsToMoneyMinor(
+      safeLifetimeEarned,
+      household.rate_credits,
+      household.rate_money_minor
+    ),
+    lifetime_spent_credits: lifetimeSpentCredits,
+    opening_balance_credits: Math.max(0, openingBalanceCredits),
+    opening_earned_credits: Math.max(0, openingEarnedCredits),
     avg_daily_credits,
     avg_daily_money_minor,
     avg_daily_quests,

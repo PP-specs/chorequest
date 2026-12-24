@@ -384,6 +384,10 @@ export interface EarningsBucket {
   credits: number;
   money_minor: number;
   quests: number;
+  cumulative_credits: number;
+  cumulative_money_minor: number;
+  cumulative_earned_credits: number;
+  cumulative_earned_money_minor: number;
 }
 
 export interface QuestAvgTimeStat {
@@ -411,8 +415,17 @@ export interface EarningsStatsResponse {
   total_money_minor: number;
   total_quests: number;
   total_spent_credits: number;
+  total_quest_credits: number;
+  total_bonus_credits: number;
   total_streak_bonus_credits: number;
   total_round_up_credits: number;
+  current_balance_credits: number;
+  current_balance_money_minor: number;
+  lifetime_earned_credits: number;
+  lifetime_earned_money_minor: number;
+  lifetime_spent_credits: number;
+  opening_balance_credits: number;
+  opening_earned_credits: number;
   avg_daily_credits: number;
   avg_daily_money_minor: number;
   avg_daily_quests: number;
