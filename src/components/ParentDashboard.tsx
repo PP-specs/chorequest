@@ -49,6 +49,7 @@ import {
   ReminderComposerForm,
 } from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
+import { getStreakVisualState } from "@/components/StatusWidgets";
 import StreakPauseModal, {
   formatPauseReason,
 } from "@/components/StreakPauseModal";
@@ -1182,7 +1183,7 @@ export default function ParentDashboard() {
               active={tab === "stats"}
               onClick={() => setTab("stats")}
               icon={<BarChart3 className="w-4 h-4" />}
-              label="Stats"
+              label="Analytics"
             />
             <TabBtn
               active={tab === "quests"}
@@ -2084,7 +2085,7 @@ export default function ParentDashboard() {
             <EarningsChart
               currencySymbol={household.currency_symbol}
               kids={kids}
-              title="Family & Child Earnings"
+              title="Family & Child Analytics"
             />
             {data.weeklyDigest && (
               <ParentWeeklyDigestCard digest={data.weeklyDigest} />
@@ -2907,8 +2908,31 @@ export default function ParentDashboard() {
                         <div className="font-bold text-white truncate">
                           {k.name}
                         </div>
-                        <div className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5">
-                          <span>🔥 {k.wallet.streak_days} day streak</span>
+                        <div className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
+                          {(() => {
+                            const s = getStreakVisualState({
+                              todayCompletedCount: k.wallet.today_completed_count,
+                              todayPendingCount: k.wallet.today_pending_count,
+                              allDailyDone: k.wallet.today_daily_all_done,
+                              isFrozen: Boolean(k.activePause),
+                            });
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${s.pillClass}`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    s.tone === "GREY"
+                                      ? "bg-slate-500"
+                                      : s.tone === "RED"
+                                        ? "bg-rose-400"
+                                        : "bg-amber-300"
+                                  }`}
+                                />
+                                {k.wallet.streak_days}d · {s.label}
+                              </span>
+                            );
+                          })()}
                           {k.activePause && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-300/35 text-[10px] font-bold text-sky-100">
                               <Snowflake className="w-2.5 h-2.5 text-sky-300" />

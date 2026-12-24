@@ -58,6 +58,10 @@ import {
   removePushSubscription,
   upsertPushSubscription,
 } from "@/lib/push";
+import {
+  computeCircularMeanMinutes,
+  formatMinutesAsClock12h,
+} from "@/lib/time";
 import { seedStarterData } from "@/lib/seed";
 import { computeRoundUpToWholeMajor } from "@/lib/currency";
 import { computeStreak, expandDateRangesToKeys } from "@/lib/time";
@@ -2006,5 +2010,147 @@ describe("ChoreQuest Economy & Escrow", () => {
     const map2 = new Map(goalsAfterTodayQuest.map((g) => [g.id, g]));
     expect(map2.get(todayGoal.id)?.earned_credits).toBe(10);
     expect(map2.get(dec20Goal.id)?.earned_credits).toBe(40);
+  });
+
+  it("computes daily streak activity flags, goal expected completion times, and chore avg times analytics", async () => {
+    // 1) Circular mean wraps cleanly across midnight and formats 12h clock
+    expect(computeCircularMeanMinutes([23 * 60 + 50, 10])).toBe(0);
+    expect(formatMinutesAsClock12h(0)).toBe("12:00 AM");
+    expect(computeCircularMeanMinutes([8 * 60, 8 * 60 + 30])).toBe(8 * 60 + 15);
+    expect(formatMinutesAsClock12h(8 * 60 + 15)).toBe("8:15 AM");
+
+    // Use IST (+05:30) household
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+    const now = new Date("2026-12-24T10:00:00.000Z"); // 3:30 PM IST
+
+    // Clear existing seeded quests so daily-all-done check is deterministic
+    await db.run("UPDATE quests SET is_active = 0 WHERE household_id = ?", household.id);
+
+    const qBrush = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Brush Teeth', '🦷', 'HABIT', 10, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+    const qRoom = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Tidy Room', '🧹', 'CHORE', 20, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+    const qNever = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Wash Car', '🚗', 'CHORE', 40, 'AUTO_TRUST', 'HOUSEHOLD_SHARED', 'WEEKLY', 1)`,
+      household.id
+    );
+
+    // Before any chore today -> grey state (0 completed, 0 pending)
+    const walletBefore = await getKidWallet(db, kid1.id, household, now);
+    expect(walletBefore.today_completed_count).toBe(0);
+    expect(walletBefore.today_pending_count).toBe(0);
+    expect(walletBefore.today_daily_all_done).toBe(false);
+
+    // Create a goal before any earnings -> NO_DATA ETA
+    const noDataGoal = await createKidCreditGoal(db, household, kid1, {
+      title: "Big Target",
+      periodType: "WEEKLY",
+      targetCredits: 100,
+      now,
+    });
+    expect(noDataGoal.remaining_credits).toBe(100);
+    expect(noDataGoal.eta_status).toBe("NO_DATA");
+    expect(noDataGoal.eta_days).toBeNull();
+
+    // Seed Brush Teeth completions at 8:00 AM IST (02:30 UTC) on Dec 22 and 8:30 AM IST (03:00 UTC) on Dec 23
+    await db.run(
+      `INSERT INTO quest_logs (household_id, quest_id, kid_id, period_key, status, credits_awarded, logged_at, completed_at)
+       VALUES
+         (?, ?, ?, '2026-12-22', 'CREDITED', 10, '2026-12-22 02:30:00', '2026-12-22T02:30:00.000Z'),
+         (?, ?, ?, '2026-12-23', 'CREDITED', 10, '2026-12-23 03:00:00', '2026-12-23T03:00:00.000Z')`,
+      household.id,
+      qBrush.lastInsertRowid,
+      kid1.id,
+      household.id,
+      qBrush.lastInsertRowid,
+      kid1.id
+    );
+    await db.run(
+      `INSERT INTO credit_ledger (household_id, kid_id, entry_type, available_delta, escrow_delta, reference_type, description, created_at)
+       VALUES
+         (?, ?, 'EARN', 10, 0, 'MANUAL_SEED', 'Dec 22', '2026-12-22 02:30:00'),
+         (?, ?, 'EARN', 10, 0, 'MANUAL_SEED', 'Dec 23', '2026-12-23 03:00:00')`,
+      household.id,
+      kid1.id,
+      household.id,
+      kid1.id
+    );
+
+    // Kid completes Brush Teeth today (2026-12-24 03:30 UTC = 9:00 AM IST) -> yellow/partial
+    await logQuestCompletion(
+      db,
+      household,
+      kid1.id,
+      qBrush.lastInsertRowid,
+      undefined,
+      new Date("2026-12-24T03:30:00.000Z")
+    );
+    const walletPartial = await getKidWallet(db, kid1.id, household, now);
+    expect(walletPartial.today_completed_count).toBe(1);
+    expect(walletPartial.today_daily_all_done).toBe(false);
+
+    // Kid completes Tidy Room today (2026-12-24 12:00 UTC = 5:30 PM IST) -> red/all daily done
+    await logQuestCompletion(
+      db,
+      household,
+      kid1.id,
+      qRoom.lastInsertRowid,
+      undefined,
+      new Date("2026-12-24T12:00:00.000Z")
+    );
+    const walletAllDone = await getKidWallet(db, kid1.id, household, now);
+    expect(walletAllDone.today_completed_count).toBe(2);
+    expect(walletAllDone.today_daily_all_done).toBe(true);
+
+    // Create a bigger goal too so we verify BEHIND status (> Sun Dec 27 end of week)
+    const stretchGoal = await createKidCreditGoal(db, household, kid1, {
+      title: "Stretch Target",
+      periodType: "WEEKLY",
+      targetCredits: 150,
+      now,
+    });
+
+    // Verify Goal ETA uses real pace (Dec 22..24 = 3 days, earned 10+10+10+20 = 50 -> ~16.7 cr/day, 50 remaining -> ~3 days = Sun Dec 27)
+    const goalsAfter = await getKidCreditGoalsWithProgress(db, household, kid1.id, now);
+    const targetGoal = goalsAfter.find((g) => g.id === noDataGoal.id)!;
+    expect(targetGoal.remaining_credits).toBe(50);
+    expect(targetGoal.avg_daily_credits).toBeCloseTo(16.7, 1);
+    expect(targetGoal.eta_days).not.toBeNull();
+    expect(targetGoal.eta_days!).toBeGreaterThan(2);
+    expect(targetGoal.eta_date_key).toBe("2026-12-27");
+    expect(targetGoal.eta_status).toBe("ON_TRACK"); // lands right on Sun Dec 27 end of week
+
+    const stretch = goalsAfter.find((g) => g.id === stretchGoal.id)!;
+    expect(stretch.remaining_credits).toBe(100);
+    expect(stretch.eta_status).toBe("BEHIND"); // 2026-12-24 + ~6d passes Sun Dec 27
+
+    // Verify Stats averages + avg chore times (includes ALL active chores, including 0-log Wash Car)
+    const stats = await getEarningsStats(
+      db,
+      household,
+      { range: "WEEK", kidId: kid1.id },
+      now
+    );
+    expect(stats.days_in_range).toBe(7);
+    expect(stats.total_quests).toBe(4);
+    expect(stats.avg_daily_quests).toBeCloseTo(0.6, 1);
+    expect(stats.avg_daily_credits).toBeGreaterThan(0);
+    expect(stats.avg_daily_money_minor).toBeGreaterThan(0);
+
+    const brushAvg = stats.chore_avg_times.find((c) => c.quest_id === qBrush.lastInsertRowid)!;
+    expect(brushAvg.sample_count).toBe(3);
+    // 8:00 AM, 8:30 AM, 9:00 AM IST -> average 8:30 AM IST
+    expect(brushAvg.avg_time_label).toBe("8:30 AM");
+
+    const washAvg = stats.chore_avg_times.find((c) => c.quest_id === qNever.lastInsertRowid)!;
+    expect(washAvg.sample_count).toBe(0);
+    expect(washAvg.avg_time_label).toBeNull();
   });
 });

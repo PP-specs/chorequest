@@ -334,3 +334,70 @@ export function getCreditGoalDateRange(
 
   return { startDayKey, endDayKey, daysRemaining };
 }
+
+/**
+ * Returns local minutes since midnight (`0..1439`) in `timezone`.
+ */
+export function getLocalMinutesOfDay(
+  timezone: string,
+  date: Date = new Date()
+): number {
+  const hhmm = getLocalClockHHMM(timezone, date);
+  const [hh, mm] = hhmm.split(":").map(Number);
+  return ((hh % 24) * 60 + mm + 1440) % 1440;
+}
+
+/**
+ * Formats minutes since midnight (`0..1439`) as 24h `"HH:MM"`.
+ */
+export function minutesToClockHHMM(minutes: number): string {
+  const wrapped = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  const hh = Math.floor(wrapped / 60);
+  const mm = wrapped % 60;
+  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
+/**
+ * Formats minutes since midnight (`0..1439`) as compact 12h clock (e.g. `"8:15 AM"`).
+ */
+export function formatMinutesAsClock12h(minutes: number): string {
+  const wrapped = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  const hh24 = Math.floor(wrapped / 60);
+  const mm = wrapped % 60;
+  const suffix = hh24 >= 12 ? "PM" : "AM";
+  const hh12 = hh24 % 12 === 0 ? 12 : hh24 % 12;
+  return `${hh12}:${String(mm).padStart(2, "0")} ${suffix}`;
+}
+
+/**
+ * Computes the circular mean time of day (in minutes `0..1439`) so times near
+ * midnight (e.g. 11:50 PM and 12:10 AM) average cleanly to 12:00 AM.
+ */
+export function computeCircularMeanMinutes(
+  minutesList: number[]
+): number | null {
+  if (minutesList.length === 0) return null;
+  if (minutesList.length === 1) {
+    return ((Math.round(minutesList[0]) % 1440) + 1440) % 1440;
+  }
+
+  let sinSum = 0;
+  let cosSum = 0;
+  let linearSum = 0;
+  for (const m of minutesList) {
+    const wrapped = ((m % 1440) + 1440) % 1440;
+    const rad = (wrapped / 1440) * 2 * Math.PI;
+    sinSum += Math.sin(rad);
+    cosSum += Math.cos(rad);
+    linearSum += wrapped;
+  }
+
+  const magnitude = Math.hypot(sinSum, cosSum);
+  if (magnitude < 1e-6) {
+    return Math.round(linearSum / minutesList.length) % 1440;
+  }
+
+  let angle = Math.atan2(sinSum, cosSum);
+  if (angle < 0) angle += 2 * Math.PI;
+  return Math.round((angle / (2 * Math.PI)) * 1440) % 1440;
+}

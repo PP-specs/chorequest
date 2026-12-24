@@ -268,6 +268,9 @@ export interface KidWallet {
   escrow_money_minor: number;
   streak_days: number;
   is_streak_frozen?: boolean;
+  today_completed_count?: number;
+  today_pending_count?: number;
+  today_daily_all_done?: boolean;
 }
 
 export interface KidWeeklyDigest {
@@ -323,13 +326,21 @@ export interface KidCreditGoal {
   created_at: string;
 }
 
+export type CreditGoalEtaStatus = "COMPLETED" | "ON_TRACK" | "BEHIND" | "NO_DATA";
+
 export interface KidCreditGoalWithProgress extends KidCreditGoal {
   earned_credits: number;
+  remaining_credits: number;
   progress_pct: number;
   is_completed: boolean;
   window_start_day: string;
   window_end_day: string;
   days_remaining: number;
+  avg_daily_credits: number;
+  eta_days: number | null;
+  eta_date_key: string | null;
+  eta_label: string;
+  eta_status: CreditGoalEtaStatus;
 }
 
 export type StreakPauseReason = "SICK" | "VACATION" | "EXAM" | "OTHER";
@@ -375,16 +386,37 @@ export interface EarningsBucket {
   quests: number;
 }
 
+export interface QuestAvgTimeStat {
+  quest_id: number;
+  quest_title: string;
+  quest_icon: string;
+  category: QuestCategory;
+  credit_reward: number;
+  sample_count: number;
+  avg_minutes_of_day: number | null;
+  avg_time_hhmm: string | null;
+  avg_time_label: string | null;
+  earliest_minutes: number | null;
+  earliest_time_label: string | null;
+  latest_minutes: number | null;
+  latest_time_label: string | null;
+}
+
 export interface EarningsStatsResponse {
   range: StatsRange;
   kid_id: number | "ALL";
   currency_symbol: string;
+  days_in_range: number;
   total_credits: number;
   total_money_minor: number;
   total_quests: number;
   total_spent_credits: number;
   total_streak_bonus_credits: number;
   total_round_up_credits: number;
+  avg_daily_credits: number;
+  avg_daily_money_minor: number;
+  avg_daily_quests: number;
+  chore_avg_times: QuestAvgTimeStat[];
   buckets: EarningsBucket[];
 }
 

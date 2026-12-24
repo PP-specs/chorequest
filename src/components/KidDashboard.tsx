@@ -49,6 +49,7 @@ import {
   formatReminderDateTime,
 } from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
+import StatusWidgets from "@/components/StatusWidgets";
 import { KidWeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
   clearClientCaches,
@@ -1615,6 +1616,21 @@ export default function KidDashboard() {
           </div>
         </section>
 
+        <StatusWidgets
+          goals={data.creditGoals || []}
+          streakDays={wallet.streak_days}
+          todayCompletedCount={
+            wallet.today_completed_count ??
+            dailyQuests.reduce((sum, q) => sum + q.completed_count, 0)
+          }
+          todayPendingCount={
+            wallet.today_pending_count ??
+            dailyQuests.reduce((sum, q) => sum + q.pending_count, 0)
+          }
+          allDailyDone={wallet.today_daily_all_done ?? allDailyDone}
+          activePause={data.activePause}
+        />
+
         <CreditGoalsCard
           goals={data.creditGoals || []}
           onRefresh={loadDashboard}
@@ -1774,7 +1790,7 @@ export default function KidDashboard() {
                 }`}
               >
                 <BarChart3 className="w-4 h-4" />
-                Stats
+                Analytics
               </button>
               <button
                 onClick={() => {
@@ -2065,7 +2081,7 @@ export default function KidDashboard() {
             <EarningsChart
               currencySymbol={household.currency_symbol}
               fixedKidId={profile.id}
-              title="My Earnings Chart"
+              title="My Analytics & Earnings"
             />
 
             <section className="rounded-2xl border border-indigo-400/20 bg-slate-900/80 p-3.5 sm:p-5 space-y-3 shadow-lg">

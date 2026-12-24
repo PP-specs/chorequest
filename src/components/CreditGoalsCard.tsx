@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { CalendarRange, CheckCircle2, Plus, Target, Trash2 } from "lucide-react";
+import {
+  CalendarRange,
+  CheckCircle2,
+  Clock,
+  Plus,
+  Target,
+  Trash2,
+} from "lucide-react";
 import Modal from "@/components/Modal";
 import type { CreditGoalPeriod, KidCreditGoalWithProgress } from "@/db/types";
 import { playSound } from "@/lib/sounds";
@@ -130,7 +137,10 @@ export default function CreditGoalsCard({
 
   return (
     <>
-      <section className="rounded-2xl border border-indigo-400/20 bg-slate-900/80 p-3.5 sm:p-4 space-y-2.5 shadow-lg">
+      <section
+        id="credit-goals-card"
+        className="rounded-2xl border border-indigo-400/20 bg-slate-900/80 p-3.5 sm:p-4 space-y-2.5 shadow-lg"
+      >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2 min-w-0">
             <Target className="w-4 h-4 text-amber-300 shrink-0" />
@@ -203,13 +213,19 @@ export default function CreditGoalsCard({
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between text-xs tabular-nums">
+                <div className="flex items-center justify-between gap-2 text-xs tabular-nums flex-wrap">
                   <span className="text-slate-300">
                     Earned{" "}
                     <strong className="text-amber-300">
                       {g.earned_credits}
                     </strong>{" "}
                     / {g.target_credits} credits
+                    {!g.is_completed && (
+                      <span className="text-slate-400">
+                        {" "}
+                        · <strong className="text-white">{g.remaining_credits}</strong> to go
+                      </span>
+                    )}
                   </span>
                   <span
                     className={`font-bold ${
@@ -229,6 +245,34 @@ export default function CreditGoalsCard({
                     }`}
                     style={{ width: `${g.progress_pct}%` }}
                   />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[11px]">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold border ${
+                      g.eta_status === "COMPLETED"
+                        ? "bg-emerald-500/15 border-emerald-400/30 text-emerald-200"
+                        : g.eta_status === "ON_TRACK"
+                          ? "bg-sky-500/15 border-sky-400/30 text-sky-200"
+                          : g.eta_status === "BEHIND"
+                            ? "bg-amber-500/15 border-amber-400/30 text-amber-200"
+                            : "bg-white/5 border-white/10 text-slate-400"
+                    }`}
+                  >
+                    <Clock className="w-3 h-3 shrink-0" />
+                    <span>
+                      {g.eta_status === "COMPLETED"
+                        ? "Expected: Reached!"
+                        : g.eta_status === "NO_DATA"
+                          ? g.eta_label
+                          : `Est. completion: ${g.eta_label}`}
+                    </span>
+                  </span>
+                  {g.avg_daily_credits > 0 && !g.is_completed && (
+                    <span className="text-[10px] text-slate-400 tabular-nums">
+                      at ~{g.avg_daily_credits} cr/day pace
+                    </span>
+                  )}
                 </div>
               </div>
             ))}

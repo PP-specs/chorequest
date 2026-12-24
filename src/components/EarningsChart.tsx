@@ -1,10 +1,19 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { BarChart3, Coins, LineChart, Sparkles, TrendingUp } from "lucide-react";
+import {
+  ArrowLeftRight,
+  BarChart3,
+  Clock,
+  Coins,
+  LineChart,
+  Sparkles,
+  TrendingUp,
+} from "lucide-react";
 import type {
   EarningsStatsResponse,
   PublicProfile,
+  QuestAvgTimeStat,
   StatsRange,
 } from "@/db/types";
 import { formatMoney } from "@/lib/client-types";
@@ -19,6 +28,8 @@ const RANGE_OPTIONS: { value: StatsRange; label: string }[] = [
 
 type ChartUnit = "CREDITS" | "MONEY";
 type ChartType = "BAR" | "LINE";
+type AnalyticsSubTab = "OVERVIEW" | "CHORE_TIMES";
+type ChoreTimeFilter = "ALL" | "CHORE" | "HABIT";
 
 const CHART_TYPE_STORAGE_KEY = "chorequest_chart_type";
 
@@ -36,11 +47,13 @@ export default function EarningsChart({
   currencySymbol,
   kids,
   fixedKidId,
-  title = "Earnings Overview",
+  title = "Analytics & Earnings",
 }: EarningsChartProps) {
   const [range, setRange] = useState<StatsRange>("WEEK");
   const [unit, setUnit] = useState<ChartUnit>("CREDITS");
   const [chartType, setChartType] = useState<ChartType>("BAR");
+  const [subTab, setSubTab] = useState<AnalyticsSubTab>("OVERVIEW");
+  const [choreFilter, setChoreFilter] = useState<ChoreTimeFilter>("ALL");
   const [selectedKidId, setSelectedKidId] = useState<number | "ALL">(
     fixedKidId ?? "ALL"
   );
@@ -262,47 +275,134 @@ export default function EarningsChart({
 
       {/* Compact KPI Strip */}
       {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           <div className="rounded-xl bg-slate-950/65 border border-white/10 px-3 py-2">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Earned
+              Earned ({stats.days_in_range}d)
             </div>
             <div className="text-base sm:text-lg font-extrabold text-amber-300 tabular-nums">
               {unit === "MONEY"
                 ? formatMoney(stats.total_money_minor, currencySymbol)
                 : `${stats.total_credits} cr`}
             </div>
-          </div>
-          <div className="rounded-xl bg-slate-950/65 border border-white/10 px-3 py-2">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              {unit === "MONEY" ? "In Credits" : "Cash Value"}
-            </div>
-            <div className="text-base sm:text-lg font-extrabold text-emerald-300 tabular-nums">
+            <div className="text-[10px] text-slate-400 tabular-nums">
               {unit === "MONEY"
-                ? `${stats.total_credits} cr`
+                ? `${stats.total_credits} cr total`
                 : formatMoney(stats.total_money_minor, currencySymbol)}
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              playSound("tap");
+              setUnit((prev) => (prev === "CREDITS" ? "MONEY" : "CREDITS"));
+            }}
+            title={`Switch average per day between credits and ${currencySymbol === "₹" ? "rupees" : "cash"}`}
+            className="text-left rounded-xl bg-slate-950/65 hover:bg-slate-900/90 border border-indigo-400/25 px-3 py-2 transition group"
+          >
+            <div className="flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <span className="truncate">
+                Avg {unit === "MONEY" ? (currencySymbol === "₹" ? "₹" : currencySymbol) : "Cr"} / Day
+              </span>
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/5 group-hover:bg-white/10 text-[9px] font-bold text-indigo-300 shrink-0">
+                <ArrowLeftRight className="w-2.5 h-2.5" />
+                {unit === "MONEY" ? "cr" : currencySymbol}
+              </span>
+            </div>
+            <div className="text-base sm:text-lg font-extrabold text-emerald-300 tabular-nums">
+              {unit === "MONEY"
+                ? `${formatMoney(stats.avg_daily_money_minor, currencySymbol)}/d`
+                : `${stats.avg_daily_credits} cr/d`}
+            </div>
+            <div className="text-[10px] text-slate-400 tabular-nums">
+              Tap to show {unit === "MONEY" ? "credits" : currencySymbol === "₹" ? "rupees" : "cash"}
+            </div>
+          </button>
+
           <div className="rounded-xl bg-slate-950/65 border border-white/10 px-3 py-2">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Quests Done
+              Avg Chores / Day
+            </div>
+            <div className="text-base sm:text-lg font-extrabold text-sky-300 tabular-nums">
+              {stats.avg_daily_quests}/d
+            </div>
+            <div className="text-[10px] text-slate-400 tabular-nums">
+              {stats.total_quests} done in {stats.days_in_range}d
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-slate-950/65 border border-white/10 px-3 py-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Quests / Spent
             </div>
             <div className="text-base sm:text-lg font-extrabold text-white tabular-nums">
               {stats.total_quests}
             </div>
-          </div>
-          <div className="rounded-xl bg-slate-950/65 border border-white/10 px-3 py-2">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Spent
-            </div>
-            <div className="text-base sm:text-lg font-extrabold text-indigo-200 tabular-nums">
-              {stats.total_spent_credits} cr
+            <div className="text-[10px] text-indigo-200/80 tabular-nums">
+              Spent {stats.total_spent_credits} cr
             </div>
           </div>
         </div>
       )}
 
-      {/* Selected / Hovered Tooltip Bar + Bar / Line Toggle */}
+      {/* Analytics Sub-Tab Switcher: Overview Chart vs Avg Chore Times */}
+      <div
+        role="tablist"
+        aria-label="Analytics sections"
+        className="inline-flex items-center gap-1 bg-slate-950/80 border border-white/10 rounded-xl p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "OVERVIEW"}
+          onClick={() => {
+            playSound("tap");
+            setSubTab("OVERVIEW");
+          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition ${
+            subTab === "OVERVIEW"
+              ? "bg-indigo-500 text-white shadow-xs"
+              : "text-slate-300 hover:bg-white/5"
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          Earnings Chart
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "CHORE_TIMES"}
+          onClick={() => {
+            playSound("tap");
+            setSubTab("CHORE_TIMES");
+          }}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition ${
+            subTab === "CHORE_TIMES"
+              ? "bg-indigo-500 text-white shadow-xs"
+              : "text-slate-300 hover:bg-white/5"
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5" />
+          Avg Chore Times
+          {stats && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/15 tabular-nums">
+              {stats.chore_avg_times.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {subTab === "CHORE_TIMES" ? (
+        <ChoreAvgTimesPanel
+          items={stats?.chore_avg_times ?? []}
+          loading={loading && !stats}
+          filter={choreFilter}
+          setFilter={setChoreFilter}
+        />
+      ) : (
+        <>
+          {/* Selected / Hovered Tooltip Bar + Bar / Line Toggle */}
       <div className="min-h-[28px] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 px-1">
         <div className="min-w-0 flex-1">
           {activeBucket ? (
@@ -489,7 +589,191 @@ export default function EarningsChart({
           </div>
         )}
       </div>
+        </>
+      )}
     </section>
+  );
+}
+
+function ChoreAvgTimesPanel({
+  items,
+  loading,
+  filter,
+  setFilter,
+}: {
+  items: QuestAvgTimeStat[];
+  loading: boolean;
+  filter: ChoreTimeFilter;
+  setFilter: (next: ChoreTimeFilter) => void;
+}) {
+  const filtered =
+    filter === "ALL" ? items : items.filter((item) => item.category === filter);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] text-slate-400">
+          Average local time of day each chore or habit is completed.
+        </p>
+        <div
+          role="group"
+          aria-label="Filter chore times by category"
+          className="inline-flex items-center gap-1 bg-slate-950/80 border border-white/10 rounded-xl p-0.5"
+        >
+          {(
+            [
+              { value: "ALL", label: "All" },
+              { value: "CHORE", label: "Chores" },
+              { value: "HABIT", label: "Habits" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => {
+                playSound("tap");
+                setFilter(opt.value);
+              }}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                filter === opt.value
+                  ? "bg-indigo-500 text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-6 text-center text-xs text-slate-400">
+          Loading chore times...
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-6 text-center text-xs text-slate-400">
+          No active {filter === "HABIT" ? "habits" : filter === "CHORE" ? "chores" : "quests"} yet.
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {filtered.map((q) => {
+            const hasData = q.sample_count > 0 && q.avg_minutes_of_day !== null;
+            const avgPct = hasData
+              ? Math.max(0, Math.min(100, (q.avg_minutes_of_day! / 1440) * 100))
+              : 0;
+            const startPct =
+              hasData && q.earliest_minutes !== null
+                ? Math.max(0, Math.min(100, (q.earliest_minutes / 1440) * 100))
+                : 0;
+            const endPct =
+              hasData && q.latest_minutes !== null
+                ? Math.max(0, Math.min(100, (q.latest_minutes / 1440) * 100))
+                : 0;
+
+            return (
+              <div
+                key={q.quest_id}
+                className="rounded-2xl bg-slate-950/65 border border-white/10 p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-xl bg-slate-900 border border-white/10 flex items-center justify-center text-lg shrink-0">
+                      {q.quest_icon}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-white truncate">
+                        {q.quest_title}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                        <span className="uppercase font-semibold">
+                          {q.category === "HABIT" ? "Habit" : "Chore"}
+                        </span>
+                        <span>·</span>
+                        <span className="tabular-nums">+{q.credit_reward} cr</span>
+                        {hasData && (
+                          <>
+                            <span>·</span>
+                            <span className="tabular-nums">
+                              {q.sample_count} log{q.sample_count === 1 ? "" : "s"}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    {hasData ? (
+                      <>
+                        <div className="text-sm sm:text-base font-extrabold text-amber-300 tabular-nums leading-tight">
+                          {q.avg_time_label}
+                        </div>
+                        {q.sample_count > 1 &&
+                          q.earliest_time_label &&
+                          q.latest_time_label && (
+                            <div className="text-[10px] text-slate-400 tabular-nums">
+                              {q.earliest_time_label} – {q.latest_time_label}
+                            </div>
+                          )}
+                      </>
+                    ) : (
+                      <div className="text-[11px] font-semibold text-slate-500">
+                        No logs yet
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {hasData && (
+                  <div className="space-y-1">
+                    <div className="relative h-2 rounded-full bg-slate-900 border border-white/10 overflow-hidden">
+                      {endPct > startPct &&
+                        (avgPct >= startPct && avgPct <= endPct ? (
+                          <div
+                            style={{
+                              left: `${startPct}%`,
+                              width: `${Math.max(2, endPct - startPct)}%`,
+                            }}
+                            className="absolute inset-y-0 rounded-full bg-indigo-500/45"
+                          />
+                        ) : (
+                          <>
+                            <div
+                              style={{
+                                left: `${endPct}%`,
+                                width: `${Math.max(1, 100 - endPct)}%`,
+                              }}
+                              className="absolute inset-y-0 rounded-l-full bg-indigo-500/45"
+                            />
+                            <div
+                              style={{
+                                left: "0%",
+                                width: `${Math.max(1, startPct)}%`,
+                              }}
+                              className="absolute inset-y-0 rounded-r-full bg-indigo-500/45"
+                            />
+                          </>
+                        ))}
+                      <span
+                        style={{ left: `${avgPct}%` }}
+                        className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-amber-300 border border-slate-950 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+                      />
+                    </div>
+                    <div className="flex justify-between text-[9px] text-slate-500 tabular-nums select-none">
+                      <span>12 AM</span>
+                      <span>6 AM</span>
+                      <span>12 PM</span>
+                      <span>6 PM</span>
+                      <span>12 AM</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 

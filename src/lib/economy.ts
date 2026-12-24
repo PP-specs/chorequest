@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { withTransaction, type DbExecutor } from "@/db";
 import type {
   BonusRequest,
+  CreditGoalEtaStatus,
   CreditGoalPeriod,
   EarningsBucket,
   EarningsStatsResponse,
@@ -21,6 +22,7 @@ import type {
   Profile,
   PublicProfile,
   Quest,
+  QuestAvgTimeStat,
   QuestCadence,
   QuestCategory,
   QuestLog,
@@ -42,17 +44,21 @@ import {
   creditsToMoneyMinor,
 } from "@/lib/currency";
 import {
+  computeCircularMeanMinutes,
   computeNextRecurrence,
   computeStreak,
   diffDateKeysDays,
   expandDateRangesToKeys,
+  formatMinutesAsClock12h,
   getCreditGoalDateRange,
   getLocalClockHHMM,
   getLocalDateKey,
+  getLocalMinutesOfDay,
   getPeriodKey,
   isBeforeLocalCutoff,
   isValidClockHHMM,
   isValidDateKey,
+  minutesToClockHHMM,
   normalizeRepeatDays,
   shiftDateKey,
   zonedDateTimeToDate,
@@ -228,6 +234,74 @@ export async function getKidWallet(
     frozenKeys
   );
 
+  // Today's completion activity (credited & pending) across all quests so streak widgets stay accurate
+  const todayStartSql = zonedDateTimeToDate(household.timezone, todayKey, "00:00")
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+  const tomorrowStartSql = zonedDateTimeToDate(
+    household.timezone,
+    shiftDateKey(todayKey, 1),
+    "00:00"
+  )
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+
+  const [todayLogRows, activeDailyQuests] = await Promise.all([
+    db.all<{
+      quest_id: number;
+      status: string;
+      period_key: string;
+      cadence: string;
+    }>(
+      `SELECT ql.quest_id, ql.status, ql.period_key, q.cadence
+       FROM quest_logs ql
+       JOIN quests q ON q.id = ql.quest_id
+       WHERE ql.kid_id = ?
+         AND ql.household_id = ?
+         AND ql.status IN ('CREDITED', 'PENDING_APPROVAL')
+         AND substr(replace(COALESCE(ql.completed_at, ql.logged_at), 'T', ' '), 1, 19) >= ?
+         AND substr(replace(COALESCE(ql.completed_at, ql.logged_at), 'T', ' '), 1, 19) < ?`,
+      kidId,
+      household.id,
+      todayStartSql,
+      tomorrowStartSql
+    ),
+    db.all<{ id: number; max_per_period: number }>(
+      `SELECT id, max_per_period
+       FROM quests
+       WHERE household_id = ?
+         AND is_active = 1
+         AND cadence = 'DAILY'
+         AND (assigned_kid_id IS NULL OR assigned_kid_id = ?)`,
+      household.id,
+      kidId
+    ),
+  ]);
+
+  let today_completed_count = 0;
+  let today_pending_count = 0;
+  const creditedDailyCounts = new Map<number, number>();
+  for (const row of todayLogRows) {
+    if (row.status === "CREDITED") {
+      today_completed_count += 1;
+      if (row.cadence === "DAILY") {
+        creditedDailyCounts.set(
+          row.quest_id,
+          (creditedDailyCounts.get(row.quest_id) ?? 0) + 1
+        );
+      }
+    } else if (row.status === "PENDING_APPROVAL") {
+      today_pending_count += 1;
+    }
+  }
+  const today_daily_all_done =
+    activeDailyQuests.length > 0 &&
+    activeDailyQuests.every(
+      (q) => (creditedDailyCounts.get(q.id) ?? 0) >= q.max_per_period
+    );
+
   const saved_credits = totals.available_credits;
   const locked_credits =
     saved_credits > 0
@@ -259,6 +333,9 @@ export async function getKidWallet(
     ),
     streak_days,
     is_streak_frozen,
+    today_completed_count,
+    today_pending_count,
+    today_daily_all_done,
   };
 }
 
@@ -2571,6 +2648,95 @@ export async function getKidCreditGoalsWithProgress(
   const windowCache = new Map<string, number>();
   const results: KidCreditGoalWithProgress[] = [];
 
+  const todayKey = getLocalDateKey(household.timezone, now);
+  const effectiveTsExpr = `substr(replace(
+        CASE
+          WHEN cl.reference_type = 'QUEST_LOG' AND ql.id IS NOT NULL
+            THEN COALESCE(ql.completed_at, ql.logged_at, cl.created_at)
+          WHEN cl.reference_type = 'BONUS_REQUEST' AND br.id IS NOT NULL
+            THEN COALESCE(br.created_at, cl.created_at)
+          ELSE cl.created_at
+        END,
+        'T',
+        ' '
+      ), 1, 19)`;
+
+  // Compute recent 14-day earning pace for expected completion time estimates
+  const paceWindowStartDay = shiftDateKey(todayKey, -13);
+  const paceStartSql = zonedDateTimeToDate(
+    household.timezone,
+    paceWindowStartDay,
+    "00:00"
+  )
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+  const tomorrowSql = zonedDateTimeToDate(
+    household.timezone,
+    shiftDateKey(todayKey, 1),
+    "00:00"
+  )
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
+
+  const paceRows = await db.all<{
+    delta: number;
+    effective_ts: string;
+  }>(
+    `SELECT
+       CASE
+         WHEN cl.entry_type IN ('EARN', 'REVOKE') OR (cl.entry_type = 'MANUAL_ADJUST' AND cl.available_delta > 0)
+         THEN cl.available_delta ELSE 0 END AS delta,
+       ${effectiveTsExpr} AS effective_ts
+     FROM credit_ledger cl
+     LEFT JOIN quest_logs ql
+       ON cl.reference_type = 'QUEST_LOG'
+      AND ql.id = cl.reference_id
+      AND ql.household_id = cl.household_id
+     LEFT JOIN bonus_requests br
+       ON cl.reference_type = 'BONUS_REQUEST'
+      AND br.id = cl.reference_id
+      AND br.household_id = cl.household_id
+     WHERE cl.household_id = ?
+       AND cl.kid_id = ?
+       AND COALESCE(cl.reference_type, '') != 'ROUND_UP'
+       AND ${effectiveTsExpr} >= ?
+       AND ${effectiveTsExpr} < ?`,
+    household.id,
+    kidId,
+    paceStartSql,
+    tomorrowSql
+  );
+
+  let totalPaceEarned = 0;
+  let todayEarned = 0;
+  let earliestEarnDay: string | null = null;
+  for (const pr of paceRows) {
+    if (pr.delta === 0) continue;
+    totalPaceEarned += pr.delta;
+    const dk = getLocalDateKey(household.timezone, new Date(parseSqlUtcMs(pr.effective_ts)));
+    if (dk === todayKey) {
+      todayEarned += pr.delta;
+    }
+    if (earliestEarnDay === null || dk < earliestEarnDay) {
+      earliestEarnDay = dk;
+    }
+  }
+  totalPaceEarned = Math.max(0, totalPaceEarned);
+  todayEarned = Math.max(0, todayEarned);
+  const paceDays =
+    earliestEarnDay !== null
+      ? Math.max(
+          1,
+          Math.min(14, diffDateKeysDays(earliestEarnDay, todayKey) + 1)
+        )
+      : 1;
+  const baseAvgDailyCredits =
+    totalPaceEarned > 0
+      ? Math.round((totalPaceEarned / paceDays) * 10) / 10
+      : 0;
+
   for (const g of goals) {
     const range = getCreditGoalDateRange(
       g.period_type,
@@ -2599,18 +2765,6 @@ export async function getKidCreditGoalsWithProgress(
         .slice(0, 19)
         .replace("T", " ");
 
-      const effectiveTsExpr = `substr(replace(
-        CASE
-          WHEN cl.reference_type = 'QUEST_LOG' AND ql.id IS NOT NULL
-            THEN COALESCE(ql.completed_at, ql.logged_at, cl.created_at)
-          WHEN cl.reference_type = 'BONUS_REQUEST' AND br.id IS NOT NULL
-            THEN COALESCE(br.created_at, cl.created_at)
-          ELSE cl.created_at
-        END,
-        'T',
-        ' '
-      ), 1, 19)`;
-
       const row = await db.get<{ total: number }>(
         `SELECT COALESCE(SUM(CASE
            WHEN cl.entry_type IN ('EARN', 'REVOKE') OR (cl.entry_type = 'MANUAL_ADJUST' AND cl.available_delta > 0)
@@ -2638,18 +2792,82 @@ export async function getKidCreditGoalsWithProgress(
       windowCache.set(cacheKey, earned);
     }
 
+    const remaining_credits = Math.max(0, g.target_credits - earned);
+    const is_completed = remaining_credits === 0;
     const progress_pct = Math.min(
       100,
       Math.round((earned / Math.max(1, g.target_credits)) * 100)
     );
+
+    // Fallback to current goal window pace if 14-day window has no earnings yet
+    let avg_daily_credits = baseAvgDailyCredits;
+    if (avg_daily_credits <= 0 && earned > 0) {
+      const elapsedGoalDays = Math.max(
+        1,
+        diffDateKeysDays(range.startDayKey, todayKey) + 1
+      );
+      avg_daily_credits = Math.round((earned / elapsedGoalDays) * 10) / 10;
+    }
+
+    let eta_days: number | null = null;
+    let eta_date_key: string | null = null;
+    let eta_label = "Earn credits to estimate";
+    let eta_status: CreditGoalEtaStatus = "NO_DATA";
+
+    if (is_completed) {
+      eta_days = 0;
+      eta_date_key = todayKey;
+      eta_label = "Reached!";
+      eta_status = "COMPLETED";
+    } else if (avg_daily_credits > 0) {
+      const exactDays = remaining_credits / avg_daily_credits;
+      eta_days = Math.round(exactDays * 10) / 10;
+      let dayOffset: number;
+      if (g.period_type === "DAILY" && exactDays < 1) {
+        dayOffset = 0;
+      } else {
+        dayOffset =
+          todayEarned > 0
+            ? Math.ceil(exactDays)
+            : Math.max(0, Math.ceil(exactDays) - 1);
+      }
+      eta_date_key = shiftDateKey(todayKey, dayOffset);
+
+      if (dayOffset === 0 && exactDays < 1) {
+        const approxHours = Math.max(1, Math.min(12, Math.round(exactDays * 12)));
+        eta_label = `Today (~${approxHours}h)`;
+      } else if (dayOffset === 0) {
+        eta_label = "Today";
+      } else if (dayOffset === 1) {
+        eta_label = `~1 day (${formatDayShort(eta_date_key)})`;
+      } else if (dayOffset <= 365) {
+        eta_label = `~${dayOffset} days (${formatDayShort(eta_date_key)})`;
+      } else {
+        eta_label = "> 1 year at current pace";
+      }
+
+      eta_status =
+        range.daysRemaining <= 0
+          ? "BEHIND"
+          : eta_date_key <= range.endDayKey
+            ? "ON_TRACK"
+            : "BEHIND";
+    }
+
     results.push({
       ...g,
       earned_credits: earned,
+      remaining_credits,
       progress_pct,
-      is_completed: earned >= g.target_credits,
+      is_completed,
       window_start_day: range.startDayKey,
       window_end_day: range.endDayKey,
       days_remaining: range.daysRemaining,
+      avg_daily_credits,
+      eta_days,
+      eta_date_key,
+      eta_label,
+      eta_status,
     });
   }
 
@@ -2872,7 +3090,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
-    "ru1",
+    "st1",
     household.id,
     household.name,
     household.icon,
@@ -2951,7 +3169,7 @@ export async function getSessionVersionStamp(
   );
 
   const raw = [
-    "ru1",
+    "st1",
     household.id,
     household.name,
     household.icon,
@@ -3454,7 +3672,7 @@ export async function getEarningsStats(
   const baseArgs: (number | string)[] =
     kidId === "ALL" ? [household.id] : [household.id, kidId];
 
-  const [ledgerRows, logRows] = await Promise.all([
+  const [ledgerRows, logRows, activeQuests, timeLogRows] = await Promise.all([
     db.all<{
       entry_type: string;
       available_delta: number;
@@ -3477,6 +3695,46 @@ export async function getEarningsStats(
        WHERE household_id = ? AND status = 'CREDITED'${kidFilterSql}`,
       ...baseArgs
     ),
+    kidId === "ALL"
+      ? db.all<{
+          id: number;
+          title: string;
+          icon: string;
+          category: QuestCategory;
+          credit_reward: number;
+        }>(
+          `SELECT id, title, icon, category, credit_reward
+           FROM quests
+           WHERE household_id = ? AND is_active = 1
+           ORDER BY category ASC, title ASC`,
+          household.id
+        )
+      : db.all<{
+          id: number;
+          title: string;
+          icon: string;
+          category: QuestCategory;
+          credit_reward: number;
+        }>(
+          `SELECT id, title, icon, category, credit_reward
+           FROM quests
+           WHERE household_id = ? AND is_active = 1
+             AND (assigned_kid_id IS NULL OR assigned_kid_id = ?)
+           ORDER BY category ASC, title ASC`,
+          household.id,
+          kidId
+        ),
+    db.all<{
+      quest_id: number;
+      completed_at: string | null;
+      logged_at: string;
+    }>(
+      `SELECT quest_id, completed_at, logged_at
+       FROM quest_logs
+       WHERE household_id = ?
+         AND status IN ('CREDITED', 'PENDING_APPROVAL')${kidFilterSql}`,
+      ...baseArgs
+    ),
   ]);
 
   const todayKey = getLocalDateKey(household.timezone, now);
@@ -3491,6 +3749,7 @@ export async function getEarningsStats(
 
   let bucketMode: "DAY" | "MONTH" | "YEAR" = "DAY";
   const keys: string[] = [];
+  let earliestAllTimeDay: string | null = null;
 
   if (range === "WEEK") {
     bucketMode = "DAY";
@@ -3507,6 +3766,7 @@ export async function getEarningsStats(
     for (const r of ledgerRows) allDays.push(toLocalDay(r.created_at));
     for (const r of logRows) allDays.push(toLocalDay(r.completed_at || r.logged_at));
     allDays.sort();
+    earliestAllTimeDay = allDays[0] ?? todayKey;
     const firstDay = allDays[0] ?? shiftDateKey(todayKey, -150);
     const firstMonth = firstDay.slice(0, 7);
     const firstYear = Number(firstDay.slice(0, 4));
@@ -3609,10 +3869,94 @@ export async function getEarningsStats(
   const totalCredits = buckets.reduce((s, b) => s + b.credits, 0);
   const totalQuests = buckets.reduce((s, b) => s + b.quests, 0);
 
+  const daysInRange =
+    range === "WEEK"
+      ? 7
+      : range === "MONTH"
+        ? 30
+        : range === "YEAR"
+          ? 365
+          : Math.max(1, diffDateKeysDays(earliestAllTimeDay ?? todayKey, todayKey) + 1);
+
+  const avg_daily_credits = Math.round((totalCredits / daysInRange) * 10) / 10;
+  const avg_daily_money_minor = creditsToMoneyMinor(
+    avg_daily_credits,
+    household.rate_credits,
+    household.rate_money_minor
+  );
+  const avg_daily_quests = Math.round((totalQuests / daysInRange) * 10) / 10;
+
+  // Average time of day per chore/habit inside the selected range
+  const minutesByQuest = new Map<number, number[]>();
+  for (const row of timeLogRows) {
+    const ts = row.completed_at || row.logged_at;
+    const ms = parseSqlUtcMs(ts);
+    const dt = new Date(ms);
+    const dk = getLocalDateKey(household.timezone, dt);
+    const bk = toBucketKey(dk);
+    if (!keySet.has(bk)) continue;
+    const mins = getLocalMinutesOfDay(household.timezone, dt);
+    const list = minutesByQuest.get(row.quest_id) ?? [];
+    list.push(mins);
+    minutesByQuest.set(row.quest_id, list);
+  }
+
+  const chore_avg_times: QuestAvgTimeStat[] = activeQuests
+    .map((q) => {
+      const minsList = minutesByQuest.get(q.id) ?? [];
+      if (minsList.length === 0) {
+        return {
+          quest_id: q.id,
+          quest_title: q.title,
+          quest_icon: q.icon,
+          category: q.category,
+          credit_reward: q.credit_reward,
+          sample_count: 0,
+          avg_minutes_of_day: null,
+          avg_time_hhmm: null,
+          avg_time_label: null,
+          earliest_minutes: null,
+          earliest_time_label: null,
+          latest_minutes: null,
+          latest_time_label: null,
+        };
+      }
+      const avgMins = computeCircularMeanMinutes(minsList);
+      const earliest = Math.min(...minsList);
+      const latest = Math.max(...minsList);
+      return {
+        quest_id: q.id,
+        quest_title: q.title,
+        quest_icon: q.icon,
+        category: q.category,
+        credit_reward: q.credit_reward,
+        sample_count: minsList.length,
+        avg_minutes_of_day: avgMins,
+        avg_time_hhmm: avgMins !== null ? minutesToClockHHMM(avgMins) : null,
+        avg_time_label: avgMins !== null ? formatMinutesAsClock12h(avgMins) : null,
+        earliest_minutes: earliest,
+        earliest_time_label: formatMinutesAsClock12h(earliest),
+        latest_minutes: latest,
+        latest_time_label: formatMinutesAsClock12h(latest),
+      };
+    })
+    .sort((a, b) => {
+      if (a.sample_count > 0 && b.sample_count === 0) return -1;
+      if (a.sample_count === 0 && b.sample_count > 0) return 1;
+      if (a.avg_minutes_of_day !== null && b.avg_minutes_of_day !== null) {
+        return (
+          a.avg_minutes_of_day - b.avg_minutes_of_day ||
+          a.quest_title.localeCompare(b.quest_title)
+        );
+      }
+      return a.quest_title.localeCompare(b.quest_title);
+    });
+
   return {
     range,
     kid_id: kidId,
     currency_symbol: household.currency_symbol,
+    days_in_range: daysInRange,
     total_credits: totalCredits,
     total_money_minor: creditsToMoneyMinor(
       totalCredits,
@@ -3623,6 +3967,10 @@ export async function getEarningsStats(
     total_spent_credits: totalSpentCredits,
     total_streak_bonus_credits: totalStreakBonusCredits,
     total_round_up_credits: totalRoundUpCredits,
+    avg_daily_credits,
+    avg_daily_money_minor,
+    avg_daily_quests,
+    chore_avg_times,
     buckets,
   };
 }
