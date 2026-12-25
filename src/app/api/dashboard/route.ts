@@ -9,6 +9,7 @@ import {
   sanitizeHousehold,
 } from "@/lib/api-helpers";
 import {
+  awardDailyInvestmentBonusIfEligible,
   awardDailyStreakBonusIfEligible,
   ensureBalanceRoundedUp,
   getActiveStreakPauseForKid,
@@ -85,7 +86,13 @@ export async function GET(req: Request) {
       streakDays: number;
       dayKey: string;
     } | null = null;
+    let dailyInvestmentBonus: {
+      credits: number;
+      baseSavings: number;
+      dayKey: string;
+    } | null = null;
     let anyStreakAwarded = false;
+    let anyInvestmentAwarded = false;
     let anyRoundedUp = false;
     if (profile.role === "KID") {
       dailyStreakBonus = await awardDailyStreakBonusIfEligible(
@@ -94,12 +101,24 @@ export async function GET(req: Request) {
         profile.id
       );
       anyStreakAwarded = Boolean(dailyStreakBonus);
+      dailyInvestmentBonus = await awardDailyInvestmentBonusIfEligible(
+        db,
+        household,
+        profile.id
+      );
+      anyInvestmentAwarded = Boolean(dailyInvestmentBonus);
       const rounded = await ensureBalanceRoundedUp(db, household, profile.id);
       if (rounded > 0) anyRoundedUp = true;
     } else {
       for (const k of kidProfiles) {
         const awarded = await awardDailyStreakBonusIfEligible(db, household, k.id);
         if (awarded) anyStreakAwarded = true;
+        const invested = await awardDailyInvestmentBonusIfEligible(
+          db,
+          household,
+          k.id
+        );
+        if (invested) anyInvestmentAwarded = true;
         const rounded = await ensureBalanceRoundedUp(db, household, k.id);
         if (rounded > 0) anyRoundedUp = true;
       }
@@ -110,6 +129,7 @@ export async function GET(req: Request) {
       dispatched.length > 0 ||
       overdueDispatched.total > 0 ||
       anyStreakAwarded ||
+      anyInvestmentAwarded ||
       anyRoundedUp
         ? await getDashboardVersionStamp(
             db,
@@ -217,6 +237,7 @@ export async function GET(req: Request) {
         primaryProfile,
         isBonusMuted: isKidBonusMuted(profile),
         dailyStreakBonus,
+        dailyInvestmentBonus,
         weeklyDigest,
         creditGoals,
         activePause,

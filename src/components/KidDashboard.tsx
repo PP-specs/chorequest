@@ -464,6 +464,17 @@ export default function KidDashboard() {
             onAction: () => window.scrollTo({ top: 0, behavior: "smooth" }),
           });
         }
+        if (
+          typed.dailyInvestmentBonus &&
+          typed.dailyInvestmentBonus.credits > 0
+        ) {
+          pushPopup({
+            title: `📈 Daily 2% Investment Bonus!`,
+            body: `+${typed.dailyInvestmentBonus.credits} credits earned on your ${typed.dailyInvestmentBonus.baseSavings} cr savings!`,
+            actionLabel: "Nice!",
+            onAction: () => window.scrollTo({ top: 0, behavior: "smooth" }),
+          });
+        }
         const newlyDelivered = typed.redemptions.find(
           (r) => r.status === "PARENT_DELIVERED" && !prev.deliveredIds.has(r.id)
         );
@@ -1596,6 +1607,20 @@ export default function KidDashboard() {
             )}
           </div>
           <div className="mt-4 space-y-2.5">
+            {(wallet.saved_credits ?? wallet.available_credits) > 0 && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-400/30 text-[11px] font-bold text-sky-200 max-w-full tabular-nums">
+                <span>📈</span>
+                <span className="truncate">
+                  Daily 2% Bonus: +
+                  {Math.floor(
+                    (Math.trunc(wallet.saved_credits ?? wallet.available_credits) * 2 +
+                      99) /
+                      100
+                  )}{" "}
+                  cr/day on total savings
+                </span>
+              </div>
+            )}
             {data.activePause && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-300/35 text-xs font-bold text-sky-100 max-w-full">
                 <Snowflake className="w-3.5 h-3.5 text-sky-300 shrink-0" />

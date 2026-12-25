@@ -418,6 +418,7 @@ export interface EarningsStatsResponse {
   total_quest_credits: number;
   total_bonus_credits: number;
   total_streak_bonus_credits: number;
+  total_investment_bonus_credits: number;
   total_round_up_credits: number;
   current_balance_credits: number;
   current_balance_money_minor: number;

@@ -57,6 +57,11 @@ export interface KidDashboardData {
     streakDays: number;
     dayKey: string;
   } | null;
+  dailyInvestmentBonus?: {
+    credits: number;
+    baseSavings: number;
+    dayKey: string;
+  } | null;
   weeklyDigest?: KidWeeklyDigest;
   creditGoals?: KidCreditGoalWithProgress[];
   activePause?: StreakPause | null;

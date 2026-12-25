@@ -483,6 +483,84 @@ export async function awardDailyStreakBonusIfEligible(
   });
 }
 
+export const INVESTMENT_BONUS_RATE_PERCENT = 2;
+
+/**
+ * Exact rounded-up 2% daily investment bonus based on total positive savings
+ * (`spendable + locked` credits). Uses integer math to avoid float drift.
+ */
+export function computeDailyInvestmentBonus(savedCredits: number): number {
+  const safe = Math.trunc(savedCredits);
+  if (!Number.isFinite(safe) || safe <= 0) return 0;
+  return Math.floor((safe * INVESTMENT_BONUS_RATE_PERCENT + 99) / 100);
+}
+
+/**
+ * Automatically awards a daily 2% investment bonus on a kid's total savings
+ * once per local calendar day. Runs atomically via `investment_bonus_claims`.
+ */
+export async function awardDailyInvestmentBonusIfEligible(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  now: Date = new Date()
+): Promise<{ credits: number; baseSavings: number; dayKey: string } | null> {
+  const dayKey = getLocalDateKey(household.timezone, now);
+
+  return withTransaction(db, async (tx) => {
+    const existing = await tx.get<{ kid_id: number }>(
+      "SELECT kid_id FROM investment_bonus_claims WHERE kid_id = ? AND day_key = ?",
+      kidId,
+      dayKey
+    );
+    if (existing) return null;
+
+    const totalsRow = await tx.get<{ saved_credits: number }>(
+      `SELECT COALESCE(SUM(available_delta), 0) AS saved_credits
+       FROM credit_ledger
+       WHERE kid_id = ? AND household_id = ?`,
+      kidId,
+      household.id
+    );
+    const baseSavings = Math.trunc(totalsRow?.saved_credits ?? 0);
+    const bonusCredits = computeDailyInvestmentBonus(baseSavings);
+    if (bonusCredits <= 0) return null;
+
+    const claim = await tx.run(
+      `INSERT OR IGNORE INTO investment_bonus_claims
+        (kid_id, household_id, day_key, base_savings_credits, credits_awarded)
+       VALUES (?, ?, ?, ?, ?)`,
+      kidId,
+      household.id,
+      dayKey,
+      baseSavings,
+      bonusCredits
+    );
+    if (claim.rowsAffected !== 1) return null;
+
+    await tx.run(
+      `INSERT INTO credit_ledger (
+         household_id, kid_id, entry_type, available_delta, escrow_delta,
+         reference_type, reference_id, description, created_at
+       ) VALUES (?, ?, 'EARN', ?, 0, 'INVESTMENT_BONUS', ?, ?, ?)`,
+      household.id,
+      kidId,
+      bonusCredits,
+      baseSavings,
+      `📈 Daily 2% investment bonus on ${baseSavings} cr savings (+${bonusCredits} cr)`,
+      toSqlUtcDateTime(now)
+    );
+
+    await applyRoundUpToWholeMajor(tx, household, kidId, now);
+
+    return {
+      credits: bonusCredits,
+      baseSavings,
+      dayKey,
+    };
+  });
+}
+
 /**
  * Locks a portion of unlocked spendable credits inside the kid's account, or
  * unlocks all locked credits (triggered client-side after 5 taps on the lock icon).
@@ -805,15 +883,16 @@ export async function logQuestCompletion(
       await tx.run(
         `INSERT INTO credit_ledger (
           household_id, kid_id, entry_type, available_delta, escrow_delta,
-          reference_type, reference_id, description
-        ) VALUES (?, ?, 'EARN', ?, 0, 'QUEST_LOG', ?, ?)`,
+          reference_type, reference_id, description, created_at
+        ) VALUES (?, ?, 'EARN', ?, 0, 'QUEST_LOG', ?, ?, ?)`,
         household.id,
         kidId,
         creditsAwarded,
         logId,
         earlyBirdBonus > 0
           ? `Completed quest: ${quest.title} (🌅 +${earlyBirdBonus} Early Bird)`
-          : `Completed quest: ${quest.title}`
+          : `Completed quest: ${quest.title}`,
+        toSqlUtcDateTime(now)
       );
       await applyRoundUpToWholeMajor(tx, household, kidId, completedIso);
     }
@@ -3066,6 +3145,7 @@ export async function getDashboardVersionStamp(
     goals_sig: string;
     pauses_sig: string;
     streak_sig: number;
+    invest_sig: number;
     overdue_sig: string;
     pk_sig: string;
   }>(
@@ -3085,6 +3165,7 @@ export async function getDashboardVersionStamp(
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) FROM kid_credit_goals WHERE household_id = ?) AS goals_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(MAX(end_day_key),'') FROM streak_pauses WHERE household_id = ?) AS pauses_sig,
       (SELECT COUNT(*) FROM streak_bonus_claims WHERE household_id = ? AND day_key = ?) AS streak_sig,
+      (SELECT COUNT(*) FROM investment_bonus_claims WHERE household_id = ? AND day_key = ?) AS invest_sig,
       ((SELECT COUNT(*) FROM quest_logs WHERE household_id = ? AND status = 'PENDING_APPROVAL' AND logged_at <= ?) || ':' ||
        (SELECT COUNT(*) FROM bonus_requests WHERE household_id = ? AND status = 'PENDING' AND created_at <= ?) || ':' ||
        (SELECT COUNT(*) FROM quest_requests WHERE household_id = ? AND status = 'PENDING' AND created_at <= ?) || ':' ||
@@ -3109,6 +3190,8 @@ export async function getDashboardVersionStamp(
     household.id,
     dayKey,
     household.id,
+    dayKey,
+    household.id,
     toSqlUtcDateTime(new Date(now.getTime() - PARENT_REVIEW_OVERDUE_HOURS * 3600_000)),
     household.id,
     toSqlUtcDateTime(new Date(now.getTime() - PARENT_REVIEW_OVERDUE_HOURS * 3600_000)),
@@ -3121,7 +3204,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
-    "st2",
+    "st3",
     household.id,
     household.name,
     household.icon,
@@ -3200,7 +3283,7 @@ export async function getSessionVersionStamp(
   );
 
   const raw = [
-    "st2",
+    "st3",
     household.id,
     household.name,
     household.icon,
@@ -3843,6 +3926,7 @@ export async function getEarningsStats(
   let totalQuestCredits = 0;
   let totalBonusCredits = 0;
   let totalStreakBonusCredits = 0;
+  let totalInvestmentBonusCredits = 0;
   let totalRoundUpCredits = 0;
 
   let currentBalanceCredits = 0;
@@ -3878,6 +3962,8 @@ export async function getEarningsStats(
       creditsByKey.set(bk, (creditsByKey.get(bk) ?? 0) + row.available_delta);
       if (row.entry_type === "EARN" && row.reference_type === "STREAK_BONUS") {
         totalStreakBonusCredits += row.available_delta;
+      } else if (row.entry_type === "EARN" && row.reference_type === "INVESTMENT_BONUS") {
+        totalInvestmentBonusCredits += row.available_delta;
       } else if (row.entry_type === "EARN" && row.reference_type === "ROUND_UP") {
         totalRoundUpCredits += row.available_delta;
       } else if (row.reference_type === "QUEST_LOG") {
@@ -4049,6 +4135,7 @@ export async function getEarningsStats(
     total_quest_credits: Math.max(0, totalQuestCredits),
     total_bonus_credits: Math.max(0, totalBonusCredits),
     total_streak_bonus_credits: totalStreakBonusCredits,
+    total_investment_bonus_credits: totalInvestmentBonusCredits,
     total_round_up_credits: totalRoundUpCredits,
     current_balance_credits: safeCurrentBalance,
     current_balance_money_minor: creditsToMoneyMinor(

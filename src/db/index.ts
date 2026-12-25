@@ -225,6 +225,16 @@ CREATE TABLE IF NOT EXISTS streak_bonus_claims (
   PRIMARY KEY (kid_id, day_key)
 );
 
+CREATE TABLE IF NOT EXISTS investment_bonus_claims (
+  kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  day_key TEXT NOT NULL,
+  base_savings_credits INTEGER NOT NULL,
+  credits_awarded INTEGER NOT NULL,
+  claimed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (kid_id, day_key)
+);
+
 CREATE INDEX IF NOT EXISTS idx_kid_reminders_kid ON kid_reminders(kid_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS kid_credit_goals (
@@ -508,6 +518,15 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
       day_key TEXT NOT NULL,
       streak_days INTEGER NOT NULL,
+      credits_awarded INTEGER NOT NULL,
+      claimed_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (kid_id, day_key)
+    );
+    CREATE TABLE IF NOT EXISTS investment_bonus_claims (
+      kid_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      day_key TEXT NOT NULL,
+      base_savings_credits INTEGER NOT NULL,
       credits_awarded INTEGER NOT NULL,
       claimed_at TEXT NOT NULL DEFAULT (datetime('now')),
       PRIMARY KEY (kid_id, day_key)

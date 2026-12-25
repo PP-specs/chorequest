@@ -674,6 +674,13 @@ function TotalCreditsSummary({
       dotClass: "bg-orange-400",
     },
     {
+      key: "investment",
+      label: "2% Investment",
+      credits: stats.total_investment_bonus_credits,
+      barClass: "bg-sky-400",
+      dotClass: "bg-sky-400",
+    },
+    {
       key: "roundup",
       label: "Round-Ups",
       credits: stats.total_round_up_credits,
