@@ -32,6 +32,9 @@ export interface SafeHousehold {
   rate_credits: number;
   rate_money_minor: number;
   min_cashout_credits: number;
+  investment_bonus_enabled: number;
+  investment_bonus_bps: number;
+  investment_bonus_interval_days: number;
   timezone: string;
   created_at: string;
 }
@@ -61,6 +64,8 @@ export interface KidDashboardData {
     credits: number;
     baseSavings: number;
     dayKey: string;
+    percent: number;
+    intervalDays: number;
   } | null;
   weeklyDigest?: KidWeeklyDigest;
   creditGoals?: KidCreditGoalWithProgress[];

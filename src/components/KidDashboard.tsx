@@ -468,8 +468,12 @@ export default function KidDashboard() {
           typed.dailyInvestmentBonus &&
           typed.dailyInvestmentBonus.credits > 0
         ) {
+          const intervalLabel =
+            typed.dailyInvestmentBonus.intervalDays === 1
+              ? "Daily"
+              : `Every ${typed.dailyInvestmentBonus.intervalDays}d`;
           pushPopup({
-            title: `📈 Daily 2% Investment Bonus!`,
+            title: `📈 ${intervalLabel} ${typed.dailyInvestmentBonus.percent}% Investment Bonus!`,
             body: `+${typed.dailyInvestmentBonus.credits} credits earned on your ${typed.dailyInvestmentBonus.baseSavings} cr savings!`,
             actionLabel: "Nice!",
             onAction: () => window.scrollTo({ top: 0, behavior: "smooth" }),
@@ -1607,20 +1611,28 @@ export default function KidDashboard() {
             )}
           </div>
           <div className="mt-4 space-y-2.5">
-            {(wallet.saved_credits ?? wallet.available_credits) > 0 && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-400/30 text-[11px] font-bold text-sky-200 max-w-full tabular-nums">
-                <span>📈</span>
-                <span className="truncate">
-                  Daily 2% Bonus: +
-                  {Math.floor(
-                    (Math.trunc(wallet.saved_credits ?? wallet.available_credits) * 2 +
-                      99) /
-                      100
-                  )}{" "}
-                  cr/day on total savings
-                </span>
-              </div>
-            )}
+            {Boolean(household.investment_bonus_enabled) &&
+              (wallet.saved_credits ?? wallet.available_credits) > 0 && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-400/30 text-[11px] font-bold text-sky-200 max-w-full tabular-nums">
+                  <span>📈</span>
+                  <span className="truncate">
+                    {Math.round(household.investment_bonus_bps ?? 200) / 100}%
+                    Bonus: +
+                    {Math.floor(
+                      (Math.trunc(
+                        wallet.saved_credits ?? wallet.available_credits
+                      ) *
+                        Math.trunc(household.investment_bonus_bps ?? 200) +
+                        9999) /
+                        10000
+                    )}{" "}
+                    cr{" "}
+                    {(household.investment_bonus_interval_days ?? 1) === 1
+                      ? "daily"
+                      : `every ${household.investment_bonus_interval_days}d`}
+                  </span>
+                </div>
+              )}
             {data.activePause && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/20 border border-sky-300/35 text-xs font-bold text-sky-100 max-w-full">
                 <Snowflake className="w-3.5 h-3.5 text-sky-300 shrink-0" />

@@ -675,7 +675,7 @@ function TotalCreditsSummary({
     },
     {
       key: "investment",
-      label: "2% Investment",
+      label: "Investment",
       credits: stats.total_investment_bonus_credits,
       barClass: "bg-sky-400",
       dotClass: "bg-sky-400",

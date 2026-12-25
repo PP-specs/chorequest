@@ -55,6 +55,24 @@ export async function PATCH(req: Request) {
       body.minCashoutCredits !== undefined
         ? Number(body.minCashoutCredits)
         : ctx.household.min_cashout_credits ?? 100;
+    const investmentBonusEnabled =
+      body.investmentBonusEnabled !== undefined
+        ? body.investmentBonusEnabled
+          ? 1
+          : 0
+        : ctx.household.investment_bonus_enabled
+          ? 1
+          : 0;
+    const investmentBonusBps =
+      body.investmentBonusPercent !== undefined
+        ? Math.round(Number(body.investmentBonusPercent) * 100)
+        : body.investmentBonusBps !== undefined
+          ? Math.round(Number(body.investmentBonusBps))
+          : ctx.household.investment_bonus_bps ?? 200;
+    const investmentBonusIntervalDays =
+      body.investmentBonusIntervalDays !== undefined
+        ? Number(body.investmentBonusIntervalDays)
+        : ctx.household.investment_bonus_interval_days ?? 1;
     const timezone =
       body.timezone !== undefined
         ? String(body.timezone).trim()
@@ -75,6 +93,26 @@ export async function PATCH(req: Request) {
         400
       );
     }
+    if (
+      !Number.isInteger(investmentBonusBps) ||
+      investmentBonusBps < 10 ||
+      investmentBonusBps > 10_000
+    ) {
+      throw new EconomyError(
+        "Investment bonus percent must be between 0.1% and 100%",
+        400
+      );
+    }
+    if (
+      !Number.isInteger(investmentBonusIntervalDays) ||
+      investmentBonusIntervalDays < 1 ||
+      investmentBonusIntervalDays > 365
+    ) {
+      throw new EconomyError(
+        "Investment bonus time period must be between 1 and 365 days",
+        400
+      );
+    }
 
     let nextPinHash = ctx.household.parent_pin_hash;
     const rawNewPin = body.newFamilyPin ?? body.newParentPin;
@@ -89,7 +127,9 @@ export async function PATCH(req: Request) {
     await db.run(
       `UPDATE households
        SET name = ?, icon = ?, currency_code = ?, currency_symbol = ?,
-           rate_credits = ?, rate_money_minor = ?, min_cashout_credits = ?, timezone = ?, parent_pin_hash = ?
+           rate_credits = ?, rate_money_minor = ?, min_cashout_credits = ?,
+           investment_bonus_enabled = ?, investment_bonus_bps = ?, investment_bonus_interval_days = ?,
+           timezone = ?, parent_pin_hash = ?
        WHERE id = ?`,
       name,
       icon,
@@ -98,6 +138,9 @@ export async function PATCH(req: Request) {
       rateCredits,
       rateMoneyMinor,
       minCashoutCredits,
+      investmentBonusEnabled,
+      investmentBonusBps,
+      investmentBonusIntervalDays,
       timezone,
       nextPinHash,
       ctx.household.id

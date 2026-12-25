@@ -39,6 +39,9 @@ export interface Household {
   rate_credits: number;
   rate_money_minor: number;
   min_cashout_credits: number;
+  investment_bonus_enabled: number;
+  investment_bonus_bps: number;
+  investment_bonus_interval_days: number;
   timezone: string;
   parent_pin_hash: string;
   created_at: string;

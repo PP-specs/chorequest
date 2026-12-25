@@ -90,6 +90,8 @@ export async function GET(req: Request) {
       credits: number;
       baseSavings: number;
       dayKey: string;
+      percent: number;
+      intervalDays: number;
     } | null = null;
     let anyStreakAwarded = false;
     let anyInvestmentAwarded = false;

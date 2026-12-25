@@ -484,36 +484,81 @@ export async function awardDailyStreakBonusIfEligible(
 }
 
 export const INVESTMENT_BONUS_RATE_PERCENT = 2;
+export const DEFAULT_INVESTMENT_BONUS_BPS = 200;
+export const DEFAULT_INVESTMENT_BONUS_INTERVAL_DAYS = 1;
 
 /**
- * Exact rounded-up 2% daily investment bonus based on total positive savings
- * (`spendable + locked` credits). Uses integer math to avoid float drift.
+ * Formats basis points as a clean percent number/string (`200` -> `2`, `150` -> `1.5`).
  */
-export function computeDailyInvestmentBonus(savedCredits: number): number {
-  const safe = Math.trunc(savedCredits);
-  if (!Number.isFinite(safe) || safe <= 0) return 0;
-  return Math.floor((safe * INVESTMENT_BONUS_RATE_PERCENT + 99) / 100);
+export function bpsToPercentNumber(bps: number): number {
+  return Math.round(bps) / 100;
 }
 
 /**
- * Automatically awards a daily 2% investment bonus on a kid's total savings
- * once per local calendar day. Runs atomically via `investment_bonus_claims`.
+ * Exact rounded-up investment bonus based on total positive savings
+ * (`spendable + locked` credits) and rate in basis points (`200` = `2%`).
+ * Uses integer math to avoid floating-point drift.
+ */
+export function computeDailyInvestmentBonus(
+  savedCredits: number,
+  bps: number = DEFAULT_INVESTMENT_BONUS_BPS
+): number {
+  const safe = Math.trunc(savedCredits);
+  const safeBps = Math.trunc(bps);
+  if (!Number.isFinite(safe) || safe <= 0) return 0;
+  if (!Number.isFinite(safeBps) || safeBps <= 0) return 0;
+  return Math.floor((safe * safeBps + 9999) / 10000);
+}
+
+/**
+ * Automatically awards the parent-approved investment bonus on a kid's total
+ * savings when `household.investment_bonus_enabled` is active and at least
+ * `household.investment_bonus_interval_days` local calendar days have elapsed
+ * since the kid's last payout. Runs atomically via `investment_bonus_claims`.
  */
 export async function awardDailyInvestmentBonusIfEligible(
   db: DbExecutor,
   household: Household,
   kidId: number,
   now: Date = new Date()
-): Promise<{ credits: number; baseSavings: number; dayKey: string } | null> {
+): Promise<{
+  credits: number;
+  baseSavings: number;
+  dayKey: string;
+  percent: number;
+  intervalDays: number;
+} | null> {
+  if (!household.investment_bonus_enabled) return null;
+
+  const bps = Math.trunc(
+    household.investment_bonus_bps ?? DEFAULT_INVESTMENT_BONUS_BPS
+  );
+  const intervalDays = Math.max(
+    1,
+    Math.trunc(
+      household.investment_bonus_interval_days ??
+        DEFAULT_INVESTMENT_BONUS_INTERVAL_DAYS
+    )
+  );
+  if (bps <= 0) return null;
+
+  const percent = bpsToPercentNumber(bps);
   const dayKey = getLocalDateKey(household.timezone, now);
 
   return withTransaction(db, async (tx) => {
-    const existing = await tx.get<{ kid_id: number }>(
-      "SELECT kid_id FROM investment_bonus_claims WHERE kid_id = ? AND day_key = ?",
-      kidId,
-      dayKey
+    const lastClaim = await tx.get<{ day_key: string }>(
+      `SELECT day_key
+       FROM investment_bonus_claims
+       WHERE kid_id = ?
+       ORDER BY day_key DESC
+       LIMIT 1`,
+      kidId
     );
-    if (existing) return null;
+    if (lastClaim) {
+      if (lastClaim.day_key >= dayKey) return null;
+      const elapsedDays = diffDateKeysDays(lastClaim.day_key, dayKey);
+      if (elapsedDays < intervalDays) return null;
+    }
 
     const totalsRow = await tx.get<{ saved_credits: number }>(
       `SELECT COALESCE(SUM(available_delta), 0) AS saved_credits
@@ -523,7 +568,7 @@ export async function awardDailyInvestmentBonusIfEligible(
       household.id
     );
     const baseSavings = Math.trunc(totalsRow?.saved_credits ?? 0);
-    const bonusCredits = computeDailyInvestmentBonus(baseSavings);
+    const bonusCredits = computeDailyInvestmentBonus(baseSavings, bps);
     if (bonusCredits <= 0) return null;
 
     const claim = await tx.run(
@@ -538,6 +583,8 @@ export async function awardDailyInvestmentBonusIfEligible(
     );
     if (claim.rowsAffected !== 1) return null;
 
+    const intervalLabel =
+      intervalDays === 1 ? "daily" : `every ${intervalDays} days`;
     await tx.run(
       `INSERT INTO credit_ledger (
          household_id, kid_id, entry_type, available_delta, escrow_delta,
@@ -547,7 +594,7 @@ export async function awardDailyInvestmentBonusIfEligible(
       kidId,
       bonusCredits,
       baseSavings,
-      `📈 Daily 2% investment bonus on ${baseSavings} cr savings (+${bonusCredits} cr)`,
+      `📈 Investment bonus (${percent}% ${intervalLabel}) on ${baseSavings} cr savings (+${bonusCredits} cr)`,
       toSqlUtcDateTime(now)
     );
 
@@ -557,6 +604,8 @@ export async function awardDailyInvestmentBonusIfEligible(
       credits: bonusCredits,
       baseSavings,
       dayKey,
+      percent,
+      intervalDays,
     };
   });
 }
@@ -3204,7 +3253,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
-    "st3",
+    "st4",
     household.id,
     household.name,
     household.icon,
@@ -3214,6 +3263,9 @@ export async function getDashboardVersionStamp(
     household.rate_credits,
     household.rate_money_minor,
     household.min_cashout_credits,
+    household.investment_bonus_enabled ? 1 : 0,
+    household.investment_bonus_bps ?? 200,
+    household.investment_bonus_interval_days ?? 1,
     household.timezone,
     dayKey,
     profile.id,
@@ -3283,7 +3335,7 @@ export async function getSessionVersionStamp(
   );
 
   const raw = [
-    "st3",
+    "st4",
     household.id,
     household.name,
     household.icon,
@@ -3291,6 +3343,9 @@ export async function getSessionVersionStamp(
     household.currency_symbol,
     household.rate_credits,
     household.rate_money_minor,
+    household.investment_bonus_enabled ? 1 : 0,
+    household.investment_bonus_bps ?? 200,
+    household.investment_bonus_interval_days ?? 1,
     currentProfileId ?? "",
     primaryProfileId ?? "",
     agg?.profiles_sig ?? "",

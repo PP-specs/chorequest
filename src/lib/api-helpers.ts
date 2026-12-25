@@ -148,6 +148,9 @@ export function sanitizeHousehold(h: Household) {
     rate_credits: h.rate_credits,
     rate_money_minor: h.rate_money_minor,
     min_cashout_credits: h.min_cashout_credits ?? 100,
+    investment_bonus_enabled: h.investment_bonus_enabled ? 1 : 0,
+    investment_bonus_bps: h.investment_bonus_bps ?? 200,
+    investment_bonus_interval_days: h.investment_bonus_interval_days ?? 1,
     timezone: h.timezone,
     created_at: h.created_at,
   };

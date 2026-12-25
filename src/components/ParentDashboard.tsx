@@ -227,6 +227,9 @@ export default function ParentDashboard() {
   const [currencyCode, setCurrencyCode] = useState("INR");
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [minCashoutCredits, setMinCashoutCredits] = useState("100");
+  const [investEnabled, setInvestEnabled] = useState(false);
+  const [investPercent, setInvestPercent] = useState("2");
+  const [investIntervalDays, setInvestIntervalDays] = useState("1");
   const [newFamilyPin, setNewFamilyPin] = useState("");
 
   const [newParentName, setNewParentName] = useState("");
@@ -265,6 +268,13 @@ export default function ParentDashboard() {
       setCurrencyCode(typed.household.currency_code);
       setTimezone(typed.household.timezone);
       setMinCashoutCredits(String(typed.household.min_cashout_credits || 100));
+      setInvestEnabled(Boolean(typed.household.investment_bonus_enabled));
+      setInvestPercent(
+        String(Math.round(typed.household.investment_bonus_bps ?? 200) / 100)
+      );
+      setInvestIntervalDays(
+        String(typed.household.investment_bonus_interval_days || 1)
+      );
     },
     []
   );
@@ -893,6 +903,9 @@ export default function ParentDashboard() {
         currencyCode,
         timezone,
         minCashoutCredits: Number(minCashoutCredits),
+        investmentBonusEnabled: investEnabled,
+        investmentBonusPercent: Number(investPercent),
+        investmentBonusIntervalDays: Number(investIntervalDays),
         newFamilyPin: newFamilyPin.trim() || undefined,
       },
       "Updated family identity, money rate & settings"
@@ -2471,6 +2484,155 @@ export default function ParentDashboard() {
                     }
                     className={`${INPUT_CLS} font-mono`}
                   />
+                </div>
+              </div>
+
+              {/* Investment Bonus (Parent Approval Required) */}
+              <div className="rounded-2xl bg-slate-950/65 border border-sky-400/25 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white flex items-center gap-1.5">
+                      <span>📈</span>
+                      <span>Investment Bonus Settings</span>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Only active when approved by a parent. Kids earn this % on total savings (spendable + locked).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={investEnabled}
+                    onClick={() => {
+                      playSound("tap");
+                      setInvestEnabled((prev) => !prev);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition shrink-0 ${
+                      investEnabled
+                        ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                        : "bg-slate-800 border-white/15 text-slate-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    {investEnabled ? "Active (Approved)" : "Off (Needs Approval)"}
+                  </button>
+                </div>
+
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-2 gap-3 transition ${
+                    investEnabled ? "opacity-100" : "opacity-60"
+                  }`}
+                >
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Percent Increase (%)
+                    </label>
+                    <div className="flex flex-wrap gap-1 mb-1.5">
+                      {[0.5, 1, 2, 5, 10].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => {
+                            playSound("tap");
+                            setInvestPercent(String(pct));
+                          }}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition ${
+                            Number(investPercent) === pct
+                              ? "bg-sky-400 border-sky-300 text-slate-950"
+                              : "bg-slate-900 border-white/10 text-slate-300 hover:bg-white/5"
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="number"
+                      min="0.1"
+                      max="100"
+                      step="0.1"
+                      aria-label="Investment bonus percent"
+                      value={investPercent}
+                      onChange={(e) => setInvestPercent(e.target.value)}
+                      className={INPUT_CLS}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Time Period (Days Between Payouts)
+                    </label>
+                    <div className="flex flex-wrap gap-1 mb-1.5">
+                      {[
+                        { d: 1, label: "Daily (1d)" },
+                        { d: 3, label: "3d" },
+                        { d: 7, label: "Weekly (7d)" },
+                        { d: 30, label: "Monthly (30d)" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.d}
+                          type="button"
+                          onClick={() => {
+                            playSound("tap");
+                            setInvestIntervalDays(String(opt.d));
+                          }}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition ${
+                            Number(investIntervalDays) === opt.d
+                              ? "bg-sky-400 border-sky-300 text-slate-950"
+                              : "bg-slate-900 border-white/10 text-slate-300 hover:bg-white/5"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      step={1}
+                      aria-label="Investment bonus time period days"
+                      value={investIntervalDays}
+                      onChange={(e) => setInvestIntervalDays(e.target.value)}
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-slate-300 bg-slate-900/70 border border-white/5 rounded-xl px-3 py-2 tabular-nums">
+                  {investEnabled ? (
+                    <>
+                      Preview: <strong className="text-white">100 cr</strong>{" "}
+                      savings →{" "}
+                      <strong className="text-sky-300">
+                        +
+                        {Math.floor(
+                          (100 *
+                            Math.max(
+                              0,
+                              Math.round(Number(investPercent || 0) * 100)
+                            ) +
+                            9999) /
+                            10000
+                        )}{" "}
+                        cr
+                      </strong>{" "}
+                      every{" "}
+                      <strong className="text-white">
+                        {Math.max(1, Math.trunc(Number(investIntervalDays || 1)))}
+                      </strong>{" "}
+                      day
+                      {Math.max(1, Math.trunc(Number(investIntervalDays || 1))) ===
+                      1
+                        ? ""
+                        : "s"}{" "}
+                      (rounded up).
+                    </>
+                  ) : (
+                    <span>
+                      Currently <strong className="text-slate-200">off</strong>{" "}
+                      — turn on the toggle above and click Save to enable.
+                    </span>
+                  )}
                 </div>
               </div>
 

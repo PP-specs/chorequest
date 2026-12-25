@@ -69,6 +69,9 @@ CREATE TABLE IF NOT EXISTS households (
   rate_credits INTEGER NOT NULL DEFAULT 100 CHECK (rate_credits > 0),
   rate_money_minor INTEGER NOT NULL DEFAULT 5000 CHECK (rate_money_minor > 0),
   min_cashout_credits INTEGER NOT NULL DEFAULT 100 CHECK (min_cashout_credits > 0),
+  investment_bonus_enabled INTEGER NOT NULL DEFAULT 0,
+  investment_bonus_bps INTEGER NOT NULL DEFAULT 200 CHECK (investment_bonus_bps >= 0),
+  investment_bonus_interval_days INTEGER NOT NULL DEFAULT 1 CHECK (investment_bonus_interval_days > 0),
   timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
   parent_pin_hash TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -382,6 +385,21 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
   if (!householdCols.some((c) => c.name === "min_cashout_credits")) {
     await db.exec(
       "ALTER TABLE households ADD COLUMN min_cashout_credits INTEGER NOT NULL DEFAULT 100;"
+    );
+  }
+  if (!householdCols.some((c) => c.name === "investment_bonus_enabled")) {
+    await db.exec(
+      "ALTER TABLE households ADD COLUMN investment_bonus_enabled INTEGER NOT NULL DEFAULT 0;"
+    );
+  }
+  if (!householdCols.some((c) => c.name === "investment_bonus_bps")) {
+    await db.exec(
+      "ALTER TABLE households ADD COLUMN investment_bonus_bps INTEGER NOT NULL DEFAULT 200;"
+    );
+  }
+  if (!householdCols.some((c) => c.name === "investment_bonus_interval_days")) {
+    await db.exec(
+      "ALTER TABLE households ADD COLUMN investment_bonus_interval_days INTEGER NOT NULL DEFAULT 1;"
     );
   }
   if (!householdCols.some((c) => c.name === "family_code")) {

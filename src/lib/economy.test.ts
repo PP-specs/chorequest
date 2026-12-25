@@ -2240,21 +2240,19 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(washAvg.avg_time_label).toBeNull();
   });
 
-  it("awards a rounded-up daily 2% investment bonus on total savings once per local day", async () => {
+  it("keeps investment bonus inactive until parent approves and respects custom percent and time period", async () => {
     expect(computeDailyInvestmentBonus(0)).toBe(0);
     expect(computeDailyInvestmentBonus(-20)).toBe(0);
-    expect(computeDailyInvestmentBonus(25)).toBe(1); // 0.5 -> rounded up to 1
+    expect(computeDailyInvestmentBonus(25)).toBe(1); // 2% of 25 = 0.5 -> rounded up to 1
     expect(computeDailyInvestmentBonus(100)).toBe(2); // exact 2
     expect(computeDailyInvestmentBonus(1135)).toBe(23); // 22.7 -> rounded up to 23
+    expect(computeDailyInvestmentBonus(100, 50)).toBe(1); // 0.5% of 100 = 0.5 -> 1
+    expect(computeDailyInvestmentBonus(105, 500)).toBe(6); // 5% of 105 = 5.25 -> 6
 
     const kid1 = (await getProfileById(db, household.id, kid1Id))!;
     const day1 = new Date("2026-12-25T10:00:00.000Z");
-    const day2 = new Date("2026-12-26T10:00:00.000Z");
-
-    // 0 savings -> no bonus awarded
-    expect(
-      await awardDailyInvestmentBonusIfEligible(db, household, kid1.id, day1)
-    ).toBeNull();
+    const day3 = new Date("2026-12-27T10:00:00.000Z");
+    const day8 = new Date("2027-01-01T10:00:00.000Z");
 
     // Seed 100 cr total savings (60 spendable + 40 locked -> total savings = 100)
     await db.run(
@@ -2268,64 +2266,96 @@ describe("ChoreQuest Economy & Escrow", () => {
       kid1.id
     );
 
-    const goal = await createKidCreditGoal(db, household, kid1, {
+    // By default, investment bonus is OFF (requires parent approval!)
+    expect(household.investment_bonus_enabled).toBe(0);
+    expect(
+      await awardDailyInvestmentBonusIfEligible(db, household, kid1.id, day1)
+    ).toBeNull();
+
+    // Parent approves and configures 5% every 7 days
+    await db.run(
+      `UPDATE households
+       SET investment_bonus_enabled = 1,
+           investment_bonus_bps = 500,
+           investment_bonus_interval_days = 7
+       WHERE id = ?`,
+      household.id
+    );
+    const approvedHousehold = (await getHousehold(db))!;
+
+    const goal = await createKidCreditGoal(db, approvedHousehold, kid1, {
       title: "Day 1 Goal",
       periodType: "DAILY",
       targetCredits: 10,
       now: day1,
     });
 
-    // Day 1: 2% of 100 cr = +2 cr (exact whole rupee at 100 cr = ₹50)
+    // Day 1: 5% of 100 cr = +5 cr
     const first = await awardDailyInvestmentBonusIfEligible(
       db,
-      household,
+      approvedHousehold,
       kid1.id,
       day1
     );
     expect(first).toEqual({
-      credits: 2,
+      credits: 5,
       baseSavings: 100,
       dayKey: "2026-12-25",
+      percent: 5,
+      intervalDays: 7,
     });
 
-    // Duplicate call on the same local day MUST be ignored
-    const duplicate = await awardDailyInvestmentBonusIfEligible(
-      db,
-      household,
-      kid1.id,
-      new Date("2026-12-25T12:00:00.000Z")
-    );
-    expect(duplicate).toBeNull();
+    // Duplicate call same day MUST be ignored
+    expect(
+      await awardDailyInvestmentBonusIfEligible(
+        db,
+        approvedHousehold,
+        kid1.id,
+        new Date("2026-12-25T12:00:00.000Z")
+      )
+    ).toBeNull();
 
-    // Daily goal includes the 2% investment bonus (plus any round-up!)
+    // Only 2 days elapsed (< 7d interval) -> MUST NOT pay yet
+    expect(
+      await awardDailyInvestmentBonusIfEligible(
+        db,
+        approvedHousehold,
+        kid1.id,
+        day3
+      )
+    ).toBeNull();
+
+    // Daily goal includes the +5 investment bonus AND the +1 whole-rupee round-up (105 cr = ₹52.50 -> 106 cr = ₹53)
     const goalsDay1 = await getKidCreditGoalsWithProgress(
       db,
-      household,
+      approvedHousehold,
       kid1.id,
       day1
     );
     const g1 = goalsDay1.find((g) => g.id === goal.id)!;
-    expect(g1.earned_credits).toBe(2);
+    expect(g1.earned_credits).toBe(6);
 
-    // Next local day compounds on the new total savings (102 cr -> ceil(2.04) = +3 cr)
+    // 7 days later (2027-01-01): compounds on 106 cr -> ceil(5.30) = +6 cr
     const second = await awardDailyInvestmentBonusIfEligible(
       db,
-      household,
+      approvedHousehold,
       kid1.id,
-      day2
+      day8
     );
     expect(second).toEqual({
-      credits: 3,
-      baseSavings: 102,
-      dayKey: "2026-12-26",
+      credits: 6,
+      baseSavings: 106,
+      dayKey: "2027-01-01",
+      percent: 5,
+      intervalDays: 7,
     });
 
     const stats = await getEarningsStats(
       db,
-      household,
-      { range: "WEEK", kidId: kid1.id },
-      day2
+      approvedHousehold,
+      { range: "MONTH", kidId: kid1.id },
+      day8
     );
-    expect(stats.total_investment_bonus_credits).toBe(5);
+    expect(stats.total_investment_bonus_credits).toBe(11);
   });
 });
