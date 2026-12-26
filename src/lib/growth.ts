@@ -1,12 +1,13 @@
 import { creditsToMoneyMinor } from "@/lib/currency";
 
-export type GrowthHorizon = "WEEK" | "MONTH" | "YEAR";
+export type GrowthHorizon = "WEEK" | "MONTH" | "YEAR" | "CUSTOM";
 
 export interface GrowthSimulationInput {
   startingCredits: number;
   baselineDailyCredits: number;
   targetDailyCredits: number;
   horizon: GrowthHorizon;
+  customDays?: number;
   rateCredits: number;
   rateMoneyMinor: number;
   investmentEnabled: boolean;
@@ -98,7 +99,13 @@ export function simulateSavingsGrowth(
   const intervalDays = Math.max(1, Math.trunc(input.investmentIntervalDays || 1));
 
   const totalDays =
-    input.horizon === "WEEK" ? 7 : input.horizon === "MONTH" ? 30 : 365;
+    input.horizon === "WEEK"
+      ? 7
+      : input.horizon === "MONTH"
+        ? 30
+        : input.horizon === "YEAR"
+          ? 365
+          : Math.min(1825, Math.max(1, Math.trunc(input.customDays || 30)));
   const baseDate = input.now ?? new Date();
 
   const toMoney = (credits: number) =>
@@ -118,7 +125,19 @@ export function simulateSavingsGrowth(
   const yearSampleDays = [
     30, 61, 91, 122, 152, 183, 213, 244, 274, 305, 335, 365,
   ];
-  const yearSampleSet = new Set(yearSampleDays);
+  const sampleDays: number[] =
+    input.horizon === "YEAR"
+      ? yearSampleDays
+      : input.horizon === "CUSTOM" && totalDays > 35
+        ? Array.from({ length: 12 }, (_, i) =>
+            Math.max(1, Math.round(((i + 1) * totalDays) / 12))
+          ).filter((v, idx, arr) => idx === 0 || v > arr[idx - 1])
+        : [];
+  const sampleSet = new Set(sampleDays);
+  if (sampleDays.length > 0 && !sampleSet.has(totalDays)) {
+    sampleDays.push(totalDays);
+    sampleSet.add(totalDays);
+  }
 
   const buckets: GrowthBucket[] = [];
 
@@ -145,24 +164,25 @@ export function simulateSavingsGrowth(
       projInvestSum += pInv;
     }
 
-    const shouldRecord =
-      input.horizon === "YEAR" ? yearSampleSet.has(d) : true;
+    const shouldRecord = sampleSet.size > 0 ? sampleSet.has(d) : true;
     if (shouldRecord) {
       const dt = new Date(baseDate.getTime() + d * 86_400_000);
       let label: string;
       let key: string;
-      if (input.horizon === "WEEK") {
+      if (input.horizon === "WEEK" || (input.horizon === "CUSTOM" && totalDays <= 7)) {
         label = WEEKDAY_SHORT[dt.getUTCDay()];
         key = `d-${d}`;
-      } else if (input.horizon === "MONTH") {
+      } else if (
+        input.horizon === "MONTH" ||
+        (input.horizon === "CUSTOM" && totalDays <= 90)
+      ) {
         label = `${dt.getUTCDate()} ${MONTH_SHORT[dt.getUTCMonth()]}`;
         key = `d-${d}`;
       } else {
-        const mIdx = yearSampleDays.indexOf(d);
         label = `${MONTH_SHORT[dt.getUTCMonth()]} '${String(
           dt.getUTCFullYear()
         ).slice(-2)}`;
-        key = `m-${mIdx + 1}`;
+        key = `d-${d}`;
       }
 
       const bCredits = Math.round(baseBal);
@@ -215,4 +235,89 @@ export function simulateSavingsGrowth(
     baselineInvestmentEarned: baseInvestSum,
     buckets,
   };
+}
+
+export interface GoalPaceEstimate {
+  etaDays: number | null;
+  etaLabel: string;
+  etaStatus: "COMPLETED" | "ON_TRACK" | "BEHIND" | "NO_DATA";
+  daysSaved: number | null;
+}
+
+/**
+ * Computes live expected completion time for a goal at an interactive pace
+ * slider value (`paceCreditsPerDay`), plus how many days quicker it finishes
+ * compared to the kid's real baseline `baselineEtaDays`.
+ */
+export function estimateGoalEtaAtPace(input: {
+  remainingCredits: number;
+  paceCreditsPerDay: number;
+  baselineEtaDays: number | null;
+  periodType: "DAILY" | "WEEKLY" | "MONTHLY" | "CUSTOM";
+  windowEndDay: string;
+  daysRemaining: number;
+  now?: Date;
+}): GoalPaceEstimate {
+  const remaining = Math.max(0, input.remainingCredits);
+  if (remaining === 0) {
+    return {
+      etaDays: 0,
+      etaLabel: "Reached!",
+      etaStatus: "COMPLETED",
+      daysSaved: null,
+    };
+  }
+  const pace = Math.max(0, Number(input.paceCreditsPerDay) || 0);
+  if (pace <= 0) {
+    return {
+      etaDays: null,
+      etaLabel: "Slide above 0 cr/day to estimate",
+      etaStatus: "NO_DATA",
+      daysSaved: null,
+    };
+  }
+
+  const exactDays = remaining / pace;
+  const roundedDays = Math.round(exactDays * 10) / 10;
+  const now = input.now ?? new Date();
+  const dayOffset =
+    input.periodType === "DAILY" && exactDays < 1
+      ? 0
+      : Math.max(0, Math.ceil(exactDays) - 1);
+
+  const etaDate = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + dayOffset)
+  );
+  const etaKey = `${etaDate.getUTCFullYear()}-${String(
+    etaDate.getUTCMonth() + 1
+  ).padStart(2, "0")}-${String(etaDate.getUTCDate()).padStart(2, "0")}`;
+  const shortDate = `${etaDate.getUTCDate()} ${MONTH_SHORT[etaDate.getUTCMonth()]}`;
+
+  let etaLabel: string;
+  if (dayOffset === 0 && exactDays < 1) {
+    const approxHours = Math.max(1, Math.min(12, Math.round(exactDays * 12)));
+    etaLabel = `Today (~${approxHours}h)`;
+  } else if (dayOffset === 0) {
+    etaLabel = "Today";
+  } else if (dayOffset === 1) {
+    etaLabel = `~1 day (${shortDate})`;
+  } else if (dayOffset <= 365) {
+    etaLabel = `~${dayOffset} days (${shortDate})`;
+  } else {
+    etaLabel = "> 1 year at this pace";
+  }
+
+  const etaStatus: GoalPaceEstimate["etaStatus"] =
+    input.daysRemaining <= 0
+      ? "BEHIND"
+      : etaKey <= input.windowEndDay
+        ? "ON_TRACK"
+        : "BEHIND";
+
+  const daysSaved =
+    input.baselineEtaDays !== null
+      ? Math.round((input.baselineEtaDays - roundedDays) * 10) / 10
+      : null;
+
+  return { etaDays: roundedDays, etaLabel, etaStatus, daysSaved };
 }

@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import {
   BarChart3,
+  Calendar,
   LineChart,
   RotateCcw,
   SlidersHorizontal,
@@ -20,7 +21,26 @@ const HORIZON_OPTIONS: { value: GrowthHorizon; label: string }[] = [
   { value: "WEEK", label: "Week" },
   { value: "MONTH", label: "Month" },
   { value: "YEAR", label: "Year" },
+  { value: "CUSTOM", label: "End Date" },
 ];
+
+function dateKeyPlusDays(deltaDays: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + deltaDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function daysUntilDateKey(endDateKey: string): number {
+  const parts = endDateKey.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 30;
+  const now = new Date();
+  const startUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const endUtc = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+  return Math.min(1825, Math.max(1, Math.round((endUtc - startUtc) / 86_400_000)));
+}
 
 type ChartUnit = "CREDITS" | "MONEY";
 type ChartType = "BAR" | "LINE";
@@ -53,6 +73,9 @@ export default function SavingsGrowthCalculator({
   investmentIntervalDays,
 }: SavingsGrowthCalculatorProps) {
   const [horizon, setHorizon] = useState<GrowthHorizon>("MONTH");
+  const [customEndDate, setCustomEndDate] = useState<string>(() =>
+    dateKeyPlusDays(90)
+  );
   const [customDailyRaw, setCustomDailyRaw] = useState<number | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewEnabled, setPreviewEnabled] = useState(false);
@@ -79,6 +102,11 @@ export default function SavingsGrowthCalculator({
     ? Math.max(1, Math.trunc(Number(previewInterval || 1)))
     : Math.max(1, investmentIntervalDays || 1);
 
+  const customDays = useMemo(
+    () => daysUntilDateKey(customEndDate),
+    [customEndDate]
+  );
+
   const result = useMemo(
     () =>
       simulateSavingsGrowth({
@@ -86,6 +114,7 @@ export default function SavingsGrowthCalculator({
         baselineDailyCredits: safeBaseline,
         targetDailyCredits: targetDaily,
         horizon,
+        customDays,
         rateCredits,
         rateMoneyMinor,
         investmentEnabled: effectiveInvestEnabled,
@@ -97,6 +126,7 @@ export default function SavingsGrowthCalculator({
       safeBaseline,
       targetDaily,
       horizon,
+      customDays,
       rateCredits,
       rateMoneyMinor,
       effectiveInvestEnabled,
@@ -151,48 +181,76 @@ export default function SavingsGrowthCalculator({
 
   return (
     <div className="space-y-3">
-      {/* Horizon + Status Badge */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="group"
-          aria-label="Growth forecast horizon"
-          className="inline-flex items-center gap-1 bg-slate-950/80 border border-white/10 rounded-xl p-0.5"
-        >
-          {HORIZON_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => {
-                playSound("tap");
-                setHorizon(opt.value);
-                setActiveIdx(null);
-              }}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                horizon === opt.value
-                  ? "bg-indigo-500 text-white shadow-xs"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+      {/* Horizon + End Date Picker + Status Badge */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="group"
+            aria-label="Growth forecast horizon"
+            className="inline-flex flex-wrap items-center gap-1 bg-slate-950/80 border border-white/10 rounded-xl p-0.5"
+          >
+            {HORIZON_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  playSound("tap");
+                  setHorizon(opt.value);
+                  setActiveIdx(null);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap inline-flex items-center gap-1 ${
+                  horizon === opt.value
+                    ? "bg-indigo-500 text-white shadow-xs"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {opt.value === "CUSTOM" && <Calendar className="w-3 h-3" />}
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <span className="text-[11px] text-slate-400 inline-flex items-center gap-1.5 flex-wrap">
+            {effectiveInvestEnabled && effectiveInvestBps > 0 ? (
+              <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-200 font-semibold tabular-nums">
+                {previewEnabled ? "Preview: " : "Bonus: "}
+                {Math.round(effectiveInvestBps) / 100}%{" "}
+                {effectiveInvestInterval === 1
+                  ? "daily"
+                  : `every ${effectiveInvestInterval}d`}
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-slate-400 font-semibold">
+                Investment bonus off
+              </span>
+            )}
+          </span>
         </div>
 
-        <span className="text-[11px] text-slate-400 inline-flex items-center gap-1.5 flex-wrap">
-          {effectiveInvestEnabled && effectiveInvestBps > 0 ? (
-            <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-200 font-semibold tabular-nums">
-              {previewEnabled ? "Preview: " : "Bonus: "}
-              {Math.round(effectiveInvestBps) / 100}%{" "}
-              {effectiveInvestInterval === 1
-                ? "daily"
-                : `every ${effectiveInvestInterval}d`}
+        {horizon === "CUSTOM" && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-950/65 border border-indigo-400/25 px-3 py-2">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300">
+              <span>End date:</span>
+              <input
+                type="date"
+                aria-label="Growth forecast end date"
+                min={dateKeyPlusDays(1)}
+                max={dateKeyPlusDays(1825)}
+                value={customEndDate}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setCustomEndDate(e.target.value);
+                    setActiveIdx(null);
+                  }
+                }}
+                className="rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1 text-xs font-bold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </label>
+            <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/35 text-[11px] font-bold text-indigo-200 tabular-nums">
+              {result.totalDays} day{result.totalDays === 1 ? "" : "s"}
             </span>
-          ) : (
-            <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-slate-400 font-semibold">
-              Investment bonus off
-            </span>
-          )}
-        </span>
+          </div>
+        )}
       </div>
 
       {/* Step-Up Avg Cr/Day Control */}

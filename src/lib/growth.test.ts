@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   computeProjectedInvestmentBonus,
+  estimateGoalEtaAtPace,
   simulateSavingsGrowth,
 } from "@/lib/growth";
 
@@ -110,5 +111,67 @@ describe("Savings Growth Projection Engine", () => {
     expect(sim.baselineChoresEarned).toBe(15); // 0.5 * 30
     expect(sim.totalChoresEarned).toBe(45); // 1.5 * 30
     expect(sim.deltaCredits).toBe(30);
+  });
+
+  it("supports CUSTOM end-date horizons and computes live goal pace speedups", () => {
+    const custom14 = simulateSavingsGrowth({
+      startingCredits: 50,
+      baselineDailyCredits: 10,
+      targetDailyCredits: 20,
+      horizon: "CUSTOM",
+      customDays: 14,
+      rateCredits: 5,
+      rateMoneyMinor: 100,
+      investmentEnabled: false,
+      investmentBps: 0,
+      investmentIntervalDays: 1,
+      now: fixedNow,
+    });
+    expect(custom14.totalDays).toBe(14);
+    expect(custom14.buckets).toHaveLength(14);
+    expect(custom14.projectedEndCredits).toBe(50 + 280);
+    expect(custom14.deltaCredits).toBe(140);
+
+    const custom90 = simulateSavingsGrowth({
+      startingCredits: 100,
+      baselineDailyCredits: 10,
+      targetDailyCredits: 25,
+      horizon: "CUSTOM",
+      customDays: 90,
+      rateCredits: 5,
+      rateMoneyMinor: 100,
+      investmentEnabled: false,
+      investmentBps: 0,
+      investmentIntervalDays: 1,
+      now: fixedNow,
+    });
+    expect(custom90.totalDays).toBe(90);
+    expect(custom90.buckets.at(-1)?.dayNumber).toBe(90);
+    expect(custom90.buckets.length).toBeLessThanOrEqual(13);
+
+    // Goal pace ETA speedup check
+    const noPace = estimateGoalEtaAtPace({
+      remainingCredits: 100,
+      paceCreditsPerDay: 0,
+      baselineEtaDays: 10,
+      periodType: "WEEKLY",
+      windowEndDay: "2026-12-30",
+      daysRemaining: 5,
+      now: fixedNow,
+    });
+    expect(noPace.etaStatus).toBe("NO_DATA");
+
+    const faster = estimateGoalEtaAtPace({
+      remainingCredits: 100,
+      paceCreditsPerDay: 25, // 4 days vs 10 days baseline -> 6 days faster!
+      baselineEtaDays: 10,
+      periodType: "WEEKLY",
+      windowEndDay: "2026-12-30",
+      daysRemaining: 5,
+      now: fixedNow,
+    });
+    expect(faster.etaDays).toBe(4);
+    expect(faster.daysSaved).toBe(6);
+    expect(faster.etaStatus).toBe("ON_TRACK");
   });
 });
