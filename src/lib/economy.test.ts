@@ -2358,4 +2358,29 @@ describe("ChoreQuest Economy & Escrow", () => {
     );
     expect(stats.total_investment_bonus_credits).toBe(11);
   });
+
+  it("includes particle_theme in public profiles and busts version stamps on theme/particle change", async () => {
+    const parent = (await getProfileById(db, household.id, parentId))!;
+    const kid1 = (await getProfileById(db, household.id, kid1Id))!;
+
+    const v0 = await getDashboardVersionStamp(db, household, kid1, null);
+    const s0 = await getSessionVersionStamp(db, household, kid1.id, null);
+
+    await db.run(
+      "UPDATE profiles SET color_theme = 'cyber', particle_theme = 'emerald' WHERE id = ?",
+      kid1.id
+    );
+    const updatedKid = (await getProfileById(db, household.id, kid1.id))!;
+    expect(updatedKid.color_theme).toBe("cyber");
+    expect(updatedKid.particle_theme).toBe("emerald");
+
+    const v1 = await getDashboardVersionStamp(db, household, updatedKid, null);
+    const s1 = await getSessionVersionStamp(db, household, updatedKid.id, null);
+    expect(v1).not.toBe(v0);
+    expect(s1).not.toBe(s0);
+
+    // Ensure parent profile unaffected
+    const parentAfter = (await getProfileById(db, household.id, parent.id))!;
+    expect(parentAfter.color_theme).not.toBe("cyber");
+  });
 });

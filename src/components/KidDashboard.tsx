@@ -50,7 +50,15 @@ import {
 } from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
 import StatusWidgets from "@/components/StatusWidgets";
+import ThemePicker from "@/components/ThemePicker";
 import { KidWeeklyDigestCard } from "@/components/WeeklyDigestCard";
+import {
+  applyThemeToDocument,
+  resolveParticleChoice,
+  resolveThemeId,
+  type ParticleChoice,
+  type ThemeId,
+} from "@/lib/themes";
 import {
   clearClientCaches,
   readCachedDashboard,
@@ -260,9 +268,19 @@ export default function KidDashboard() {
   const isAnimatingRef = useRef(false);
   const dashboardVersionRef = useRef<string | null>(null);
 
-  // Custom icon modal
+  // Custom icon & theme modal
   const [iconModalOpen, setIconModalOpen] = useState(false);
   const [customIcon, setCustomIcon] = useState("🦊");
+  const [draftTheme, setDraftTheme] = useState<ThemeId>("indigo");
+  const [draftParticle, setDraftParticle] = useState<ParticleChoice>("sync");
+
+  useEffect(() => {
+    if (!data?.profile || iconModalOpen) return;
+    applyThemeToDocument(
+      resolveThemeId(data.profile.color_theme),
+      resolveParticleChoice(data.profile.particle_theme)
+    );
+  }, [data?.profile, iconModalOpen]);
 
   // Bonus credit request modal
   const [bonusOpen, setBonusOpen] = useState(false);
@@ -1024,6 +1042,16 @@ export default function KidDashboard() {
     }
   }
 
+  function closeCustomizeModal() {
+    if (data?.profile) {
+      applyThemeToDocument(
+        resolveThemeId(data.profile.color_theme),
+        resolveParticleChoice(data.profile.particle_theme)
+      );
+    }
+    setIconModalOpen(false);
+  }
+
   async function handleSaveCustomIcon(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = customIcon.trim();
@@ -1033,18 +1061,23 @@ export default function KidDashboard() {
       const res = await fetch("/api/profiles/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ avatar_emoji: cleaned }),
+        body: JSON.stringify({
+          avatar_emoji: cleaned,
+          color_theme: draftTheme,
+          particle_theme: draftParticle,
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
-        setBanner({ type: "error", text: json.error || "Could not update icon" });
+        setBanner({ type: "error", text: json.error || "Could not update profile" });
         return;
       }
+      applyThemeToDocument(draftTheme, draftParticle);
       setIconModalOpen(false);
-      setBanner({ type: "success", text: "Updated your custom icon!" });
+      setBanner({ type: "success", text: "Saved your icon & theme!" });
       await loadDashboard();
     } catch {
-      setBanner({ type: "error", text: "Network error updating icon" });
+      setBanner({ type: "error", text: "Network error updating profile" });
     } finally {
       setBusyId(null);
     }
@@ -1423,7 +1456,7 @@ export default function KidDashboard() {
       <header
         className={`${
           isPhone
-            ? "fixed top-0 inset-x-0 bg-[#070b18] [backface-visibility:hidden]"
+            ? "fixed top-0 inset-x-0 bg-[var(--theme-chrome)] [backface-visibility:hidden]"
             : "sticky top-0 bg-slate-950/85 backdrop-blur-xl"
         } z-30 border-b border-white/10 pt-[env(safe-area-inset-top)]`}
       >
@@ -1432,11 +1465,13 @@ export default function KidDashboard() {
             type="button"
             onClick={() => {
               setCustomIcon(profile.avatar_emoji);
+              setDraftTheme(resolveThemeId(profile.color_theme));
+              setDraftParticle(resolveParticleChoice(profile.particle_theme));
               setIconModalOpen(true);
             }}
             className="flex items-center gap-2.5 sm:gap-3 min-w-0 group text-left rounded-2xl p-1 -m-1 hover:bg-white/5 transition"
-            title="Click to customize your icon"
-            aria-label="Customize your profile icon"
+            title="Click to customize your icon & theme"
+            aria-label="Customize your profile icon and theme"
           >
             <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-indigo-500/25 to-amber-500/20 border border-white/15 flex items-center justify-center text-2xl shrink-0 group-hover:scale-105 transition">
               {profile.avatar_emoji}
@@ -2601,23 +2636,36 @@ export default function KidDashboard() {
         )}
       </main>
 
-      {/* Customize My Icon Modal */}
+      {/* Customize Profile Icon & Theme Modal */}
       <Modal
         open={iconModalOpen}
-        onClose={() => setIconModalOpen(false)}
-        maxWidthClass="max-w-sm"
-        title="Choose Your Custom Icon"
+        onClose={closeCustomizeModal}
+        maxWidthClass="max-w-lg"
+        title="Customize Profile & Theme"
       >
         <form onSubmit={handleSaveCustomIcon} className="space-y-4">
           <CustomIconPicker
+            label="Profile Icon"
             value={customIcon}
             onChange={setCustomIcon}
             presets={KID_AVATARS}
           />
-          <div className="flex gap-2">
+          <ThemePicker
+            themeId={draftTheme}
+            onThemeChange={(nextTheme) => {
+              setDraftTheme(nextTheme);
+              applyThemeToDocument(nextTheme, draftParticle, false);
+            }}
+            particleChoice={draftParticle}
+            onParticleChange={(nextParticle) => {
+              setDraftParticle(nextParticle);
+              applyThemeToDocument(draftTheme, nextParticle, false);
+            }}
+          />
+          <div className="flex gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setIconModalOpen(false)}
+              onClick={closeCustomizeModal}
               className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
             >
               Cancel
@@ -2627,7 +2675,7 @@ export default function KidDashboard() {
               disabled={busyId === "save-icon" || !customIcon.trim()}
               className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-sm font-bold text-white"
             >
-              Save Icon
+              Save Profile
             </button>
           </div>
         </form>
@@ -3145,7 +3193,7 @@ export default function KidDashboard() {
       {isPhone && (
         <nav
           aria-label="Kid navigation"
-          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18] [backface-visibility:hidden] border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+          className="fixed bottom-0 inset-x-0 z-40 bg-[var(--theme-chrome)] [backface-visibility:hidden] border-t border-white/15 px-1.5 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
         >
           {(
             [

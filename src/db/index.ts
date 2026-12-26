@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   role TEXT NOT NULL CHECK (role IN ('PARENT', 'KID')),
   avatar_emoji TEXT NOT NULL DEFAULT '🧒',
   color_theme TEXT NOT NULL DEFAULT 'indigo',
+  particle_theme TEXT,
   pin_hash TEXT,
   bonus_muted_until TEXT,
   locked_credits INTEGER NOT NULL DEFAULT 0,
@@ -431,6 +432,9 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
   const cols = await db.all<{ name: string }>("PRAGMA table_info(profiles)");
   if (!cols.some((c) => c.name === "bonus_muted_until")) {
     await db.exec("ALTER TABLE profiles ADD COLUMN bonus_muted_until TEXT;");
+  }
+  if (!cols.some((c) => c.name === "particle_theme")) {
+    await db.exec("ALTER TABLE profiles ADD COLUMN particle_theme TEXT;");
   }
   if (!cols.some((c) => c.name === "locked_credits")) {
     await db.exec(

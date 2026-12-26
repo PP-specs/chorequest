@@ -7,6 +7,7 @@ import {
   getProfiles,
   toPublicProfile,
 } from "@/lib/economy";
+import { resolveParticleChoice, resolveThemeId } from "@/lib/themes";
 import type { Profile } from "@/db/types";
 
 export async function PATCH(
@@ -33,18 +34,26 @@ export async function PATCH(
         : target.avatar_emoji;
     const colorTheme =
       body.color_theme !== undefined
-        ? String(body.color_theme).trim()
-        : target.color_theme;
+        ? resolveThemeId(String(body.color_theme))
+        : resolveThemeId(target.color_theme);
+    let particleTheme: string | null = target.particle_theme ?? null;
+    if (body.particle_theme !== undefined) {
+      const choice = resolveParticleChoice(
+        body.particle_theme === null ? null : String(body.particle_theme)
+      );
+      particleTheme = choice === "sync" ? null : choice;
+    }
 
     if (!name) throw new EconomyError("Name is required", 400);
 
     await db.run(
       `UPDATE profiles
-       SET name = ?, avatar_emoji = ?, color_theme = ?, pin_hash = NULL
+       SET name = ?, avatar_emoji = ?, color_theme = ?, particle_theme = ?, pin_hash = NULL
        WHERE id = ? AND household_id = ?`,
       name,
       avatarEmoji,
       colorTheme,
+      particleTheme,
       profileId,
       ctx.household.id
     );

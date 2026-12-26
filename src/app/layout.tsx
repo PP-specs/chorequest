@@ -40,6 +40,8 @@ export const viewport: Viewport = {
   themeColor: "#060914",
 };
 
+const THEME_BOOT_SCRIPT = `(function(){try{var t=localStorage.getItem('chorequest_active_theme')||'indigo';var p=localStorage.getItem('chorequest_active_particle')||'sync';var valid={indigo:1,emerald:1,sunset:1,cyber:1,ocean:1,amethyst:1,crimson:1};if(!valid[t])t='indigo';document.documentElement.dataset.theme=t;document.documentElement.dataset.particle=p;}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -48,9 +50,14 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      data-theme="indigo"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full bg-[#060914] text-slate-100 font-sans selection:bg-amber-400/30 selection:text-amber-100">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+      </head>
+      <body className="min-h-full bg-[var(--theme-bg)] text-slate-100 font-sans selection:bg-indigo-400/30 selection:text-indigo-100">
         <DeviceProvider>
           <OfflineBanner />
           <YellowParticleField />

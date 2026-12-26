@@ -50,9 +50,17 @@ import {
 } from "@/components/ReminderScheduler";
 import SoundToggle from "@/components/SoundToggle";
 import { getStreakVisualState } from "@/components/StatusWidgets";
+import ThemePicker from "@/components/ThemePicker";
 import StreakPauseModal, {
   formatPauseReason,
 } from "@/components/StreakPauseModal";
+import {
+  applyThemeToDocument,
+  resolveParticleChoice,
+  resolveThemeId,
+  type ParticleChoice,
+  type ThemeId,
+} from "@/lib/themes";
 import { ParentWeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
   clearClientCaches,
@@ -167,6 +175,16 @@ export default function ParentDashboard() {
 
   const [selfIconOpen, setSelfIconOpen] = useState(false);
   const [selfIcon, setSelfIcon] = useState("👑");
+  const [selfTheme, setSelfTheme] = useState<ThemeId>("indigo");
+  const [selfParticle, setSelfParticle] = useState<ParticleChoice>("sync");
+
+  useEffect(() => {
+    if (!data?.profile || selfIconOpen) return;
+    applyThemeToDocument(
+      resolveThemeId(data.profile.color_theme),
+      resolveParticleChoice(data.profile.particle_theme)
+    );
+  }, [data?.profile, selfIconOpen]);
 
   const [qTitle, setQTitle] = useState("");
   const [qDesc, setQDesc] = useState("");
@@ -781,6 +799,16 @@ export default function ParentDashboard() {
     }
   }
 
+  function closeSelfCustomizeModal() {
+    if (data?.profile) {
+      applyThemeToDocument(
+        resolveThemeId(data.profile.color_theme),
+        resolveParticleChoice(data.profile.particle_theme)
+      );
+    }
+    setSelfIconOpen(false);
+  }
+
   async function handleSaveSelfIcon(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = selfIcon.trim();
@@ -788,10 +816,17 @@ export default function ParentDashboard() {
     const ok = await runAction(
       "/api/profiles/me",
       "PATCH",
-      { avatar_emoji: cleaned },
-      "Updated your profile icon!"
+      {
+        avatar_emoji: cleaned,
+        color_theme: selfTheme,
+        particle_theme: selfParticle,
+      },
+      "Saved your profile icon & theme!"
     );
-    if (ok) setSelfIconOpen(false);
+    if (ok) {
+      applyThemeToDocument(selfTheme, selfParticle);
+      setSelfIconOpen(false);
+    }
   }
 
   async function handleCreateQuest(e: React.FormEvent) {
@@ -952,6 +987,7 @@ export default function ParentDashboard() {
       {
         name: editingProfile.name,
         avatar_emoji: editingProfile.avatar_emoji.trim() || "⭐",
+        color_theme: resolveThemeId(editingProfile.color_theme),
       },
       `Updated profile "${editingProfile.name}"`
     );
@@ -1046,7 +1082,7 @@ export default function ParentDashboard() {
       <header
         className={`${
           isPhone
-            ? "fixed top-0 inset-x-0 bg-[#070b18] [backface-visibility:hidden]"
+            ? "fixed top-0 inset-x-0 bg-[var(--theme-chrome)] [backface-visibility:hidden]"
             : "sticky top-0 bg-slate-950/85 backdrop-blur-xl"
         } z-30 text-white border-b border-white/10 pt-[env(safe-area-inset-top)]`}
       >
@@ -1056,11 +1092,13 @@ export default function ParentDashboard() {
               type="button"
               onClick={() => {
                 setSelfIcon(profile.avatar_emoji);
+                setSelfTheme(resolveThemeId(profile.color_theme));
+                setSelfParticle(resolveParticleChoice(profile.particle_theme));
                 setSelfIconOpen(true);
               }}
               className="relative w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-xl shrink-0 hover:scale-105 transition"
-              title="Click to customize your profile icon"
-              aria-label="Customize your profile icon"
+              title="Click to customize your profile icon & theme"
+              aria-label="Customize your profile icon and theme"
             >
               {profile.avatar_emoji}
               <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-slate-900 border border-white/20 flex items-center justify-center">
@@ -3454,23 +3492,36 @@ export default function ParentDashboard() {
         )}
       </main>
 
-      {/* Self Custom Icon Modal */}
+      {/* Self Custom Icon & Theme Modal */}
       <Modal
         open={selfIconOpen}
-        onClose={() => setSelfIconOpen(false)}
-        maxWidthClass="max-w-sm"
-        title="Customize Your Icon"
+        onClose={closeSelfCustomizeModal}
+        maxWidthClass="max-w-lg"
+        title="Customize Profile & Theme"
       >
         <form onSubmit={handleSaveSelfIcon} className="space-y-4">
           <CustomIconPicker
+            label="Profile Icon"
             value={selfIcon}
             onChange={setSelfIcon}
             presets={PARENT_AVATARS}
           />
-          <div className="flex gap-2">
+          <ThemePicker
+            themeId={selfTheme}
+            onThemeChange={(nextTheme) => {
+              setSelfTheme(nextTheme);
+              applyThemeToDocument(nextTheme, selfParticle, false);
+            }}
+            particleChoice={selfParticle}
+            onParticleChange={(nextParticle) => {
+              setSelfParticle(nextParticle);
+              applyThemeToDocument(selfTheme, nextParticle, false);
+            }}
+          />
+          <div className="flex gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setSelfIconOpen(false)}
+              onClick={closeSelfCustomizeModal}
               className="flex-1 py-2.5 rounded-xl border border-white/15 text-sm font-semibold text-slate-300"
             >
               Cancel
@@ -3478,9 +3529,9 @@ export default function ParentDashboard() {
             <button
               type="submit"
               disabled={busy || !selfIcon.trim()}
-              className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-sm font-bold text-slate-950"
+              className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-sm font-bold text-white"
             >
-              Save Icon
+              Save Profile
             </button>
           </div>
         </form>
@@ -3894,6 +3945,16 @@ export default function ParentDashboard() {
               }
               className={`${INPUT_CLS} font-medium`}
             />
+            <ThemePicker
+              compact
+              themeId={resolveThemeId(editingProfile.color_theme)}
+              onThemeChange={(nextTheme) =>
+                setEditingProfile({
+                  ...editingProfile,
+                  color_theme: nextTheme,
+                })
+              }
+            />
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
@@ -3962,7 +4023,7 @@ export default function ParentDashboard() {
       {isPhone && (
         <nav
           aria-label="Parent navigation"
-          className="fixed bottom-0 inset-x-0 z-40 bg-[#070b18] [backface-visibility:hidden] border-t border-white/15 px-1 pt-1 pb-[calc(0.4rem+env(safe-area-inset-bottom))] grid grid-cols-6 gap-0.5 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+          className="fixed bottom-0 inset-x-0 z-40 bg-[var(--theme-chrome)] [backface-visibility:hidden] border-t border-white/15 px-1 pt-1 pb-[calc(0.4rem+env(safe-area-inset-bottom))] grid grid-cols-6 gap-0.5 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
         >
           {(
             [

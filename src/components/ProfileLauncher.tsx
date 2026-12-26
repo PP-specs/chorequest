@@ -42,6 +42,12 @@ import { formatMoney, type SessionResponse } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
 import { playPinKey, playSound } from "@/lib/sounds";
 import {
+  applyThemeToDocument,
+  getThemeDefinition,
+  resolveParticleChoice,
+  resolveThemeId,
+} from "@/lib/themes";
+import {
   getBiometricUiLabels,
   isWebAuthnSupported,
   runPasskeyAuthentication,
@@ -90,6 +96,15 @@ export default function ProfileLauncher() {
   const { isPhone } = useDeviceProfile();
   const [data, setData] = useState<SessionResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const primary = data?.primaryProfile;
+    if (!primary) return;
+    applyThemeToDocument(
+      resolveThemeId(primary.color_theme),
+      resolveParticleChoice(primary.particle_theme)
+    );
+  }, [data?.primaryProfile]);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -1439,6 +1454,7 @@ export default function ProfileLauncher() {
           >
             {kidProfiles.map((kid, idx) => {
               const isMain = primaryProfile?.id === kid.id;
+              const themeDef = getThemeDefinition(resolveThemeId(kid.color_theme));
               return (
                 <div
                   key={kid.id}
@@ -1457,11 +1473,23 @@ export default function ProfileLauncher() {
                     }`}
                   >
                     <div
-                      className={`${
+                      style={{
+                        borderColor: themeDef.accentSoftHex,
+                        boxShadow: `0 0 18px -6px ${themeDef.accentHex}88`,
+                      }}
+                      className={`relative ${
                         isPhone ? "w-14 h-14 text-3xl" : "w-20 h-20 text-5xl"
-                      } rounded-2xl bg-gradient-to-br from-indigo-500/20 via-slate-800 to-amber-500/20 border border-white/10 flex items-center justify-center group-hover:scale-105 transition-transform`}
+                      } rounded-2xl bg-gradient-to-br from-indigo-500/20 via-slate-800 to-amber-500/20 border flex items-center justify-center group-hover:scale-105 transition-transform`}
                     >
                       {kid.avatar_emoji}
+                      <span
+                        title={`${themeDef.name} theme`}
+                        style={{
+                          backgroundColor: themeDef.accentHex,
+                          boxShadow: `0 0 6px ${themeDef.particleDotHex}`,
+                        }}
+                        className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-slate-950"
+                      />
                     </div>
                     <div className="min-w-0 max-w-full">
                       <div className="text-base sm:text-lg font-bold text-white truncate">
@@ -1507,6 +1535,7 @@ export default function ProfileLauncher() {
             >
               {parentProfiles.map((parent, idx) => {
                 const isMain = primaryProfile?.id === parent.id;
+                const themeDef = getThemeDefinition(resolveThemeId(parent.color_theme));
                 return (
                   <div
                     key={parent.id}
@@ -1525,11 +1554,23 @@ export default function ProfileLauncher() {
                       }`}
                     >
                       <div
-                        className={`${
+                        style={{
+                          borderColor: themeDef.accentSoftHex,
+                          boxShadow: `0 0 18px -6px ${themeDef.accentHex}88`,
+                        }}
+                        className={`relative ${
                           isPhone ? "w-14 h-14 text-3xl" : "w-20 h-20 text-4xl"
-                        } rounded-2xl bg-slate-900 border border-white/10 flex items-center justify-center group-hover:scale-105 transition-transform`}
+                        } rounded-2xl bg-slate-900 border flex items-center justify-center group-hover:scale-105 transition-transform`}
                       >
                         {parent.avatar_emoji}
+                        <span
+                          title={`${themeDef.name} theme`}
+                          style={{
+                            backgroundColor: themeDef.accentHex,
+                            boxShadow: `0 0 6px ${themeDef.particleDotHex}`,
+                          }}
+                          className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-slate-950"
+                        />
                       </div>
                       <div className="min-w-0 max-w-full">
                         <div className="text-base sm:text-lg font-bold flex items-center justify-center gap-1.5">

@@ -54,6 +54,7 @@ export interface Profile {
   role: Role;
   avatar_emoji: string;
   color_theme: string;
+  particle_theme?: string | null;
   pin_hash: string | null;
   bonus_muted_until: string | null;
   locked_credits: number;
@@ -67,6 +68,7 @@ export interface PublicProfile {
   role: Role;
   avatar_emoji: string;
   color_theme: string;
+  particle_theme?: string | null;
   has_pin: boolean;
   has_passkey?: boolean;
   bonus_muted_until: string | null;

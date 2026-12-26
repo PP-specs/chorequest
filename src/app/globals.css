@@ -1,9 +1,168 @@
 @import "tailwindcss";
 
-:root {
+:root,
+html[data-theme="indigo"] {
   color-scheme: dark;
-  --background: #060914;
+  --theme-bg: #060914;
+  --theme-chrome: #070b18;
+  --theme-glow-1: rgba(99, 102, 241, 0.16);
+  --theme-glow-2: rgba(250, 204, 21, 0.09);
+  --theme-scrollbar-track: #0b1120;
+  --theme-scrollbar-thumb: #334155;
+  --theme-scrollbar-thumb-hover: #475569;
+  --theme-select-bg: #0f172a;
+  --background: var(--theme-bg);
   --foreground: #f1f5f9;
+}
+
+html[data-theme="emerald"] {
+  --theme-bg: #040f0b;
+  --theme-chrome: #05140f;
+  --theme-glow-1: rgba(16, 185, 129, 0.18);
+  --theme-glow-2: rgba(250, 204, 21, 0.08);
+  --theme-scrollbar-track: #051610;
+  --theme-scrollbar-thumb: #14533c;
+  --theme-scrollbar-thumb-hover: #1b6d4f;
+  --theme-select-bg: #082018;
+  --color-slate-950: #030b08;
+  --color-slate-900: #082018;
+  --color-slate-800: #0f3226;
+  --color-slate-700: #184837;
+  --color-indigo-950: #042f22;
+  --color-indigo-900: #064e3b;
+  --color-indigo-800: #065f46;
+  --color-indigo-700: #047857;
+  --color-indigo-600: #059669;
+  --color-indigo-500: #10b981;
+  --color-indigo-400: #34d399;
+  --color-indigo-300: #6ee7b7;
+  --color-indigo-200: #a7f3d0;
+  --color-indigo-100: #d1fae5;
+}
+
+html[data-theme="sunset"] {
+  --theme-bg: #120710;
+  --theme-chrome: #170a15;
+  --theme-glow-1: rgba(249, 115, 22, 0.18);
+  --theme-glow-2: rgba(244, 63, 94, 0.13);
+  --theme-scrollbar-track: #180b16;
+  --theme-scrollbar-thumb: #59253f;
+  --theme-scrollbar-thumb-hover: #743253;
+  --theme-select-bg: #231020;
+  --color-slate-950: #0c040b;
+  --color-slate-900: #231020;
+  --color-slate-800: #371832;
+  --color-slate-700: #4c2345;
+  --color-indigo-950: #431407;
+  --color-indigo-900: #7c2d12;
+  --color-indigo-800: #9a3412;
+  --color-indigo-700: #c2410c;
+  --color-indigo-600: #ea580c;
+  --color-indigo-500: #f97316;
+  --color-indigo-400: #fb923c;
+  --color-indigo-300: #fdba74;
+  --color-indigo-200: #fed7aa;
+  --color-indigo-100: #ffedd5;
+}
+
+html[data-theme="cyber"] {
+  --theme-bg: #070514;
+  --theme-chrome: #0b081f;
+  --theme-glow-1: rgba(217, 70, 239, 0.18);
+  --theme-glow-2: rgba(34, 211, 238, 0.14);
+  --theme-scrollbar-track: #0d0924;
+  --theme-scrollbar-thumb: #452269;
+  --theme-scrollbar-thumb-hover: #5c2e8a;
+  --theme-select-bg: #140e2d;
+  --color-slate-950: #05030e;
+  --color-slate-900: #140e2d;
+  --color-slate-800: #22174a;
+  --color-slate-700: #332269;
+  --color-indigo-950: #4a044e;
+  --color-indigo-900: #701a75;
+  --color-indigo-800: #86198f;
+  --color-indigo-700: #a21caf;
+  --color-indigo-600: #c026d3;
+  --color-indigo-500: #d946ef;
+  --color-indigo-400: #e879f9;
+  --color-indigo-300: #f0abfc;
+  --color-indigo-200: #f5d0fe;
+  --color-indigo-100: #fae8ff;
+}
+
+html[data-theme="ocean"] {
+  --theme-bg: #040d14;
+  --theme-chrome: #06131c;
+  --theme-glow-1: rgba(6, 182, 212, 0.18);
+  --theme-glow-2: rgba(56, 189, 248, 0.11);
+  --theme-scrollbar-track: #061621;
+  --theme-scrollbar-thumb: #164e63;
+  --theme-scrollbar-thumb-hover: #1c6580;
+  --theme-select-bg: #0a2030;
+  --color-slate-950: #02080d;
+  --color-slate-900: #0a2030;
+  --color-slate-800: #103249;
+  --color-slate-700: #184766;
+  --color-indigo-950: #083344;
+  --color-indigo-900: #164e63;
+  --color-indigo-800: #155e75;
+  --color-indigo-700: #0e7490;
+  --color-indigo-600: #0891b2;
+  --color-indigo-500: #06b6d4;
+  --color-indigo-400: #22d3ee;
+  --color-indigo-300: #67e8f9;
+  --color-indigo-200: #a5f3fc;
+  --color-indigo-100: #cffafe;
+}
+
+html[data-theme="amethyst"] {
+  --theme-bg: #0c0618;
+  --theme-chrome: #110922;
+  --theme-glow-1: rgba(168, 85, 247, 0.20);
+  --theme-glow-2: rgba(244, 114, 182, 0.10);
+  --theme-scrollbar-track: #120926;
+  --theme-scrollbar-thumb: #46236e;
+  --theme-scrollbar-thumb-hover: #5c3090;
+  --theme-select-bg: #1b1033;
+  --color-slate-950: #070310;
+  --color-slate-900: #1b1033;
+  --color-slate-800: #2b1a50;
+  --color-slate-700: #3d266d;
+  --color-indigo-950: #3b0764;
+  --color-indigo-900: #581c87;
+  --color-indigo-800: #6b21a8;
+  --color-indigo-700: #7e22ce;
+  --color-indigo-600: #9333ea;
+  --color-indigo-500: #a855f7;
+  --color-indigo-400: #c084fc;
+  --color-indigo-300: #d8b4fe;
+  --color-indigo-200: #e9d5ff;
+  --color-indigo-100: #f3e8ff;
+}
+
+html[data-theme="crimson"] {
+  --theme-bg: #120608;
+  --theme-chrome: #18080b;
+  --theme-glow-1: rgba(244, 63, 94, 0.18);
+  --theme-glow-2: rgba(245, 158, 11, 0.10);
+  --theme-scrollbar-track: #1a090d;
+  --theme-scrollbar-thumb: #5c1c2c;
+  --theme-scrollbar-thumb-hover: #7a263b;
+  --theme-select-bg: #250d13;
+  --color-slate-950: #0b0305;
+  --color-slate-900: #250d13;
+  --color-slate-800: #39151f;
+  --color-slate-700: #4f1f2c;
+  --color-indigo-950: #4c0519;
+  --color-indigo-900: #881337;
+  --color-indigo-800: #9f1239;
+  --color-indigo-700: #be123c;
+  --color-indigo-600: #e11d48;
+  --color-indigo-500: #f43f5e;
+  --color-indigo-400: #fb7185;
+  --color-indigo-300: #fda4af;
+  --color-indigo-200: #fecdd3;
+  --color-indigo-100: #ffe4e6;
 }
 
 @theme inline {
@@ -16,7 +175,7 @@
 
 html {
   scroll-behavior: smooth;
-  background-color: #060914;
+  background-color: var(--theme-bg);
   color: #f1f5f9;
   max-width: 100%;
   overflow-x: clip;
@@ -25,15 +184,16 @@ html {
 }
 
 body {
-  background: radial-gradient(circle at 18% 12%, rgba(99, 102, 241, 0.14), transparent 42%),
-    radial-gradient(circle at 82% 18%, rgba(250, 204, 21, 0.08), transparent 38%),
-    #060914;
+  background: radial-gradient(circle at 18% 12%, var(--theme-glow-1), transparent 44%),
+    radial-gradient(circle at 82% 18%, var(--theme-glow-2), transparent 40%),
+    var(--theme-bg);
   color: var(--foreground);
   min-height: 100vh;
   min-height: 100dvh;
   max-width: 100%;
   overflow-x: clip;
   overscroll-behavior-x: none;
+  transition: background-color 220ms ease;
 }
 
 button,
@@ -72,7 +232,7 @@ select {
 }
 
 select option {
-  background-color: #0f172a;
+  background-color: var(--theme-select-bg);
   color: #f1f5f9;
 }
 
@@ -82,16 +242,16 @@ select option {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b1120;
+  background: var(--theme-scrollbar-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: var(--theme-scrollbar-thumb);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: var(--theme-scrollbar-thumb-hover);
 }
 
 @keyframes coin-float {
