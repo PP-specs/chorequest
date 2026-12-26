@@ -44,7 +44,7 @@ export default function ThemePicker({
           role="radiogroup"
           aria-label="UI Theme"
           className={`grid gap-2 ${
-            compact ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3"
+            compact ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"
           }`}
         >
           {THEMES.map((t) => {
@@ -106,9 +106,13 @@ export default function ThemePicker({
                   {selected && (
                     <span
                       style={{ backgroundColor: t.accentHex }}
-                      className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 text-slate-950 shadow-sm"
+                      className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 shadow-sm"
                     >
-                      <Check className="w-2.5 h-2.5 stroke-[3] text-white" />
+                      <Check
+                        className={`w-2.5 h-2.5 stroke-[3] ${
+                          t.id === "gold" ? "text-slate-950" : "text-white"
+                        }`}
+                      />
                     </span>
                   )}
                 </div>
@@ -116,6 +120,11 @@ export default function ThemePicker({
             );
           })}
         </div>
+        {!compact && (
+          <p className="text-[10.5px] text-slate-400">
+            Applies across every profile you view on this device.
+          </p>
+        )}
       </div>
 
       {!compact && onParticleChange && (

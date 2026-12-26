@@ -23,6 +23,7 @@ interface Particle {
 }
 
 const SPRITE_SIZE = 32;
+const GLOW_SPRITE_SIZE = 160;
 
 function buildParticleSprite(themeId: ThemeId): HTMLCanvasElement {
   const def = getThemeDefinition(themeId);
@@ -41,6 +42,25 @@ function buildParticleSprite(themeId: ThemeId): HTMLCanvasElement {
     sCtx.fillRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
   }
   return sprite;
+}
+
+function buildGlowSprite(themeId: ThemeId): HTMLCanvasElement {
+  const def = getThemeDefinition(themeId);
+  const glow = document.createElement("canvas");
+  glow.width = GLOW_SPRITE_SIZE;
+  glow.height = GLOW_SPRITE_SIZE;
+  const gCtx = glow.getContext("2d");
+  if (gCtx) {
+    const half = GLOW_SPRITE_SIZE / 2;
+    const g = gCtx.createRadialGradient(half, half, 0, half, half, half);
+    g.addColorStop(0, def.particleStops[1]);
+    g.addColorStop(0.32, def.particleStops[2]);
+    g.addColorStop(0.68, def.particleStops[2].replace(/[\d.]+\)$/, "0.08)"));
+    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+    gCtx.fillStyle = g;
+    gCtx.fillRect(0, 0, GLOW_SPRITE_SIZE, GLOW_SPRITE_SIZE);
+  }
+  return glow;
 }
 
 function readActiveParticleThemeId(): ThemeId | null {
@@ -72,6 +92,7 @@ export default function YellowParticleField() {
     ).matches;
 
     const spriteCache = new Map<ThemeId, HTMLCanvasElement>();
+    const glowCache = new Map<ThemeId, HTMLCanvasElement>();
     const getSprite = (id: ThemeId) => {
       let cached = spriteCache.get(id);
       if (!cached) {
@@ -80,10 +101,21 @@ export default function YellowParticleField() {
       }
       return cached;
     };
+    const getGlow = (id: ThemeId) => {
+      let cached = glowCache.get(id);
+      if (!cached) {
+        cached = buildGlowSprite(id);
+        glowCache.set(id, cached);
+      }
+      return cached;
+    };
 
     let activeParticleTheme: ThemeId | null = readActiveParticleThemeId();
     let sprite: HTMLCanvasElement | null = activeParticleTheme
       ? getSprite(activeParticleTheme)
+      : null;
+    let glowSprite: HTMLCanvasElement | null = activeParticleTheme
+      ? getGlow(activeParticleTheme)
       : null;
 
     let width = window.innerWidth;
@@ -142,16 +174,30 @@ export default function YellowParticleField() {
     const pointer = {
       x: -9999,
       y: -9999,
+      glowX: -9999,
+      glowY: -9999,
+      glowAlpha: 0,
       active: false,
       burstUntil: 0,
+      glowHoldUntil: 0,
     };
 
     function activateAt(x: number, y: number, burst = false) {
+      if (pointer.glowAlpha < 0.02) {
+        pointer.glowX = x;
+        pointer.glowY = y;
+      }
       pointer.x = x;
       pointer.y = y;
       pointer.active = true;
       if (burst) {
-        pointer.burstUntil = performance.now() + 180;
+        const nowMs = performance.now();
+        pointer.burstUntil = nowMs + 180;
+        pointer.glowHoldUntil = nowMs + 280;
+      }
+      if (prefersReduced && glowSprite && sprite) {
+        pointer.glowAlpha = 0.5;
+        renderStaticFrame();
       }
     }
 
@@ -214,7 +260,9 @@ export default function YellowParticleField() {
       if (next === activeParticleTheme) return;
       activeParticleTheme = next;
       sprite = next ? getSprite(next) : null;
+      glowSprite = next ? getGlow(next) : null;
       if (!sprite) {
+        pointer.glowAlpha = 0;
         stopLoop();
         ctx?.clearRect(0, 0, width, height);
       } else if (prefersReduced) {
@@ -242,11 +290,38 @@ export default function YellowParticleField() {
 
       ctx.clearRect(0, 0, width, height);
       const isBurst = now < pointer.burstUntil;
+      const isGlowHeld = now < pointer.glowHoldUntil;
       const isInteracting = pointer.active || isBurst;
-      const repelRadius = isMobileViewport() ? 120 : 155;
+      const mobileNow = isMobileViewport();
+      const repelRadius = mobileNow ? 120 : 155;
       const repelRadiusSq = repelRadius * repelRadius;
       const impulse = (isBurst ? 2.6 : 1.75) * dtScale;
       const relax = 1 - Math.pow(0.93, dtScale);
+
+      // Smoothly illuminate the area around the cursor or finger in the active particle color
+      const targetGlowAlpha = isGlowHeld ? 0.72 : pointer.active ? 0.52 : 0;
+      const glowEase = 1 - Math.pow(targetGlowAlpha > pointer.glowAlpha ? 0.78 : 0.90, dtScale);
+      pointer.glowAlpha += (targetGlowAlpha - pointer.glowAlpha) * glowEase;
+      if (pointer.glowAlpha > 0.01 && glowSprite) {
+        const posEase = 1 - Math.pow(0.72, dtScale);
+        pointer.glowX += (pointer.x - pointer.glowX) * posEase;
+        pointer.glowY += (pointer.y - pointer.glowY) * posEase;
+        const glowRadius = (mobileNow ? 150 : 210) * (isGlowHeld ? 1.18 : 1.0);
+        const glowSize = glowRadius * 2;
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = pointer.glowAlpha;
+        ctx.drawImage(
+          glowSprite,
+          (pointer.glowX - glowRadius) | 0,
+          (pointer.glowY - glowRadius) | 0,
+          glowSize,
+          glowSize
+        );
+        ctx.restore();
+      } else if (pointer.glowAlpha <= 0.01) {
+        pointer.glowAlpha = 0;
+      }
 
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];

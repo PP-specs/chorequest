@@ -1,5 +1,6 @@
 export type ThemeId =
   | "indigo"
+  | "gold"
   | "emerald"
   | "sunset"
   | "cyber"
@@ -27,6 +28,7 @@ export interface ThemeDefinition {
 export const DEFAULT_THEME_ID: ThemeId = "indigo";
 export const THEME_STORAGE_KEY = "chorequest_active_theme";
 export const PARTICLE_STORAGE_KEY = "chorequest_active_particle";
+export const DEVICE_THEME_LOCK_KEY = "chorequest_theme_device_lock";
 export const THEME_CHANGE_EVENT = "chorequest:theme-change";
 
 export const THEMES: ThemeDefinition[] = [
@@ -47,6 +49,24 @@ export const THEMES: ThemeDefinition[] = [
       "rgba(234, 179, 8, 0.28)",
     ],
     swatchGradient: "linear-gradient(135deg, #060914 0%, #1e1b4b 58%, #312e81 100%)",
+  },
+  {
+    id: "gold",
+    name: "Black & Gold",
+    tagline: "Pure obsidian & 24K gold",
+    bgHex: "#030303",
+    chromeHex: "#060605",
+    cardHex: "#110f0a",
+    insetHex: "#070604",
+    accentHex: "#eab308",
+    accentSoftHex: "#facc15",
+    particleDotHex: "#fde047",
+    particleStops: [
+      "rgba(255, 251, 224, 1)",
+      "rgba(250, 204, 21, 0.90)",
+      "rgba(202, 138, 4, 0.30)",
+    ],
+    swatchGradient: "linear-gradient(135deg, #020202 0%, #1a1506 58%, #713f12 100%)",
   },
   {
     id: "emerald",
@@ -200,6 +220,26 @@ export function getEffectiveParticleThemeId(
   return particleChoice;
 }
 
+export function readDeviceThemePreference(): {
+  themeId: ThemeId;
+  particleChoice: ParticleChoice;
+} | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if (window.localStorage.getItem(DEVICE_THEME_LOCK_KEY) !== "1") return null;
+    const rawTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (!rawTheme) return null;
+    return {
+      themeId: resolveThemeId(rawTheme),
+      particleChoice: resolveParticleChoice(
+        window.localStorage.getItem(PARTICLE_STORAGE_KEY)
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function applyThemeToDocument(
   themeId: ThemeId,
   particleChoice: ParticleChoice = "sync",
@@ -220,6 +260,7 @@ export function applyThemeToDocument(
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, def.id);
       window.localStorage.setItem(PARTICLE_STORAGE_KEY, particleChoice);
+      window.localStorage.setItem(DEVICE_THEME_LOCK_KEY, "1");
     } catch {
       // ignore storage errors
     }
@@ -232,4 +273,24 @@ export function applyThemeToDocument(
       })
     );
   }
+}
+
+/**
+ * Applies the device's explicitly chosen theme (so every profile viewed on
+ * this device renders in the user's selected theme), falling back to the
+ * signed-in profile's DB theme only on a fresh device with no local choice.
+ */
+export function applyPreferredTheme(
+  fallbackTheme: string | null | undefined,
+  fallbackParticle: string | null | undefined
+): { themeId: ThemeId; particleChoice: ParticleChoice } {
+  const devicePref = readDeviceThemePreference();
+  if (devicePref) {
+    applyThemeToDocument(devicePref.themeId, devicePref.particleChoice, false);
+    return devicePref;
+  }
+  const themeId = resolveThemeId(fallbackTheme);
+  const particleChoice = resolveParticleChoice(fallbackParticle);
+  applyThemeToDocument(themeId, particleChoice, false);
+  return { themeId, particleChoice };
 }

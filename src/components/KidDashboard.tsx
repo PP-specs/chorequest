@@ -53,7 +53,9 @@ import StatusWidgets from "@/components/StatusWidgets";
 import ThemePicker from "@/components/ThemePicker";
 import { KidWeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
+  applyPreferredTheme,
   applyThemeToDocument,
+  readDeviceThemePreference,
   resolveParticleChoice,
   resolveThemeId,
   type ParticleChoice,
@@ -276,10 +278,7 @@ export default function KidDashboard() {
 
   useEffect(() => {
     if (!data?.profile || iconModalOpen) return;
-    applyThemeToDocument(
-      resolveThemeId(data.profile.color_theme),
-      resolveParticleChoice(data.profile.particle_theme)
-    );
+    applyPreferredTheme(data.profile.color_theme, data.profile.particle_theme);
   }, [data?.profile, iconModalOpen]);
 
   // Bonus credit request modal
@@ -1044,10 +1043,7 @@ export default function KidDashboard() {
 
   function closeCustomizeModal() {
     if (data?.profile) {
-      applyThemeToDocument(
-        resolveThemeId(data.profile.color_theme),
-        resolveParticleChoice(data.profile.particle_theme)
-      );
+      applyPreferredTheme(data.profile.color_theme, data.profile.particle_theme);
     }
     setIconModalOpen(false);
   }
@@ -1464,9 +1460,12 @@ export default function KidDashboard() {
           <button
             type="button"
             onClick={() => {
+              const pref = readDeviceThemePreference();
               setCustomIcon(profile.avatar_emoji);
-              setDraftTheme(resolveThemeId(profile.color_theme));
-              setDraftParticle(resolveParticleChoice(profile.particle_theme));
+              setDraftTheme(pref?.themeId ?? resolveThemeId(profile.color_theme));
+              setDraftParticle(
+                pref?.particleChoice ?? resolveParticleChoice(profile.particle_theme)
+              );
               setIconModalOpen(true);
             }}
             className="flex items-center gap-2.5 sm:gap-3 min-w-0 group text-left rounded-2xl p-1 -m-1 hover:bg-white/5 transition"

@@ -10,10 +10,11 @@ import {
 } from "@/lib/themes";
 
 describe("Theme Registry & Particle Sync Helpers", () => {
-  it("defines all 7 unique dark themes with valid colors and 3 particle stops", () => {
+  it("defines all 8 unique dark themes including Black & Gold with valid colors and 3 particle stops", () => {
     const ids = THEMES.map((t) => t.id);
     expect(ids).toEqual([
       "indigo",
+      "gold",
       "emerald",
       "sunset",
       "cyber",
@@ -21,7 +22,7 @@ describe("Theme Registry & Particle Sync Helpers", () => {
       "amethyst",
       "crimson",
     ]);
-    expect(new Set(ids).size).toBe(7);
+    expect(new Set(ids).size).toBe(8);
 
     const hexRe = /^#[0-9a-fA-F]{6}$/;
     for (const theme of THEMES) {

@@ -55,7 +55,9 @@ import StreakPauseModal, {
   formatPauseReason,
 } from "@/components/StreakPauseModal";
 import {
+  applyPreferredTheme,
   applyThemeToDocument,
+  readDeviceThemePreference,
   resolveParticleChoice,
   resolveThemeId,
   type ParticleChoice,
@@ -180,10 +182,7 @@ export default function ParentDashboard() {
 
   useEffect(() => {
     if (!data?.profile || selfIconOpen) return;
-    applyThemeToDocument(
-      resolveThemeId(data.profile.color_theme),
-      resolveParticleChoice(data.profile.particle_theme)
-    );
+    applyPreferredTheme(data.profile.color_theme, data.profile.particle_theme);
   }, [data?.profile, selfIconOpen]);
 
   const [qTitle, setQTitle] = useState("");
@@ -801,10 +800,7 @@ export default function ParentDashboard() {
 
   function closeSelfCustomizeModal() {
     if (data?.profile) {
-      applyThemeToDocument(
-        resolveThemeId(data.profile.color_theme),
-        resolveParticleChoice(data.profile.particle_theme)
-      );
+      applyPreferredTheme(data.profile.color_theme, data.profile.particle_theme);
     }
     setSelfIconOpen(false);
   }
@@ -1091,9 +1087,12 @@ export default function ParentDashboard() {
             <button
               type="button"
               onClick={() => {
+                const pref = readDeviceThemePreference();
                 setSelfIcon(profile.avatar_emoji);
-                setSelfTheme(resolveThemeId(profile.color_theme));
-                setSelfParticle(resolveParticleChoice(profile.particle_theme));
+                setSelfTheme(pref?.themeId ?? resolveThemeId(profile.color_theme));
+                setSelfParticle(
+                  pref?.particleChoice ?? resolveParticleChoice(profile.particle_theme)
+                );
                 setSelfIconOpen(true);
               }}
               className="relative w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-xl shrink-0 hover:scale-105 transition"

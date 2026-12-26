@@ -40,7 +40,7 @@ export const viewport: Viewport = {
   themeColor: "#060914",
 };
 
-const THEME_BOOT_SCRIPT = `(function(){try{var t=localStorage.getItem('chorequest_active_theme')||'indigo';var p=localStorage.getItem('chorequest_active_particle')||'sync';var valid={indigo:1,emerald:1,sunset:1,cyber:1,ocean:1,amethyst:1,crimson:1};if(!valid[t])t='indigo';document.documentElement.dataset.theme=t;document.documentElement.dataset.particle=p;}catch(e){}})();`;
+const THEME_BOOT_SCRIPT = `(function(){try{var t=localStorage.getItem('chorequest_active_theme')||'indigo';var p=localStorage.getItem('chorequest_active_particle')||'sync';var valid={indigo:1,gold:1,emerald:1,sunset:1,cyber:1,ocean:1,amethyst:1,crimson:1};if(!valid[t])t='indigo';document.documentElement.dataset.theme=t;document.documentElement.dataset.particle=p;}catch(e){}})();`;
 
 export default function RootLayout({
   children,

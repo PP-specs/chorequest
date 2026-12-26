@@ -42,9 +42,9 @@ import { formatMoney, type SessionResponse } from "@/lib/client-types";
 import { useDeviceProfile } from "@/lib/device";
 import { playPinKey, playSound } from "@/lib/sounds";
 import {
-  applyThemeToDocument,
+  applyPreferredTheme,
   getThemeDefinition,
-  resolveParticleChoice,
+  readDeviceThemePreference,
   resolveThemeId,
 } from "@/lib/themes";
 import {
@@ -100,10 +100,7 @@ export default function ProfileLauncher() {
   useEffect(() => {
     const primary = data?.primaryProfile;
     if (!primary) return;
-    applyThemeToDocument(
-      resolveThemeId(primary.color_theme),
-      resolveParticleChoice(primary.particle_theme)
-    );
+    applyPreferredTheme(primary.color_theme, primary.particle_theme);
   }, [data?.primaryProfile]);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -1454,7 +1451,10 @@ export default function ProfileLauncher() {
           >
             {kidProfiles.map((kid, idx) => {
               const isMain = primaryProfile?.id === kid.id;
-              const themeDef = getThemeDefinition(resolveThemeId(kid.color_theme));
+              const devicePref = readDeviceThemePreference();
+              const themeDef = getThemeDefinition(
+                devicePref?.themeId ?? resolveThemeId(kid.color_theme)
+              );
               return (
                 <div
                   key={kid.id}
@@ -1535,7 +1535,10 @@ export default function ProfileLauncher() {
             >
               {parentProfiles.map((parent, idx) => {
                 const isMain = primaryProfile?.id === parent.id;
-                const themeDef = getThemeDefinition(resolveThemeId(parent.color_theme));
+                const devicePref = readDeviceThemePreference();
+                const themeDef = getThemeDefinition(
+                  devicePref?.themeId ?? resolveThemeId(parent.color_theme)
+                );
                 return (
                   <div
                     key={parent.id}

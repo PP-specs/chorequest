@@ -15,6 +15,37 @@ html[data-theme="indigo"] {
   --foreground: #f1f5f9;
 }
 
+html[data-theme="gold"] {
+  --theme-bg: #030303;
+  --theme-chrome: #060605;
+  --theme-glow-1: rgba(234, 179, 8, 0.16);
+  --theme-glow-2: rgba(250, 204, 21, 0.08);
+  --theme-scrollbar-track: #090806;
+  --theme-scrollbar-thumb: #574518;
+  --theme-scrollbar-thumb-hover: #785e1f;
+  --theme-select-bg: #110f0a;
+  --color-slate-950: #070604;
+  --color-slate-900: #110f0a;
+  --color-slate-800: #211c10;
+  --color-slate-700: #362d17;
+  --color-indigo-950: #291c03;
+  --color-indigo-900: #422c06;
+  --color-indigo-800: #6b490a;
+  --color-indigo-700: #99690d;
+  --color-indigo-600: #ca8a04;
+  --color-indigo-500: #eab308;
+  --color-indigo-400: #facc15;
+  --color-indigo-300: #fde047;
+  --color-indigo-200: #fef08a;
+  --color-indigo-100: #fef9c3;
+}
+
+/* Luxury black ink on gleaming 24K gold primary buttons & active tabs */
+html[data-theme="gold"] .bg-indigo-500.text-white,
+html[data-theme="gold"] .bg-indigo-600.text-white {
+  color: #0b0904;
+}
+
 html[data-theme="emerald"] {
   --theme-bg: #040f0b;
   --theme-chrome: #05140f;
