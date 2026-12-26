@@ -2136,6 +2136,12 @@ export default function ParentDashboard() {
               currencySymbol={household.currency_symbol}
               kids={kids}
               title="Family & Child Analytics"
+              rateCredits={household.rate_credits}
+              rateMoneyMinor={household.rate_money_minor}
+              investmentEnabled={Boolean(household.investment_bonus_enabled)}
+              investmentBps={household.investment_bonus_bps ?? 200}
+              investmentIntervalDays={household.investment_bonus_interval_days ?? 1}
+              timezone={household.timezone}
             />
             {data.weeklyDigest && (
               <ParentWeeklyDigestCard digest={data.weeklyDigest} />

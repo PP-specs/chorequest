@@ -450,3 +450,26 @@ export interface PushSubscriptionRecord {
   created_at: string;
   updated_at: string;
 }
+
+export interface PhotoGalleryItem {
+  log_id: number;
+  quest_id: number;
+  quest_title: string;
+  quest_icon: string;
+  kid_id: number;
+  kid_name: string;
+  kid_avatar: string;
+  status: QuestLogStatus;
+  credits_awarded: number;
+  note: string | null;
+  parent_note: string | null;
+  completed_at: string;
+  photos: string[];
+}
+
+export interface PhotoGalleryResponse {
+  items: PhotoGalleryItem[];
+  total: number;
+  hasMore: boolean;
+  quests: { id: number; title: string; icon: string }[];
+}

@@ -6,11 +6,15 @@ import {
   BarChart3,
   Clock,
   Coins,
+  Images,
   LineChart,
+  Rocket,
   Sparkles,
   TrendingUp,
   Wallet,
 } from "lucide-react";
+import QuestPhotoGallery from "@/components/QuestPhotoGallery";
+import SavingsGrowthCalculator from "@/components/SavingsGrowthCalculator";
 import type {
   EarningsStatsResponse,
   PublicProfile,
@@ -29,7 +33,12 @@ const RANGE_OPTIONS: { value: StatsRange; label: string }[] = [
 
 type ChartUnit = "CREDITS" | "MONEY";
 type ChartType = "BAR" | "LINE";
-type AnalyticsSubTab = "OVERVIEW" | "TOTALS" | "CHORE_TIMES";
+type AnalyticsSubTab =
+  | "OVERVIEW"
+  | "TOTALS"
+  | "CHORE_TIMES"
+  | "GROWTH"
+  | "GALLERY";
 type TotalSeriesMode = "BALANCE" | "EARNED";
 type ChoreTimeFilter = "ALL" | "CHORE" | "HABIT";
 
@@ -43,6 +52,12 @@ interface EarningsChartProps {
   fixedKidId?: number;
   /** Optional compact title override. */
   title?: string;
+  rateCredits?: number;
+  rateMoneyMinor?: number;
+  investmentEnabled?: boolean;
+  investmentBps?: number;
+  investmentIntervalDays?: number;
+  timezone?: string;
 }
 
 export default function EarningsChart({
@@ -50,6 +65,12 @@ export default function EarningsChart({
   kids,
   fixedKidId,
   title = "Analytics & Earnings",
+  rateCredits = 100,
+  rateMoneyMinor = 5000,
+  investmentEnabled = false,
+  investmentBps = 200,
+  investmentIntervalDays = 1,
+  timezone,
 }: EarningsChartProps) {
   const [range, setRange] = useState<StatsRange>("WEEK");
   const [unit, setUnit] = useState<ChartUnit>("CREDITS");
@@ -181,7 +202,8 @@ export default function EarningsChart({
           </h3>
         </div>
 
-        {/* Unit toggle: Credits vs Currency */}
+      {/* Unit toggle: Credits vs Currency (hidden on Photo Gallery) */}
+      {subTab !== "GALLERY" && (
         <div
           role="group"
           aria-label="Chart scale unit"
@@ -218,34 +240,37 @@ export default function EarningsChart({
             <span>{currencySymbol === "₹" ? "Rupees" : "Cash"}</span>
           </button>
         </div>
+      )}
       </div>
 
       {/* Range Selector + Optional Kid Pills */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="group"
-          aria-label="Chart time range"
-          className="inline-flex flex-wrap items-center gap-1 bg-slate-950/70 p-1 rounded-xl border border-white/10"
-        >
-          {RANGE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => {
-                playSound("tap");
-                setLoading(true);
-                setRange(opt.value);
-              }}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap ${
-                range === opt.value
-                  ? "bg-indigo-500 text-white shadow-xs"
-                  : "text-slate-300 hover:bg-white/5"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        {subTab !== "GROWTH" && subTab !== "GALLERY" && (
+          <div
+            role="group"
+            aria-label="Chart time range"
+            className="inline-flex flex-wrap items-center gap-1 bg-slate-950/70 p-1 rounded-xl border border-white/10"
+          >
+            {RANGE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  playSound("tap");
+                  setLoading(true);
+                  setRange(opt.value);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap ${
+                  range === opt.value
+                    ? "bg-indigo-500 text-white shadow-xs"
+                    : "text-slate-300 hover:bg-white/5"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {kids && kids.length > 0 && fixedKidId === undefined && (
           <div className="flex flex-wrap items-center gap-1">
@@ -287,8 +312,8 @@ export default function EarningsChart({
         )}
       </div>
 
-      {/* Compact KPI Strip */}
-      {stats && (
+      {/* Compact KPI Strip (historical analytics sub-tabs) */}
+      {stats && subTab !== "GROWTH" && subTab !== "GALLERY" && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           <div className="rounded-xl bg-slate-950/65 border border-white/10 px-3 py-2">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -415,16 +440,71 @@ export default function EarningsChart({
           }`}
         >
           <Clock className="w-3.5 h-3.5" />
-          Avg Chore Times
+          Avg Times
           {stats && (
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/15 tabular-nums">
               {stats.chore_avg_times.length}
             </span>
           )}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "GROWTH"}
+          onClick={() => {
+            playSound("tap");
+            setSubTab("GROWTH");
+          }}
+          className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap ${
+            subTab === "GROWTH"
+              ? "bg-indigo-500 text-white shadow-xs"
+              : "text-slate-300 hover:bg-white/5"
+          }`}
+        >
+          <Rocket className="w-3.5 h-3.5" />
+          Growth
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "GALLERY"}
+          onClick={() => {
+            playSound("tap");
+            setSubTab("GALLERY");
+          }}
+          className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap ${
+            subTab === "GALLERY"
+              ? "bg-indigo-500 text-white shadow-xs"
+              : "text-slate-300 hover:bg-white/5"
+          }`}
+        >
+          <Images className="w-3.5 h-3.5" />
+          Photos
+        </button>
       </div>
 
-      {subTab === "CHORE_TIMES" ? (
+      {subTab === "GROWTH" ? (
+        <SavingsGrowthCalculator
+          key={String(effectiveKidId)}
+          currencySymbol={currencySymbol}
+          unit={unit}
+          chartType={chartType}
+          setChartType={handleSetChartType}
+          rateCredits={rateCredits}
+          rateMoneyMinor={rateMoneyMinor}
+          startingCredits={stats?.current_balance_credits ?? 0}
+          baselineDailyCredits={stats?.avg_daily_credits ?? 0}
+          investmentEnabled={investmentEnabled}
+          investmentBps={investmentBps}
+          investmentIntervalDays={investmentIntervalDays}
+        />
+      ) : subTab === "GALLERY" ? (
+        <QuestPhotoGallery
+          kidFilter={effectiveKidId}
+          showKidNames={fixedKidId === undefined && effectiveKidId === "ALL"}
+          timezone={timezone}
+        />
+      ) : subTab === "CHORE_TIMES" ? (
         <ChoreAvgTimesPanel
           items={stats?.chore_avg_times ?? []}
           loading={loading && !stats}

@@ -2153,6 +2153,12 @@ export default function KidDashboard() {
               currencySymbol={household.currency_symbol}
               fixedKidId={profile.id}
               title="My Analytics & Earnings"
+              rateCredits={household.rate_credits}
+              rateMoneyMinor={household.rate_money_minor}
+              investmentEnabled={Boolean(household.investment_bonus_enabled)}
+              investmentBps={household.investment_bonus_bps ?? 200}
+              investmentIntervalDays={household.investment_bonus_interval_days ?? 1}
+              timezone={household.timezone}
             />
 
             <section className="rounded-2xl border border-indigo-400/20 bg-slate-900/80 p-3.5 sm:p-5 space-y-3 shadow-lg">
