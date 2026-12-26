@@ -25,6 +25,7 @@ import {
   getUnreadMessageSummary,
   isKidBonusMuted,
   listStreakPausesForHousehold,
+  pruneOldPhotos,
   rollExpiredRecurringReminders,
   toPhotoUrlReferences,
   toPublicProfile,
@@ -79,6 +80,7 @@ export async function GET(req: Request) {
     const [dispatched, overdueDispatched] = await Promise.all([
       dispatchDueRemindersForHousehold(db, household.id),
       dispatchOverdueParentReminders(db, household.id),
+      pruneOldPhotos(db, household.id),
     ]);
 
     let dailyStreakBonus: {

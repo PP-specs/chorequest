@@ -309,6 +309,8 @@ export interface QuestWithProgress extends Quest {
   shared_claimed_by_name: string | null;
   can_complete: boolean;
   blocked_reason: string | null;
+  avg_minutes_of_day?: number | null;
+  avg_time_label?: string | null;
 }
 
 export interface UnreadMessageSummary {

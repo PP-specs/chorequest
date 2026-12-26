@@ -366,7 +366,7 @@ export default function SavingsGrowthCalculator({
                   type="number"
                   min="0"
                   max="100"
-                  step="0.5"
+                  step="0.1"
                   value={previewPercent}
                   onChange={(e) => {
                     setPreviewPercent(e.target.value);

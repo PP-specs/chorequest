@@ -75,7 +75,7 @@ import {
 } from "@/lib/client-types";
 import { compressImageFileToDataUrl } from "@/lib/photo-utils";
 import { playCoinCascade, playSound } from "@/lib/sounds";
-import { getLocalClockHHMM } from "@/lib/time";
+import { getLocalClockHHMM, getLocalMinutesOfDay } from "@/lib/time";
 import { useDeviceProfile } from "@/lib/device";
 import { useAdaptivePoll } from "@/lib/use-adaptive-poll";
 import type {
@@ -87,6 +87,7 @@ import type {
 
 type Tab = "quests" | "stats" | "shop" | "messages" | "purchases";
 type QuestSortOption =
+  | "smart_time"
   | "credits_asc"
   | "credits_desc"
   | "name_asc"
@@ -97,12 +98,18 @@ type QuestStatusFilter = "all" | "todo" | "done";
 const QUEST_SORT_STORAGE_KEY = "chorequest_quest_sort";
 
 const QUEST_SORT_OPTIONS: { value: QuestSortOption; label: string }[] = [
+  { value: "smart_time", label: "Best Time Now" },
   { value: "credits_asc", label: "Credits: Low → High" },
   { value: "credits_desc", label: "Credits: High → Low" },
   { value: "name_asc", label: "Name: A → Z" },
   { value: "instant_first", label: "Instant First" },
   { value: "early_bird_first", label: "Early Bird First" },
 ];
+
+function circularMinuteDistance(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 1440;
+  return Math.min(diff, 1440 - diff);
+}
 
 function getQuestCompletionRank(q: QuestWithProgress): number {
   if (q.can_complete) return 0;
@@ -113,7 +120,8 @@ function getQuestCompletionRank(q: QuestWithProgress): number {
 function sortAndFilterQuests(
   items: QuestWithProgress[],
   sortBy: QuestSortOption,
-  statusFilter: QuestStatusFilter
+  statusFilter: QuestStatusFilter,
+  nowMinutesOfDay: number
 ): QuestWithProgress[] {
   const filtered =
     statusFilter === "todo"
@@ -127,6 +135,29 @@ function sortAndFilterQuests(
     const rankDiff = getQuestCompletionRank(a) - getQuestCompletionRank(b);
     if (rankDiff !== 0) return rankDiff;
 
+    if (sortBy === "smart_time") {
+      const aHasTime =
+        a.avg_minutes_of_day !== null && a.avg_minutes_of_day !== undefined;
+      const bHasTime =
+        b.avg_minutes_of_day !== null && b.avg_minutes_of_day !== undefined;
+      if (aHasTime && bHasTime) {
+        const aDist = circularMinuteDistance(
+          a.avg_minutes_of_day as number,
+          nowMinutesOfDay
+        );
+        const bDist = circularMinuteDistance(
+          b.avg_minutes_of_day as number,
+          nowMinutesOfDay
+        );
+        return (
+          aDist - bDist ||
+          a.credit_reward - b.credit_reward ||
+          a.title.localeCompare(b.title)
+        );
+      }
+      if (aHasTime !== bHasTime) return aHasTime ? -1 : 1;
+      return a.credit_reward - b.credit_reward || a.title.localeCompare(b.title);
+    }
     if (sortBy === "credits_desc") {
       return b.credit_reward - a.credit_reward || a.title.localeCompare(b.title);
     }
@@ -143,7 +174,7 @@ function sortAndFilterQuests(
       const bEb = b.early_bird_bonus > 0 ? 0 : 1;
       return aEb - bEb || b.early_bird_bonus - a.early_bird_bonus || a.credit_reward - b.credit_reward;
     }
-    // Default: lowest to highest credit value
+    // Lowest to highest credit value
     return a.credit_reward - b.credit_reward || a.title.localeCompare(b.title);
   });
 }
@@ -165,7 +196,8 @@ export default function KidDashboard() {
   const [data, setData] = useState<KidDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>("quests");
-  const [questSort, setQuestSort] = useState<QuestSortOption>("credits_asc");
+  const [questSort, setQuestSort] = useState<QuestSortOption>("smart_time");
+  const [goalsExpanded, setGoalsExpanded] = useState(false);
   const [questStatusFilter, setQuestStatusFilter] =
     useState<QuestStatusFilter>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -212,6 +244,7 @@ export default function KidDashboard() {
     try {
       const savedSort = window.localStorage.getItem(QUEST_SORT_STORAGE_KEY);
       if (
+        savedSort === "smart_time" ||
         savedSort === "credits_asc" ||
         savedSort === "credits_desc" ||
         savedSort === "name_asc" ||
@@ -1404,10 +1437,21 @@ export default function KidDashboard() {
     household.rate_money_minor
   );
 
+  const nowMinutesOfDay = getLocalMinutesOfDay(household.timezone);
   const habitsRaw = quests.filter((q) => q.category === "HABIT");
   const choresRaw = quests.filter((q) => q.category === "CHORE");
-  const habits = sortAndFilterQuests(habitsRaw, questSort, questStatusFilter);
-  const chores = sortAndFilterQuests(choresRaw, questSort, questStatusFilter);
+  const habits = sortAndFilterQuests(
+    habitsRaw,
+    questSort,
+    questStatusFilter,
+    nowMinutesOfDay
+  );
+  const chores = sortAndFilterQuests(
+    choresRaw,
+    questSort,
+    questStatusFilter,
+    nowMinutesOfDay
+  );
   const todoQuestCount = quests.filter((q) => q.can_complete).length;
   const doneQuestCount = quests.filter((q) => !q.can_complete).length;
   const dailyQuests = quests.filter((q) => q.cadence === "DAILY");
@@ -1700,10 +1744,20 @@ export default function KidDashboard() {
           }
           allDailyDone={wallet.today_daily_all_done ?? allDailyDone}
           activePause={data.activePause}
+          onGoalClick={() => {
+            setGoalsExpanded(true);
+            requestAnimationFrame(() => {
+              document
+                .getElementById("credit-goals-card")
+                ?.scrollIntoView({ behavior: "smooth", block: "center" });
+            });
+          }}
         />
 
         <CreditGoalsCard
           goals={data.creditGoals || []}
+          expanded={goalsExpanded}
+          onToggleExpand={setGoalsExpanded}
           onRefresh={loadDashboard}
           onSuccess={(text) => setBanner({ type: "success", text })}
           onError={(text) => setBanner({ type: "error", text })}
@@ -3344,6 +3398,15 @@ function QuestSection({
                       {q.scope === "HOUSEHOLD_SHARED" && (
                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
                           Shared Chore
+                        </span>
+                      )}
+                      {q.avg_time_label && (
+                        <span
+                          title="Average time you complete this quest"
+                          className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-300 border border-white/10 inline-flex items-center gap-1 tabular-nums"
+                        >
+                          <Clock className="w-3 h-3 text-slate-400" />
+                          ~{q.avg_time_label}
                         </span>
                       )}
                     </div>

@@ -42,6 +42,7 @@ import {
   logQuestCompletion,
   markThreadAsRead,
   parseEarlyBirdConfig,
+  pruneOldPhotos,
   purchaseReward,
   reviewBonusRequest,
   reviewQuestLog,
@@ -2382,5 +2383,108 @@ describe("ChoreQuest Economy & Escrow", () => {
     // Ensure parent profile unaffected
     const parentAfter = (await getProfileById(db, household.id, parent.id))!;
     expect(parentAfter.color_theme).not.toBe("cyber");
+  });
+
+  it("supports 0.1% investment bonus math, prunes photos older than 5 days, and attaches avg completion time to quests", async () => {
+    // 0.1% = 10 bps
+    expect(computeDailyInvestmentBonus(1000, 10)).toBe(1);
+    expect(computeDailyInvestmentBonus(500, 10)).toBe(1); // 0.5 -> rounded up to 1
+    expect(computeDailyInvestmentBonus(1001, 10)).toBe(2); // 1.001 -> rounded up to 2
+
+    const now = new Date("2026-12-26T12:30:00.000Z"); // 6:00 PM IST
+    const oldTs = "2026-12-20T12:30:00.000Z"; // 6 days ago (should be pruned)
+    const oldSql = "2026-12-20 12:30:00";
+    const freshTs = "2026-12-24T12:30:00.000Z"; // 2 days ago (should be kept)
+    const freshSql = "2026-12-24 12:30:00";
+    const samplePhoto = JSON.stringify(["data:image/jpeg;base64,/9j/4AAQSkZJRg=="]);
+
+    const qTimed = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Evening Walk', '🚶', 'HABIT', 15, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+    const qUntimed = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Water Plants', '🪴', 'HABIT', 10, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+
+    const oldLog = await db.run(
+      `INSERT INTO quest_logs (household_id, quest_id, kid_id, period_key, status, credits_awarded, note, photos_json, logged_at, completed_at)
+       VALUES (?, ?, ?, '2026-12-20', 'CREDITED', 15, 'Old walk note', ?, ?, ?)`,
+      household.id,
+      qTimed.lastInsertRowid,
+      kid1Id,
+      samplePhoto,
+      oldSql,
+      oldTs
+    );
+    const freshLog = await db.run(
+      `INSERT INTO quest_logs (household_id, quest_id, kid_id, period_key, status, credits_awarded, note, photos_json, logged_at, completed_at)
+       VALUES (?, ?, ?, '2026-12-24', 'CREDITED', 15, 'Fresh walk note', ?, ?, ?)`,
+      household.id,
+      qTimed.lastInsertRowid,
+      kid1Id,
+      samplePhoto,
+      freshSql,
+      freshTs
+    );
+
+    const oldMsg = await db.run(
+      `INSERT INTO messages (household_id, channel_type, sender_id, recipient_id, body, photos_json, created_at)
+       VALUES (?, 'GROUP', ?, NULL, 'Old chat photo', ?, ?)`,
+      household.id,
+      kid1Id,
+      samplePhoto,
+      oldSql
+    );
+    const freshMsg = await db.run(
+      `INSERT INTO messages (household_id, channel_type, sender_id, recipient_id, body, photos_json, created_at)
+       VALUES (?, 'GROUP', ?, NULL, 'Fresh chat photo', ?, ?)`,
+      household.id,
+      kid1Id,
+      samplePhoto,
+      freshSql
+    );
+
+    const pruned = await pruneOldPhotos(db, household.id, now, 5);
+    expect(pruned.prunedQuestLogs).toBe(1);
+    expect(pruned.prunedMessages).toBe(1);
+
+    const oldLogAfter = await db.get<{ photos_json: string; note: string; credits_awarded: number }>(
+      "SELECT photos_json, note, credits_awarded FROM quest_logs WHERE id = ?",
+      oldLog.lastInsertRowid
+    );
+    expect(oldLogAfter?.photos_json).toBe("[]");
+    expect(oldLogAfter?.note).toBe("Old walk note");
+    expect(oldLogAfter?.credits_awarded).toBe(15);
+
+    const freshLogAfter = await db.get<{ photos_json: string }>(
+      "SELECT photos_json FROM quest_logs WHERE id = ?",
+      freshLog.lastInsertRowid
+    );
+    expect(freshLogAfter?.photos_json).toBe(samplePhoto);
+
+    const oldMsgAfter = await db.get<{ photos_json: string; body: string }>(
+      "SELECT photos_json, body FROM messages WHERE id = ?",
+      oldMsg.lastInsertRowid
+    );
+    expect(oldMsgAfter?.photos_json).toBe("[]");
+    expect(oldMsgAfter?.body).toBe("Old chat photo");
+
+    const freshMsgAfter = await db.get<{ photos_json: string }>(
+      "SELECT photos_json FROM messages WHERE id = ?",
+      freshMsg.lastInsertRowid
+    );
+    expect(freshMsgAfter?.photos_json).toBe(samplePhoto);
+
+    // Check avg completion time attached by getQuestsForKid
+    const quests = await getQuestsForKid(db, household, kid1Id, now);
+    const timed = quests.find((q) => q.id === Number(qTimed.lastInsertRowid))!;
+    const untimed = quests.find((q) => q.id === Number(qUntimed.lastInsertRowid))!;
+    expect(timed.avg_minutes_of_day).toBe(18 * 60); // 6:00 PM IST
+    expect(timed.avg_time_label).toBe("6:00 PM");
+    expect(untimed.avg_minutes_of_day).toBeNull();
+    expect(untimed.avg_time_label).toBeNull();
   });
 });

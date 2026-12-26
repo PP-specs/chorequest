@@ -2570,7 +2570,7 @@ export default function ParentDashboard() {
                       Percent Increase (%)
                     </label>
                     <div className="flex flex-wrap gap-1 mb-1.5">
-                      {[0.5, 1, 2, 5, 10].map((pct) => (
+                      {[0.1, 0.5, 1, 2, 5, 10].map((pct) => (
                         <button
                           key={pct}
                           type="button"

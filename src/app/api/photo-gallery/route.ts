@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import type { PhotoGalleryItem, QuestLogStatus } from "@/db/types";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
-import { EconomyError, toPhotoUrlReferences } from "@/lib/economy";
+import { EconomyError, pruneOldPhotos, toPhotoUrlReferences } from "@/lib/economy";
 
 const VALID_STATUSES = new Set<QuestLogStatus>([
   "CREDITED",
@@ -19,6 +19,7 @@ export async function GET(req: Request) {
   try {
     const ctx = await requireAuth();
     const db = await getDb();
+    await pruneOldPhotos(db, ctx.household.id);
     const params = new URL(req.url).searchParams;
 
     let kidFilter: number | null = null;

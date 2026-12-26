@@ -216,6 +216,11 @@ export default function QuestPhotoGallery({
         </div>
       </div>
 
+      <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+        <Clock className="w-3 h-3 text-slate-500 shrink-0" />
+        <span>Showing photos from the last 5 days — older photos are automatically deleted.</span>
+      </p>
+
       {/* Content */}
       {error ? (
         <div className="rounded-2xl bg-rose-500/10 border border-rose-400/30 p-5 text-center text-xs text-rose-200">

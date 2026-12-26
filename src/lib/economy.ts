@@ -681,6 +681,34 @@ export async function getQuestsForKid(
     ORDER BY ql.id ASC
   `;
 
+  const historyRows = await db.all<{
+    quest_id: number;
+    completed_at: string | null;
+    logged_at: string;
+  }>(
+    `SELECT quest_id, completed_at, logged_at
+     FROM quest_logs
+     WHERE household_id = ? AND kid_id = ?
+       AND status IN ('CREDITED', 'PENDING_APPROVAL')`,
+    household.id,
+    kidId
+  );
+
+  const historyMinutesByQuest = new Map<number, number[]>();
+  for (const row of historyRows) {
+    const ts = row.completed_at || row.logged_at;
+    const mins = getLocalMinutesOfDay(
+      household.timezone,
+      new Date(parseSqlUtcMs(ts))
+    );
+    const list = historyMinutesByQuest.get(row.quest_id);
+    if (list) {
+      list.push(mins);
+    } else {
+      historyMinutesByQuest.set(row.quest_id, [mins]);
+    }
+  }
+
   return Promise.all(
     quests.map(async (q) => {
       const period_key = getPeriodKey(q.cadence, household.timezone, now);
@@ -739,6 +767,10 @@ export async function getQuestsForKid(
         }
       }
 
+      const avgMins = computeCircularMeanMinutes(
+        historyMinutesByQuest.get(q.id) ?? []
+      );
+
       return {
         ...q,
         period_key,
@@ -748,6 +780,8 @@ export async function getQuestsForKid(
         shared_claimed_by_name: claimedByOther ? claimedByOther.kid_name : null,
         can_complete,
         blocked_reason,
+        avg_minutes_of_day: avgMins,
+        avg_time_label: avgMins !== null ? formatMinutesAsClock12h(avgMins) : null,
       };
     })
   );
@@ -3254,7 +3288,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
-    "st5",
+    "st6",
     household.id,
     household.name,
     household.icon,
@@ -3336,7 +3370,7 @@ export async function getSessionVersionStamp(
   );
 
   const raw = [
-    "st5",
+    "st6",
     household.id,
     household.name,
     household.icon,
@@ -3499,6 +3533,55 @@ export async function deleteStreakPause(
     throw new EconomyError("Pause not found", 404);
   }
   return true;
+}
+
+export const PHOTO_RETENTION_DAYS = 5;
+
+/**
+ * Deletes photo attachments older than `retentionDays` (default 5 days) on
+ * both `quest_logs` and `messages`, setting `photos_json` back to `'[]'` while
+ * preserving completion logs, credits, notes, and chat text intact.
+ */
+export async function pruneOldPhotos(
+  db: DbExecutor,
+  householdId: number,
+  now: Date = new Date(),
+  retentionDays: number = PHOTO_RETENTION_DAYS
+): Promise<{ prunedQuestLogs: number; prunedMessages: number }> {
+  const safeDays = Math.max(1, Math.trunc(retentionDays));
+  const cutoffSql = toSqlUtcDateTime(
+    new Date(now.getTime() - safeDays * 86_400_000)
+  );
+
+  const [questRes, msgRes] = await Promise.all([
+    db.run(
+      `UPDATE quest_logs
+       SET photos_json = '[]'
+       WHERE household_id = ?
+         AND photos_json IS NOT NULL
+         AND photos_json != ''
+         AND photos_json != '[]'
+         AND substr(replace(COALESCE(completed_at, logged_at), 'T', ' '), 1, 19) < ?`,
+      householdId,
+      cutoffSql
+    ),
+    db.run(
+      `UPDATE messages
+       SET photos_json = '[]'
+       WHERE household_id = ?
+         AND photos_json IS NOT NULL
+         AND photos_json != ''
+         AND photos_json != '[]'
+         AND substr(replace(created_at, 'T', ' '), 1, 19) < ?`,
+      householdId,
+      cutoffSql
+    ),
+  ]);
+
+  return {
+    prunedQuestLogs: questRes.rowsAffected ?? 0,
+    prunedMessages: msgRes.rowsAffected ?? 0,
+  };
 }
 
 export const PARENT_REVIEW_OVERDUE_HOURS = 5;
