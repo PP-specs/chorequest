@@ -1894,7 +1894,7 @@ export default function KidDashboard() {
                   playSound("tap");
                   setTab("quests");
                 }}
-                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap ${
                   tab === "quests"
                     ? "bg-indigo-500 text-white shadow-sm"
                     : "text-slate-300 hover:bg-white/5"
@@ -1908,7 +1908,7 @@ export default function KidDashboard() {
                   playSound("tap");
                   setTab("stats");
                 }}
-                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap ${
                   tab === "stats"
                     ? "bg-indigo-500 text-white shadow-sm"
                     : "text-slate-300 hover:bg-white/5"
@@ -1922,7 +1922,7 @@ export default function KidDashboard() {
                   playSound("tap");
                   setTab("shop");
                 }}
-                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap ${
                   tab === "shop"
                     ? "bg-indigo-500 text-white shadow-sm"
                     : "text-slate-300 hover:bg-white/5"
@@ -1936,7 +1936,7 @@ export default function KidDashboard() {
                   playSound("tap");
                   setTab("messages");
                 }}
-                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap ${
                   tab === "messages"
                     ? "bg-indigo-500 text-white shadow-sm"
                     : "text-slate-300 hover:bg-white/5"
@@ -1958,7 +1958,7 @@ export default function KidDashboard() {
                   playSound("tap");
                   setTab("purchases");
                 }}
-                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap ${
                   tab === "purchases"
                     ? "bg-indigo-500 text-white shadow-sm"
                     : "text-slate-300 hover:bg-white/5"
@@ -2007,7 +2007,7 @@ export default function KidDashboard() {
                 isPhone
                   ? "min-h-[46px] flex-col gap-0.5 px-1.5 py-1.5 text-[10px]"
                   : "min-h-[40px] px-3 py-2 text-xs gap-1.5"
-              } rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white font-bold shadow-xs transition flex items-center justify-center`}
+              } rounded-2xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/35 text-indigo-100 font-bold shadow-xs transition flex items-center justify-center`}
             >
               <Gift className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
@@ -2235,7 +2235,7 @@ export default function KidDashboard() {
                 <div className="rounded-2xl bg-slate-950/65 p-3 border border-white/10">
                   <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
                     <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    In Escrow
+                    Held for Rewards
                   </div>
                   <div className="text-xl sm:text-2xl font-extrabold mt-1 tabular-nums text-white">
                     {wallet.escrow_credits}
@@ -2245,13 +2245,22 @@ export default function KidDashboard() {
                 <div className="rounded-2xl bg-slate-950/65 p-3 border border-white/10">
                   <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                    Completed Today
+                    Approved Today
                   </div>
                   <div className="text-xl sm:text-2xl font-extrabold mt-1 tabular-nums text-white">
-                    {quests
-                      .filter((q) => q.cadence === "DAILY")
-                      .reduce((sum, q) => sum + q.completed_count, 0)}
+                    {wallet.today_completed_count ??
+                      dailyQuests.reduce((sum, q) => sum + q.completed_count, 0)}
                   </div>
+                  {(wallet.today_pending_count ??
+                    dailyQuests.reduce((sum, q) => sum + q.pending_count, 0)) >
+                    0 && (
+                    <div className="text-[10px] font-semibold text-amber-300 mt-0.5 tabular-nums">
+                      +
+                      {wallet.today_pending_count ??
+                        dailyQuests.reduce((sum, q) => sum + q.pending_count, 0)}{" "}
+                      pending approval
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-2xl bg-slate-950/65 p-3 border border-white/10">
@@ -2287,33 +2296,11 @@ export default function KidDashboard() {
                 </span>
               </div>
             )}
-            <div className="rounded-3xl border border-indigo-400/25 bg-indigo-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
-                  <Gift className="w-4 h-4 text-indigo-300" />
-                  Wish something else was in the shop?
-                </h2>
-                <p className="text-xs text-slate-300 mt-0.5">
-                  Send a reward idea to your parent so they can set its credit price!
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRewardReqOpen(true)}
-                className="px-4 py-2.5 rounded-2xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold shadow-sm transition shrink-0 flex items-center justify-center gap-1.5"
-              >
-                <Gift className="w-3.5 h-3.5" />
-                Request New Reward
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 items-start gap-4">
               {rewards.map((reward, rIdx) => {
               const isCash = reward.type === "CASH_OUT";
               const minCash = household.min_cashout_credits || 100;
-              const rawCash =
-                cashCreditsMap[reward.id] ??
-                String(Math.max(reward.credit_cost, minCash));
+              const rawCash = cashCreditsMap[reward.id] ?? String(minCash);
               const parsedCash = Number(rawCash);
               const chosenCredits = isCash ? parsedCash : reward.credit_cost;
               const cashValid =
@@ -2341,11 +2328,18 @@ export default function KidDashboard() {
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-4xl">{reward.icon}</span>
-                      {reward.stock !== null && (
-                        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white/10 text-slate-300">
-                          {reward.stock} left
-                        </span>
-                      )}
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        {!isCash && (
+                          <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30 tabular-nums">
+                            {reward.credit_cost} cr
+                          </span>
+                        )}
+                        {reward.stock !== null && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
+                            {reward.stock} left
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <h3 className="text-lg font-bold text-white">
                       {reward.title}
@@ -2390,7 +2384,7 @@ export default function KidDashboard() {
                   <button
                     onClick={() => handleBuyReward(reward)}
                     disabled={!canAfford || busyId === `buy-${reward.id}`}
-                    className={`w-full py-3 px-4 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 active:scale-[0.98] ${
+                    className={`w-full py-3 px-4 rounded-2xl font-bold text-sm transition flex items-center justify-center gap-2 active:scale-[0.98] tabular-nums ${
                       canAfford
                         ? "bg-indigo-500 hover:bg-indigo-400 text-white shadow-sm"
                         : "bg-slate-800/90 text-slate-300/80 cursor-not-allowed border border-white/10"
@@ -2401,8 +2395,8 @@ export default function KidDashboard() {
                       : !cashValid
                         ? `Minimum ${minCash} credits`
                         : canAfford
-                          ? `Buy for ${chosenCredits} Credits`
-                          : `Need ${Math.max(0, chosenCredits - wallet.available_credits)} more credits`}
+                          ? `Buy for ${chosenCredits} cr`
+                          : `${chosenCredits} cr · Need ${Math.max(0, chosenCredits - wallet.available_credits)} more`}
                   </button>
                 </div>
               );
@@ -2425,7 +2419,7 @@ export default function KidDashboard() {
 
         {/* Tab 4: History */}
         {tab === "purchases" && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 animate-fade-slide-up">
+          <div className="grid grid-cols-1 lg:grid-cols-2 items-start gap-6 animate-fade-slide-up">
             <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
               <h3 className="font-bold text-white">All Purchases</h3>
               {redemptions.length === 0 ? (
@@ -2456,6 +2450,11 @@ export default function KidDashboard() {
                             {r.cash_value_snapshot !== null &&
                               ` (${formatMoney(r.cash_value_snapshot, household.currency_symbol)})`}
                           </div>
+                          {r.created_at && (
+                            <div className="text-[11px] text-slate-500 tabular-nums">
+                              {formatCompletedDateTime(r.created_at, household.timezone)}
+                            </div>
+                          )}
                         </div>
                       </div>
                       <StatusBadge status={r.status} />
@@ -2471,7 +2470,7 @@ export default function KidDashboard() {
               </h3>
               {questRequests.length === 0 ? (
                 <p className="text-sm text-slate-400">
-                  No suggested quests yet. Tap &ldquo;Suggest Habit / Chore&rdquo; to pitch one!
+                  No suggested quests yet. Tap &ldquo;Suggest Quest&rdquo; to pitch one!
                 </p>
               ) : (
                 <div className="space-y-2.5">
@@ -2485,21 +2484,26 @@ export default function KidDashboard() {
                           {qr.icon} {qr.title}
                         </span>
                         {qr.status === "APPROVED" && (
-                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full">
+                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full shrink-0">
                             Added!
                           </span>
                         )}
                         {qr.status === "PENDING" && (
-                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full">
+                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full shrink-0">
                             Parent Setting Price
                           </span>
                         )}
                         {qr.status === "REJECTED" && (
-                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full">
+                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full shrink-0">
                             Declined
                           </span>
                         )}
                       </div>
+                      {qr.created_at && (
+                        <div className="text-[11px] text-slate-500 tabular-nums">
+                          {formatCompletedDateTime(qr.created_at, household.timezone)}
+                        </div>
+                      )}
                       {qr.parent_note && (
                         <p className="text-xs text-slate-400">
                           Parent note: {qr.parent_note}
@@ -2531,17 +2535,17 @@ export default function KidDashboard() {
                           {rr.icon} {rr.title}
                         </span>
                         {rr.status === "APPROVED" && (
-                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full">
+                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full shrink-0">
                             Added to Shop!
                           </span>
                         )}
                         {rr.status === "PENDING" && (
-                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full">
+                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full shrink-0">
                             Parent Reviewing
                           </span>
                         )}
                         {rr.status === "REJECTED" && (
-                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full">
+                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full shrink-0">
                             Declined
                           </span>
                         )}
@@ -2549,6 +2553,11 @@ export default function KidDashboard() {
                       {rr.suggested_credits && (
                         <div className="text-xs text-slate-400">
                           Suggested price: {rr.suggested_credits} credits
+                        </div>
+                      )}
+                      {rr.created_at && (
+                        <div className="text-[11px] text-slate-500 tabular-nums">
+                          {formatCompletedDateTime(rr.created_at, household.timezone)}
                         </div>
                       )}
                       {rr.parent_note && (
@@ -2580,21 +2589,26 @@ export default function KidDashboard() {
                           {b.title}
                         </span>
                         {b.status === "APPROVED" && (
-                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full">
-                            +{b.approved_credits}
+                          <span className="text-xs font-bold text-emerald-300 bg-emerald-500/20 px-2.5 py-0.5 rounded-full shrink-0 tabular-nums">
+                            Approved +{b.approved_credits}
                           </span>
                         )}
                         {b.status === "PENDING" && (
-                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full">
-                            Asked +{b.requested_credits}
+                          <span className="text-xs font-bold text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full shrink-0 tabular-nums">
+                            Pending +{b.requested_credits}
                           </span>
                         )}
                         {b.status === "REJECTED" && (
-                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full">
+                          <span className="text-xs font-bold text-rose-300 bg-rose-500/20 px-2.5 py-0.5 rounded-full shrink-0">
                             Declined
                           </span>
                         )}
                       </div>
+                      {b.created_at && (
+                        <div className="text-[11px] text-slate-500 tabular-nums">
+                          {formatCompletedDateTime(b.created_at, household.timezone)}
+                        </div>
+                      )}
                       {b.parent_note && (
                         <p className="text-xs text-slate-400">
                           Parent note: {b.parent_note}
@@ -2606,7 +2620,7 @@ export default function KidDashboard() {
               )}
             </div>
 
-            <div className="bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
+            <div className="lg:col-span-2 bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-5 space-y-4">
               <h3 className="font-bold text-white">Recent Quest Log</h3>
               {recentLogs.length === 0 ? (
                 <p className="text-sm text-slate-400">No quests logged yet.</p>
@@ -2614,6 +2628,7 @@ export default function KidDashboard() {
                 <div className="space-y-2.5">
                   {recentLogs.slice(0, 12).map((l) => {
                     const logPhotos = parseQuestPhotos(l.photos_json);
+                    const isDatePeriod = /^\d{4}-\d{2}-\d{2}$/.test(l.period_key);
                     return (
                       <div
                         key={l.id}
@@ -2626,8 +2641,12 @@ export default function KidDashboard() {
                               {l.quest_title}
                             </div>
                             <div className="text-xs text-slate-400 flex flex-wrap items-center gap-x-2">
-                              <span>{l.period_key}</span>
-                              <span>•</span>
+                              {!isDatePeriod && (
+                                <>
+                                  <span>{l.period_key}</span>
+                                  <span>•</span>
+                                </>
+                              )}
                               <span>
                                 Completed{" "}
                                 {formatCompletedDateTime(
@@ -3277,7 +3296,7 @@ export default function KidDashboard() {
                   playSound("tap");
                   setTab(id);
                 }}
-                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] font-bold transition ${
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] font-bold ${
                   active
                     ? "bg-indigo-500/25 text-indigo-200 border border-indigo-400/35"
                     : "text-slate-400 hover:text-slate-200"
@@ -3317,6 +3336,8 @@ function QuestSection({
   onComplete: (q: QuestWithProgress) => void;
   emptyText?: string;
 }) {
+  const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
+
   return (
     <section className="space-y-3">
       <div>
@@ -3336,13 +3357,15 @@ function QuestSection({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 items-start gap-4">
           {quests.map((q, qIdx) => {
             const totalUsed = q.completed_count + q.pending_count;
             const progressPct = Math.min(
               100,
               Math.round((totalUsed / Math.max(1, q.max_per_period)) * 100)
             );
+            const isDescLong = Boolean(q.description && q.description.length > 90);
+            const isDescExpanded = Boolean(expandedIds[q.id]);
             return (
               <div
                 key={q.id}
@@ -3355,55 +3378,76 @@ function QuestSection({
                       : "bg-slate-950/65 border-white/5 opacity-65"
                 }`}
               >
-                <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                  <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 border border-indigo-400/20 flex items-center justify-center text-2xl shrink-0">
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div className="w-11 h-11 rounded-2xl bg-indigo-500/15 border border-indigo-400/20 flex items-center justify-center text-2xl shrink-0">
                     {q.icon}
                   </div>
                   <div className="min-w-0 space-y-1 flex-1">
                     <div
-                      className={`font-bold ${
+                      className={`font-bold leading-snug ${
                         q.can_complete ? "text-white" : "text-slate-300"
                       }`}
                     >
                       {q.title}
                     </div>
                     {q.description && (
-                      <p className="text-xs text-slate-400 line-clamp-2">
-                        {q.description}
-                      </p>
+                      <div className="space-y-0.5">
+                        <p
+                          className={`text-xs text-slate-400 ${
+                            isDescExpanded ? "" : "line-clamp-2"
+                          }`}
+                        >
+                          {q.description}
+                        </p>
+                        {isDescLong && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSound("tap");
+                              setExpandedIds((prev) => ({
+                                ...prev,
+                                [q.id]: !prev[q.id],
+                              }));
+                            }}
+                            className="text-[10.5px] font-semibold text-indigo-300 hover:text-indigo-200"
+                          >
+                            {isDescExpanded ? "Show less" : "Show more"}
+                          </button>
+                        )}
+                      </div>
                     )}
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/25">
-                        +{q.credit_reward} Credits
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/25 whitespace-nowrap">
+                        +{q.credit_reward} cr
                       </span>
                       {q.early_bird_cutoff && q.early_bird_bonus > 0 && (
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/30 inline-flex items-center gap-1">
+                        <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-400/30 inline-flex items-center gap-1 whitespace-nowrap">
                           <Sunrise className="w-3 h-3 text-amber-300" />
-                          +{q.early_bird_bonus} Early Bird (by {q.early_bird_cutoff})
+                          +{q.early_bird_bonus} by {q.early_bird_cutoff}
                         </span>
                       )}
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
+                      <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-slate-300 whitespace-nowrap">
                         {totalUsed}/{q.max_per_period} {q.cadence.toLowerCase()}
                       </span>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 inline-flex items-center gap-1">
+                      <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 inline-flex items-center gap-1 whitespace-nowrap">
                         {q.verification_mode === "AUTO_TRUST" ? (
                           "Instant"
                         ) : (
                           <>
                             <Camera className="w-3 h-3" />
-                            Photo Check-In
+                            Photo
                           </>
                         )}
                       </span>
                       {q.scope === "HOUSEHOLD_SHARED" && (
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
-                          Shared Chore
+                        <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 whitespace-nowrap">
+                          Shared
                         </span>
                       )}
                       {q.avg_time_label && (
                         <span
                           title="Average time you complete this quest"
-                          className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-300 border border-white/10 inline-flex items-center gap-1 tabular-nums"
+                          className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-300 border border-white/10 inline-flex items-center gap-1 tabular-nums whitespace-nowrap"
                         >
                           <Clock className="w-3 h-3 text-slate-400" />
                           ~{q.avg_time_label}
@@ -3423,26 +3467,26 @@ function QuestSection({
                   </div>
                 </div>
 
-                <div className="shrink-0">
+                <div className="shrink-0 min-w-[84px] flex flex-col items-end justify-center">
                   {q.can_complete ? (
                     <button
                       onClick={() => onComplete(q)}
                       disabled={busyId === `quest-${q.id}`}
-                      className="ui-press min-h-[44px] px-3.5 sm:px-4 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-bold shadow-xs flex items-center gap-1.5"
+                      className="ui-press min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-bold shadow-xs flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       {busyId === `quest-${q.id}`
                         ? "..."
                         : q.verification_mode === "PARENT_APPROVAL"
                           ? "Check In"
-                          : "Done!"}
+                          : "Complete"}
                     </button>
                   ) : (
-                    <div className="text-right text-xs font-semibold text-slate-300 max-w-[115px]">
+                    <div className="text-right text-xs font-semibold text-slate-300 max-w-[110px] leading-snug">
                       {q.pending_count > 0 && (
                         <Clock className="w-4 h-4 text-amber-400 ml-auto mb-0.5" />
                       )}
-                      {q.blocked_reason || "Done"}
+                      {q.blocked_reason || "Completed"}
                     </div>
                   )}
                 </div>

@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from "react";
 import {
-  ArrowLeftRight,
   BarChart3,
   Clock,
   Coins,
@@ -22,6 +21,7 @@ import type {
   StatsRange,
 } from "@/db/types";
 import { formatMoney } from "@/lib/client-types";
+import { niceChartMax } from "@/lib/growth";
 import { playSound } from "@/lib/sounds";
 
 const RANGE_OPTIONS: { value: StatsRange; label: string }[] = [
@@ -160,7 +160,7 @@ export default function EarningsChart({
   };
 
   const maxRaw = Math.max(0, ...buckets.map(getVal));
-  const chartMax = maxRaw <= 0 ? (unit === "MONEY" ? 10 : 10) : maxRaw;
+  const chartMax = maxRaw <= 0 ? 10 : niceChartMax(maxRaw);
 
   const formatVal = (val: number) => {
     if (unit === "MONEY") {
@@ -331,23 +331,9 @@ export default function EarningsChart({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              playSound("tap");
-              setUnit((prev) => (prev === "CREDITS" ? "MONEY" : "CREDITS"));
-            }}
-            title={`Switch average per day between credits and ${currencySymbol === "₹" ? "rupees" : "cash"}`}
-            className="text-left rounded-xl bg-slate-950/65 hover:bg-slate-900/90 border border-indigo-400/25 px-3 py-2 transition group"
-          >
-            <div className="flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              <span className="truncate">
-                Avg {unit === "MONEY" ? (currencySymbol === "₹" ? "₹" : currencySymbol) : "Cr"} / Day
-              </span>
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/5 group-hover:bg-white/10 text-[9px] font-bold text-indigo-300 shrink-0">
-                <ArrowLeftRight className="w-2.5 h-2.5" />
-                {unit === "MONEY" ? "cr" : currencySymbol}
-              </span>
+          <div className="rounded-xl bg-slate-950/65 border border-white/10 px-3 py-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">
+              Avg {unit === "MONEY" ? (currencySymbol === "₹" ? "₹" : currencySymbol) : "Cr"} / Day
             </div>
             <div className="text-base sm:text-lg font-extrabold text-emerald-300 tabular-nums">
               {unit === "MONEY"
@@ -355,9 +341,11 @@ export default function EarningsChart({
                 : `${stats.avg_daily_credits} cr/d`}
             </div>
             <div className="text-[10px] text-slate-400 tabular-nums">
-              Tap to show {unit === "MONEY" ? "credits" : currencySymbol === "₹" ? "rupees" : "cash"}
+              {unit === "MONEY"
+                ? `${stats.avg_daily_credits} cr/d`
+                : `${formatMoney(stats.avg_daily_money_minor, currencySymbol)}/d`}
             </div>
-          </button>
+          </div>
 
           <div className="rounded-xl bg-slate-950/65 border border-white/10 px-3 py-2">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">

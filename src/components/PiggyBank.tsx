@@ -2217,20 +2217,20 @@ export default function PiggyBank({
             : `${isPhone ? "Tap" : "Click"} to shake 3D Piggy Bank`
         }
         aria-label={
-          isVault
-            ? `3D Bank Vault storing ${credits} infinite credits. ${isPhone ? "Tap" : "Click"} to ${vaultOpen ? "close" : "open"}.`
-            : `3D Glass Piggy Bank holding ${credits} gleaming yellow credits. ${isPhone ? "Tap" : "Click"} to shake.`
+          webglFailed
+            ? isVault
+              ? `Bank Vault storing ${credits} credits. ${isPhone ? "Tap" : "Click"} to ${vaultOpen ? "close" : "open"}.`
+              : `Piggy Bank holding ${credits} credits. ${isPhone ? "Tap" : "Click"} to shake.`
+            : isVault
+              ? `3D Bank Vault storing ${credits} credits. ${isPhone ? "Tap" : "Click"} to ${vaultOpen ? "close" : "open"}.`
+              : `3D Glass Piggy Bank holding ${credits} credits. ${isPhone ? "Tap" : "Click"} to shake.`
         }
         className="relative cursor-pointer touch-pan-y bg-transparent border-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-3xl"
       >
         {webglFailed ? (
-          <div
-            className={`${
-              isPhone ? "w-40 h-32 xs:w-44 xs:h-36" : "w-48 h-40 sm:w-60 sm:h-48"
-            } flex flex-col items-center justify-center gap-2 text-yellow-300`}
-          >
-            <span className="text-5xl">{isVault ? "🏦" : "🐷"}</span>
-            <span className="text-xs font-bold">{credits} Credits</span>
+          <div className="px-4 py-3 flex flex-col items-center justify-center gap-1 text-yellow-300">
+            <span className="text-5xl leading-none">{isVault ? "🏦" : "🐷"}</span>
+            <span className="text-[11px] font-bold">{credits} Credits</span>
           </div>
         ) : (
           <div

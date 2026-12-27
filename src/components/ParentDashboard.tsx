@@ -4138,7 +4138,7 @@ function TabBtn({
         playSound("tap");
         onClick();
       }}
-      className={`ui-press px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap ${
+      className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap active:scale-[0.97] ${
         active
           ? "bg-indigo-500 text-white shadow-sm"
           : "text-slate-300 hover:bg-white/5"

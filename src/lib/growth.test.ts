@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeProjectedInvestmentBonus,
   estimateGoalEtaAtPace,
+  niceChartMax,
   simulateSavingsGrowth,
 } from "@/lib/growth";
 
@@ -173,5 +174,13 @@ describe("Savings Growth Projection Engine", () => {
     expect(faster.etaDays).toBe(4);
     expect(faster.daysSaved).toBe(6);
     expect(faster.etaStatus).toBe("ON_TRACK");
+  });
+
+  it("rounds chart Y-axis ceilings to clean numbers", () => {
+    expect(niceChartMax(0)).toBe(10);
+    expect(niceChartMax(295)).toBe(300);
+    expect(niceChartMax(148)).toBe(150);
+    expect(niceChartMax(7)).toBe(8);
+    expect(niceChartMax(1050)).toBe(1200);
   });
 });

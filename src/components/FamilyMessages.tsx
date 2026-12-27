@@ -5,7 +5,6 @@ import {
   Camera,
   Home,
   ImagePlus,
-  MessageCircle,
   Send,
   Trash2,
 } from "lucide-react";
@@ -16,7 +15,11 @@ import { compressImageFileToDataUrl } from "@/lib/photo-utils";
 import { playSound } from "@/lib/sounds";
 import { useAdaptivePoll } from "@/lib/use-adaptive-poll";
 import type { PublicProfile, UnreadMessageSummary } from "@/db/types";
-import { parseQuestPhotos, type ThreadMessage } from "@/lib/client-types";
+import {
+  formatShortTime,
+  parseQuestPhotos,
+  type ThreadMessage,
+} from "@/lib/client-types";
 
 const CHAT_REACTION_OPTIONS = ["❤️", "👍", "🎉", "🌟", "😂", "👏"] as const;
 
@@ -478,14 +481,19 @@ export default function FamilyMessages({
               </div>
               <div className="text-[11px] text-slate-400 truncate">
                 {channelType === "GROUP"
-                  ? "Hold any message to react"
+                  ? isPhone
+                    ? "Hold any message to react"
+                    : "Hold or right-click to react"
                   : activePeer?.role === "PARENT"
-                    ? "Private 1-on-1 · Hold message to react"
-                    : "Private chat · Hold message to react"}
+                    ? isPhone
+                      ? "Private 1-on-1 · Hold to react"
+                      : "Private 1-on-1 · Hold or right-click to react"
+                    : isPhone
+                      ? "Private chat · Hold to react"
+                      : "Private chat · Hold or right-click to react"}
               </div>
             </div>
           </div>
-          <MessageCircle className="w-4 h-4 text-slate-400 shrink-0" />
         </div>
 
         {error && (
@@ -579,7 +587,13 @@ export default function FamilyMessages({
                           } ${isGroupedBottom ? "rounded-bl-md" : "rounded-bl-sm"}`
                     }`}
                   >
-                    {m.body && <div>{m.body}</div>}
+                    {m.body?.trim() ? (
+                      <div>{m.body}</div>
+                    ) : msgPhotos.length === 0 ? (
+                      <div className="text-xs italic opacity-75">
+                        📷 Photo removed (5-day limit)
+                      </div>
+                    ) : null}
                     {msgPhotos.length > 0 && (
                       <PhotoAttachments
                         photos={msgPhotos}
@@ -590,6 +604,15 @@ export default function FamilyMessages({
                         }
                         compact
                       />
+                    )}
+                    {m.created_at && (
+                      <div
+                        className={`mt-1 text-[10px] leading-none tabular-nums ${
+                          mine ? "text-white/65 text-right" : "text-slate-400 text-left"
+                        }`}
+                      >
+                        {formatShortTime(m.created_at)}
+                      </div>
                     )}
                   </div>
 

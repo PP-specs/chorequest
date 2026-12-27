@@ -347,7 +347,7 @@ export default function NotificationManager({
 
       {/* Only offer Main Device setup button when this profile is not yet main */}
       {!isThisMain && canSetMain && onSetMainDevice && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex justify-end">
           <button
             type="button"
             disabled={settingMain}
@@ -359,12 +359,12 @@ export default function NotificationManager({
                 setSettingMain(false);
               }
             }}
-            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-3 py-1.5 rounded-full transition"
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 hover:text-amber-200 bg-slate-900/60 hover:bg-amber-400/15 border border-white/10 hover:border-amber-400/30 px-2.5 py-1 rounded-full transition-colors"
           >
-            <Star className="w-3.5 h-3.5 text-amber-300" />
+            <Star className="w-3 h-3 text-amber-300" />
             {settingMain
               ? "Saving..."
-              : `Make ${profileName || "this"} Main Account on This Device`}
+              : `Pin ${profileName || "account"} as main on this device`}
           </button>
         </div>
       )}

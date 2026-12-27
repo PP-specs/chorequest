@@ -54,7 +54,11 @@ export function getStreakVisualState(input: {
     return {
       tone: "RED",
       doneTodayCount,
-      label: input.allDailyDone ? "All done today!" : `${doneTodayCount} done today`,
+      label: input.allDailyDone
+        ? "All done today!"
+        : pending > 0
+          ? `${completed} done · ${pending} pending`
+          : `${completed} done today`,
       pillClass:
         "bg-rose-500/20 text-rose-200 border-rose-400/40",
       cardClass:
@@ -72,7 +76,9 @@ export function getStreakVisualState(input: {
     label:
       completed === 0 && pending > 0
         ? `${pending} pending today`
-        : `${doneTodayCount} done today`,
+        : pending > 0
+          ? `${completed} done · ${pending} pending`
+          : `${completed} done today`,
     pillClass:
       "bg-amber-400/20 text-amber-200 border-amber-400/40",
     cardClass:

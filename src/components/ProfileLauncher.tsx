@@ -807,7 +807,7 @@ export default function ProfileLauncher() {
               <button
                 type="submit"
                 disabled={submitting || !joinCode.trim()}
-                className="w-full py-3.5 px-6 rounded-2xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-semibold shadow-lg shadow-indigo-500/25 transition flex items-center justify-center gap-2"
+                className="w-full py-3.5 px-6 rounded-2xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold shadow-lg shadow-indigo-500/30 transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >
                 <LogIn className="w-5 h-5" />
                 {submitting ? "Connecting..." : "Log In to Existing Family"}
@@ -1423,32 +1423,18 @@ export default function ProfileLauncher() {
         )}
 
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+          <div className="space-y-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
               Kids
             </h2>
-            <button
-              type="button"
-              onClick={() => {
-                setAddModalOpen(true);
-                setAddGatePin("");
-                setAddPinVerified(false);
-                setAddError(null);
-              }}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900/80 hover:bg-indigo-500/20 border border-white/15 hover:border-indigo-400/40 text-xs font-bold text-indigo-300 shadow-sm transition"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              {isPhone ? "Add Profile (PIN)" : "Add New Profile (Family PIN)"}
-            </button>
-          </div>
 
-          <div
-            className={
-              isPhone
-                ? "grid grid-cols-2 gap-3"
-                : "grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-4"
-            }
-          >
+            <div
+              className={
+                isPhone
+                  ? "grid grid-cols-2 gap-3"
+                  : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"
+              }
+            >
             {kidProfiles.map((kid, idx) => {
               const isMain = primaryProfile?.id === kid.id;
               const devicePref = readDeviceThemePreference();
@@ -1521,6 +1507,7 @@ export default function ProfileLauncher() {
               );
             })}
           </div>
+          </div>
 
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 px-1">
@@ -1530,7 +1517,7 @@ export default function ProfileLauncher() {
               className={
                 isPhone
                   ? "grid grid-cols-2 gap-3"
-                  : "grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-4"
+                  : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"
               }
             >
               {parentProfiles.map((parent, idx) => {
@@ -1606,6 +1593,22 @@ export default function ProfileLauncher() {
                 );
               })}
             </div>
+          </div>
+
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAddModalOpen(true);
+                setAddGatePin("");
+                setAddPinVerified(false);
+                setAddError(null);
+              }}
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900/80 hover:bg-indigo-500/20 border border-white/15 hover:border-indigo-400/40 text-xs font-bold text-indigo-200 shadow-sm transition"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              {isPhone ? "Add Profile (PIN)" : "Add New Profile (Family PIN)"}
+            </button>
           </div>
         </div>
 

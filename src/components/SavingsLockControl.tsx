@@ -153,7 +153,7 @@ export default function SavingsLockControl({
               <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-950/80 text-amber-300">
                 {unlockTaps > 0
                   ? `${unlockTaps}/${REQUIRED_UNLOCK_TAPS}`
-                  : "Tap 5×"}
+                  : "Tap 5× to unlock"}
               </span>
             </button>
           ) : (

@@ -1,5 +1,29 @@
 import { creditsToMoneyMinor } from "@/lib/currency";
 
+/**
+ * Returns a clean, rounded chart ceiling where both `max` and `max / 2` land
+ * on readable numbers (e.g. `295 -> 300`, giving ticks `0, 150, 300`).
+ */
+export function niceChartMax(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 10;
+  if (raw <= 10) return Math.ceil(raw / 2) * 2;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+  const normalized = raw / magnitude;
+  let niceFactor: number;
+  if (normalized <= 1) niceFactor = 1;
+  else if (normalized <= 1.2) niceFactor = 1.2;
+  else if (normalized <= 1.5) niceFactor = 1.5;
+  else if (normalized <= 2) niceFactor = 2;
+  else if (normalized <= 2.5) niceFactor = 2.5;
+  else if (normalized <= 3) niceFactor = 3;
+  else if (normalized <= 4) niceFactor = 4;
+  else if (normalized <= 5) niceFactor = 5;
+  else if (normalized <= 6) niceFactor = 6;
+  else if (normalized <= 8) niceFactor = 8;
+  else niceFactor = 10;
+  return niceFactor * magnitude;
+}
+
 export type GrowthHorizon = "WEEK" | "MONTH" | "YEAR" | "CUSTOM";
 
 export interface GrowthSimulationInput {

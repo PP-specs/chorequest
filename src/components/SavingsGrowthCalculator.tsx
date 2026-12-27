@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { formatMoney } from "@/lib/client-types";
 import {
+  niceChartMax,
   simulateSavingsGrowth,
   type GrowthBucket,
   type GrowthHorizon,
@@ -144,7 +145,7 @@ export default function SavingsGrowthCalculator({
     0,
     ...result.buckets.map((b) => Math.max(getProjVal(b), getBaseVal(b)))
   );
-  const chartMax = maxRaw <= 0 ? 10 : maxRaw;
+  const chartMax = maxRaw <= 0 ? 10 : niceChartMax(maxRaw);
 
   const formatVal = (val: number) => {
     if (unit === "MONEY") {

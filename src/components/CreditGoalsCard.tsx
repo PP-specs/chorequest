@@ -51,6 +51,13 @@ function formatPeriodBadge(g: KidCreditGoalWithProgress): string {
   return `${g.window_start_day} → ${g.window_end_day}`;
 }
 
+function formatGoalBasis(g: KidCreditGoalWithProgress): string {
+  if (g.period_type === "DAILY") return "today";
+  if (g.period_type === "WEEKLY") return "this week";
+  if (g.period_type === "MONTHLY") return "this month";
+  return "in date range";
+}
+
 interface CreditGoalsCardProps {
   goals: KidCreditGoalWithProgress[];
   onRefresh: () => Promise<void> | void;
@@ -281,7 +288,8 @@ export default function CreditGoalsCard({
                       <strong className="text-amber-300">
                         {g.earned_credits}
                       </strong>{" "}
-                      / {g.target_credits} credits
+                      / {g.target_credits} credits{" "}
+                      <span className="text-slate-400">({formatGoalBasis(g)})</span>
                       {!g.is_completed && (
                         <span className="text-slate-400">
                           {" "}

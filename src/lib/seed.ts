@@ -92,7 +92,7 @@ export const STARTER_REWARDS = [
   },
   {
     title: "Pick Dinner / Special Treat",
-    description: "Choose tonight's dessert or favorite snack.",
+    description: "Choose tonight's dessert or favourite snack.",
     icon: "🍕",
     type: "ITEM_OR_PRIVILEGE" as const,
     credit_cost: 120,

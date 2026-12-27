@@ -196,6 +196,29 @@ export function formatCompletedDateTime(
   }
 }
 
+export function formatShortTime(
+  rawTimestamp: string | null | undefined,
+  timeZone?: string
+): string {
+  if (!rawTimestamp) return "";
+  const normalized =
+    rawTimestamp.includes("T") || rawTimestamp.endsWith("Z")
+      ? rawTimestamp
+      : `${rawTimestamp.replace(" ", "T")}Z`;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: timeZone || undefined,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }).format(d);
+  } catch {
+    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+}
+
 export function previewCashMinor(
   credits: number,
   rateCredits: number,
