@@ -968,18 +968,46 @@ function ChoreAvgTimesPanel({
       ) : (
         <div className="space-y-2">
           {filtered.map((q) => {
-            const hasData = q.sample_count > 0 && q.avg_minutes_of_day !== null;
-            const avgPct = hasData
-              ? Math.max(0, Math.min(100, (q.avg_minutes_of_day! / 1440) * 100))
-              : 0;
-            const startPct =
-              hasData && q.earliest_minutes !== null
-                ? Math.max(0, Math.min(100, (q.earliest_minutes / 1440) * 100))
-                : 0;
-            const endPct =
-              hasData && q.latest_minutes !== null
-                ? Math.max(0, Math.min(100, (q.latest_minutes / 1440) * 100))
-                : 0;
+            const slots =
+              q.time_slots && q.time_slots.length > 0
+                ? q.time_slots
+                : q.sample_count > 0 &&
+                    q.avg_minutes_of_day !== null &&
+                    q.avg_time_label
+                  ? [
+                      {
+                        slot: 1,
+                        sample_count: q.sample_count,
+                        avg_minutes_of_day: q.avg_minutes_of_day,
+                        avg_time_hhmm: q.avg_time_hhmm ?? "",
+                        avg_time_label: q.avg_time_label,
+                        earliest_minutes: q.earliest_minutes ?? q.avg_minutes_of_day,
+                        earliest_time_label: q.earliest_time_label ?? q.avg_time_label,
+                        latest_minutes: q.latest_minutes ?? q.avg_minutes_of_day,
+                        latest_time_label: q.latest_time_label ?? q.avg_time_label,
+                      },
+                    ]
+                  : [];
+            const hasData = slots.length > 0;
+            const slotColors = [
+              {
+                dot: "bg-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.75)]",
+                bar: "bg-indigo-500/45",
+                text: "text-amber-300",
+              },
+              {
+                dot: "bg-sky-300 shadow-[0_0_8px_rgba(56,189,248,0.75)]",
+                bar: "bg-sky-500/45",
+                text: "text-sky-300",
+              },
+              {
+                dot: "bg-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.75)]",
+                bar: "bg-emerald-500/45",
+                text: "text-emerald-300",
+              },
+            ];
+            const ordinal = (n: number) =>
+              n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`;
 
             return (
               <div
@@ -1015,18 +1043,35 @@ function ChoreAvgTimesPanel({
 
                   <div className="text-right shrink-0">
                     {hasData ? (
-                      <>
-                        <div className="text-sm sm:text-base font-extrabold text-amber-300 tabular-nums leading-tight">
-                          {q.avg_time_label}
-                        </div>
-                        {q.sample_count > 1 &&
-                          q.earliest_time_label &&
-                          q.latest_time_label && (
+                      slots.length === 1 ? (
+                        <>
+                          <div className="text-sm sm:text-base font-extrabold text-amber-300 tabular-nums leading-tight">
+                            {slots[0].avg_time_label}
+                          </div>
+                          {slots[0].sample_count > 1 && (
                             <div className="text-[10px] text-slate-400 tabular-nums">
-                              {q.earliest_time_label} – {q.latest_time_label}
+                              {slots[0].earliest_time_label} – {slots[0].latest_time_label}
                             </div>
                           )}
-                      </>
+                        </>
+                      ) : (
+                        <div className="flex flex-col items-end gap-0.5">
+                          {slots.map((s, sIdx) => {
+                            const palette = slotColors[sIdx % slotColors.length];
+                            return (
+                              <div
+                                key={s.slot}
+                                className="flex items-center gap-1.5 text-xs font-extrabold tabular-nums leading-tight"
+                              >
+                                <span className="text-[9.5px] font-semibold text-slate-400">
+                                  {ordinal(s.slot)}
+                                </span>
+                                <span className={palette.text}>{s.avg_time_label}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )
                     ) : (
                       <div className="text-[11px] font-semibold text-slate-500">
                         No logs yet
@@ -1038,37 +1083,57 @@ function ChoreAvgTimesPanel({
                 {hasData && (
                   <div className="space-y-1">
                     <div className="relative h-2 rounded-full bg-slate-900 border border-white/10 overflow-hidden">
-                      {endPct > startPct &&
-                        (avgPct >= startPct && avgPct <= endPct ? (
-                          <div
-                            style={{
-                              left: `${startPct}%`,
-                              width: `${Math.max(2, endPct - startPct)}%`,
-                            }}
-                            className="absolute inset-y-0 rounded-full bg-indigo-500/45"
-                          />
-                        ) : (
-                          <>
-                            <div
-                              style={{
-                                left: `${endPct}%`,
-                                width: `${Math.max(1, 100 - endPct)}%`,
-                              }}
-                              className="absolute inset-y-0 rounded-l-full bg-indigo-500/45"
+                      {slots.map((s, sIdx) => {
+                        const palette = slotColors[sIdx % slotColors.length];
+                        const avgPct = Math.max(
+                          0,
+                          Math.min(100, (s.avg_minutes_of_day / 1440) * 100)
+                        );
+                        const startPct = Math.max(
+                          0,
+                          Math.min(100, (s.earliest_minutes / 1440) * 100)
+                        );
+                        const endPct = Math.max(
+                          0,
+                          Math.min(100, (s.latest_minutes / 1440) * 100)
+                        );
+                        return (
+                          <React.Fragment key={s.slot}>
+                            {endPct > startPct &&
+                              (avgPct >= startPct && avgPct <= endPct ? (
+                                <div
+                                  style={{
+                                    left: `${startPct}%`,
+                                    width: `${Math.max(2, endPct - startPct)}%`,
+                                  }}
+                                  className={`absolute inset-y-0 rounded-full ${palette.bar}`}
+                                />
+                              ) : (
+                                <>
+                                  <div
+                                    style={{
+                                      left: `${endPct}%`,
+                                      width: `${Math.max(1, 100 - endPct)}%`,
+                                    }}
+                                    className={`absolute inset-y-0 rounded-l-full ${palette.bar}`}
+                                  />
+                                  <div
+                                    style={{
+                                      left: "0%",
+                                      width: `${Math.max(1, startPct)}%`,
+                                    }}
+                                    className={`absolute inset-y-0 rounded-r-full ${palette.bar}`}
+                                  />
+                                </>
+                              ))}
+                            <span
+                              style={{ left: `${avgPct}%` }}
+                              title={`${ordinal(s.slot)} avg: ${s.avg_time_label}`}
+                              className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-slate-950 ${palette.dot}`}
                             />
-                            <div
-                              style={{
-                                left: "0%",
-                                width: `${Math.max(1, startPct)}%`,
-                              }}
-                              className="absolute inset-y-0 rounded-r-full bg-indigo-500/45"
-                            />
-                          </>
-                        ))}
-                      <span
-                        style={{ left: `${avgPct}%` }}
-                        className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-amber-300 border border-slate-950 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
-                      />
+                          </React.Fragment>
+                        );
+                      })}
                     </div>
                     <div className="flex justify-between text-[9px] text-slate-500 tabular-nums select-none">
                       <span>12 AM</span>

@@ -75,7 +75,11 @@ import {
 } from "@/lib/client-types";
 import { compressImageFileToDataUrl } from "@/lib/photo-utils";
 import { playCoinCascade, playSound } from "@/lib/sounds";
-import { getLocalClockHHMM, getLocalMinutesOfDay } from "@/lib/time";
+import {
+  circularMinuteDistance,
+  getLocalClockHHMM,
+  getLocalMinutesOfDay,
+} from "@/lib/time";
 import { useDeviceProfile } from "@/lib/device";
 import { useAdaptivePoll } from "@/lib/use-adaptive-poll";
 import type {
@@ -106,9 +110,21 @@ const QUEST_SORT_OPTIONS: { value: QuestSortOption; label: string }[] = [
   { value: "early_bird_first", label: "Early Bird First" },
 ];
 
-function circularMinuteDistance(a: number, b: number): number {
-  const diff = Math.abs(a - b) % 1440;
-  return Math.min(diff, 1440 - diff);
+function getClosestQuestMinuteDistance(
+  q: QuestWithProgress,
+  nowMinutesOfDay: number
+): number | null {
+  if (q.avg_time_slots && q.avg_time_slots.length > 0) {
+    return Math.min(
+      ...q.avg_time_slots.map((slot) =>
+        circularMinuteDistance(slot.avg_minutes_of_day, nowMinutesOfDay)
+      )
+    );
+  }
+  if (q.avg_minutes_of_day !== null && q.avg_minutes_of_day !== undefined) {
+    return circularMinuteDistance(q.avg_minutes_of_day, nowMinutesOfDay);
+  }
+  return null;
 }
 
 function getQuestCompletionRank(q: QuestWithProgress): number {
@@ -136,26 +152,16 @@ function sortAndFilterQuests(
     if (rankDiff !== 0) return rankDiff;
 
     if (sortBy === "smart_time") {
-      const aHasTime =
-        a.avg_minutes_of_day !== null && a.avg_minutes_of_day !== undefined;
-      const bHasTime =
-        b.avg_minutes_of_day !== null && b.avg_minutes_of_day !== undefined;
-      if (aHasTime && bHasTime) {
-        const aDist = circularMinuteDistance(
-          a.avg_minutes_of_day as number,
-          nowMinutesOfDay
-        );
-        const bDist = circularMinuteDistance(
-          b.avg_minutes_of_day as number,
-          nowMinutesOfDay
-        );
+      const aDist = getClosestQuestMinuteDistance(a, nowMinutesOfDay);
+      const bDist = getClosestQuestMinuteDistance(b, nowMinutesOfDay);
+      if (aDist !== null && bDist !== null) {
         return (
           aDist - bDist ||
           a.credit_reward - b.credit_reward ||
           a.title.localeCompare(b.title)
         );
       }
-      if (aHasTime !== bHasTime) return aHasTime ? -1 : 1;
+      if ((aDist !== null) !== (bDist !== null)) return aDist !== null ? -1 : 1;
       return a.credit_reward - b.credit_reward || a.title.localeCompare(b.title);
     }
     if (sortBy === "credits_desc") {
@@ -3446,11 +3452,19 @@ function QuestSection({
                       )}
                       {q.avg_time_label && (
                         <span
-                          title="Average time you complete this quest"
+                          title={
+                            q.avg_time_slots && q.avg_time_slots.length >= 2
+                              ? "Average times you complete this quest (1st & 2nd, etc.)"
+                              : "Average time you complete this quest"
+                          }
                           className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-slate-800/90 text-slate-300 border border-white/10 inline-flex items-center gap-1 tabular-nums whitespace-nowrap"
                         >
                           <Clock className="w-3 h-3 text-slate-400" />
-                          ~{q.avg_time_label}
+                          {q.avg_time_slots && q.avg_time_slots.length >= 2
+                            ? q.avg_time_slots
+                                .map((s) => `~${s.avg_time_label}`)
+                                .join(" & ")
+                            : `~${q.avg_time_label}`}
                         </span>
                       )}
                     </div>

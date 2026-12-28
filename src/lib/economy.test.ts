@@ -63,6 +63,7 @@ import {
 } from "@/lib/push";
 import {
   computeCircularMeanMinutes,
+  computeQuestTimeSlots,
   formatMinutesAsClock12h,
 } from "@/lib/time";
 import { seedStarterData } from "@/lib/seed";
@@ -2486,5 +2487,88 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(timed.avg_time_label).toBe("6:00 PM");
     expect(untimed.avg_minutes_of_day).toBeNull();
     expect(untimed.avg_time_label).toBeNull();
+  });
+
+  it("computes separate 1st and 2nd average times for twice-daily quests like Brush Teeth", async () => {
+    // Pure helper: multi-log days + a partial single-log evening day
+    const slots = computeQuestTimeSlots(
+      [
+        { groupKey: "1:2026-12-24", minutes: 8 * 60 }, // 8:00 AM
+        { groupKey: "1:2026-12-24", minutes: 21 * 60 + 30 }, // 9:30 PM
+        { groupKey: "1:2026-12-25", minutes: 8 * 60 + 20 }, // 8:20 AM
+        { groupKey: "1:2026-12-25", minutes: 21 * 60 + 50 }, // 9:50 PM
+        { groupKey: "1:2026-12-26", minutes: 21 * 60 + 40 }, // 9:40 PM only
+      ],
+      2
+    );
+    expect(slots).toHaveLength(2);
+    expect(slots[0].avg_time_label).toBe("8:10 AM");
+    expect(slots[0].sample_count).toBe(2);
+    expect(slots[1].avg_time_label).toBe("9:40 PM");
+    expect(slots[1].sample_count).toBe(3);
+
+    // Pure helper: only single-log days at opposite times of day still split cleanly
+    const splitSingle = computeQuestTimeSlots(
+      [
+        { groupKey: "1:2026-12-24", minutes: 8 * 60 }, // 8:00 AM
+        { groupKey: "1:2026-12-25", minutes: 21 * 60 + 30 }, // 9:30 PM
+      ],
+      2
+    );
+    expect(splitSingle).toHaveLength(2);
+    expect(splitSingle[0].avg_time_label).toBe("8:00 AM");
+    expect(splitSingle[1].avg_time_label).toBe("9:30 PM");
+
+    // End-to-end via getQuestsForKid & getEarningsStats (IST = UTC+05:30)
+    await db.run("UPDATE quests SET is_active = 0 WHERE household_id = ?", household.id);
+    const qBrush = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Brush Teeth', '🦷', 'HABIT', 10, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 2)`,
+      household.id
+    );
+    // 8:00 AM IST = 02:30 UTC, 9:30 PM IST = 16:00 UTC
+    // 8:20 AM IST = 02:50 UTC, 9:50 PM IST = 16:20 UTC
+    await db.run(
+      `INSERT INTO quest_logs (household_id, quest_id, kid_id, period_key, status, credits_awarded, logged_at, completed_at)
+       VALUES
+         (?, ?, ?, '2026-12-25', 'CREDITED', 10, '2026-12-25 02:30:00', '2026-12-25T02:30:00.000Z'),
+         (?, ?, ?, '2026-12-25', 'CREDITED', 10, '2026-12-25 16:00:00', '2026-12-25T16:00:00.000Z'),
+         (?, ?, ?, '2026-12-26', 'CREDITED', 10, '2026-12-26 02:50:00', '2026-12-26T02:50:00.000Z'),
+         (?, ?, ?, '2026-12-26', 'CREDITED', 10, '2026-12-26 16:20:00', '2026-12-26T16:20:00.000Z')`,
+      household.id,
+      qBrush.lastInsertRowid,
+      kid1Id,
+      household.id,
+      qBrush.lastInsertRowid,
+      kid1Id,
+      household.id,
+      qBrush.lastInsertRowid,
+      kid1Id,
+      household.id,
+      qBrush.lastInsertRowid,
+      kid1Id
+    );
+
+    const now = new Date("2026-12-27T04:00:00.000Z");
+    const quests = await getQuestsForKid(db, household, kid1Id, now);
+    const brush = quests.find((q) => q.id === Number(qBrush.lastInsertRowid))!;
+    expect(brush.avg_time_slots).toHaveLength(2);
+    expect(brush.avg_time_slots?.[0].avg_time_label).toBe("8:10 AM");
+    expect(brush.avg_time_slots?.[1].avg_time_label).toBe("9:40 PM");
+    expect(brush.avg_time_label).toBe("8:10 AM & 9:40 PM");
+
+    const stats = await getEarningsStats(
+      db,
+      household,
+      { range: "WEEK", kidId: kid1Id },
+      now
+    );
+    const brushStat = stats.chore_avg_times.find(
+      (c) => c.quest_id === Number(qBrush.lastInsertRowid)
+    )!;
+    expect(brushStat.time_slots).toHaveLength(2);
+    expect(brushStat.time_slots?.[0].avg_time_label).toBe("8:10 AM");
+    expect(brushStat.time_slots?.[1].avg_time_label).toBe("9:40 PM");
+    expect(brushStat.avg_time_label).toBe("8:10 AM & 9:40 PM");
   });
 });

@@ -301,6 +301,18 @@ export interface FamilyWeeklyDigest {
   kids: KidWeeklyDigest[];
 }
 
+export interface QuestTimeSlot {
+  slot: number;
+  sample_count: number;
+  avg_minutes_of_day: number;
+  avg_time_hhmm: string;
+  avg_time_label: string;
+  earliest_minutes: number;
+  earliest_time_label: string;
+  latest_minutes: number;
+  latest_time_label: string;
+}
+
 export interface QuestWithProgress extends Quest {
   period_key: string;
   completed_count: number;
@@ -311,6 +323,7 @@ export interface QuestWithProgress extends Quest {
   blocked_reason: string | null;
   avg_minutes_of_day?: number | null;
   avg_time_label?: string | null;
+  avg_time_slots?: QuestTimeSlot[];
 }
 
 export interface UnreadMessageSummary {
@@ -403,6 +416,7 @@ export interface QuestAvgTimeStat {
   quest_icon: string;
   category: QuestCategory;
   credit_reward: number;
+  max_per_period?: number;
   sample_count: number;
   avg_minutes_of_day: number | null;
   avg_time_hhmm: string | null;
@@ -411,6 +425,7 @@ export interface QuestAvgTimeStat {
   earliest_time_label: string | null;
   latest_minutes: number | null;
   latest_time_label: string | null;
+  time_slots?: QuestTimeSlot[];
 }
 
 export interface EarningsStatsResponse {

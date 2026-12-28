@@ -44,8 +44,8 @@ import {
   creditsToMoneyMinor,
 } from "@/lib/currency";
 import {
-  computeCircularMeanMinutes,
   computeNextRecurrence,
+  computeQuestTimeSlots,
   computeStreak,
   diffDateKeysDays,
   expandDateRangesToKeys,
@@ -58,10 +58,10 @@ import {
   isBeforeLocalCutoff,
   isValidClockHHMM,
   isValidDateKey,
-  minutesToClockHHMM,
   normalizeRepeatDays,
   shiftDateKey,
   zonedDateTimeToDate,
+  type QuestTimeLogSample,
 } from "@/lib/time";
 
 export class EconomyError extends Error {
@@ -683,10 +683,11 @@ export async function getQuestsForKid(
 
   const historyRows = await db.all<{
     quest_id: number;
+    period_key: string;
     completed_at: string | null;
     logged_at: string;
   }>(
-    `SELECT quest_id, completed_at, logged_at
+    `SELECT quest_id, period_key, completed_at, logged_at
      FROM quest_logs
      WHERE household_id = ? AND kid_id = ?
        AND status IN ('CREDITED', 'PENDING_APPROVAL')`,
@@ -694,18 +695,22 @@ export async function getQuestsForKid(
     kidId
   );
 
-  const historyMinutesByQuest = new Map<number, number[]>();
+  const historySamplesByQuest = new Map<number, QuestTimeLogSample[]>();
   for (const row of historyRows) {
     const ts = row.completed_at || row.logged_at;
     const mins = getLocalMinutesOfDay(
       household.timezone,
       new Date(parseSqlUtcMs(ts))
     );
-    const list = historyMinutesByQuest.get(row.quest_id);
+    const sample: QuestTimeLogSample = {
+      groupKey: `${kidId}:${row.period_key}`,
+      minutes: mins,
+    };
+    const list = historySamplesByQuest.get(row.quest_id);
     if (list) {
-      list.push(mins);
+      list.push(sample);
     } else {
-      historyMinutesByQuest.set(row.quest_id, [mins]);
+      historySamplesByQuest.set(row.quest_id, [sample]);
     }
   }
 
@@ -767,9 +772,17 @@ export async function getQuestsForKid(
         }
       }
 
-      const avgMins = computeCircularMeanMinutes(
-        historyMinutesByQuest.get(q.id) ?? []
+      const avgSlots = computeQuestTimeSlots(
+        historySamplesByQuest.get(q.id) ?? [],
+        q.max_per_period
       );
+      const firstSlot = avgSlots[0] ?? null;
+      const avgLabel =
+        avgSlots.length === 0
+          ? null
+          : avgSlots.length === 1
+            ? avgSlots[0].avg_time_label
+            : avgSlots.map((s) => s.avg_time_label).join(" & ");
 
       return {
         ...q,
@@ -780,8 +793,9 @@ export async function getQuestsForKid(
         shared_claimed_by_name: claimedByOther ? claimedByOther.kid_name : null,
         can_complete,
         blocked_reason,
-        avg_minutes_of_day: avgMins,
-        avg_time_label: avgMins !== null ? formatMinutesAsClock12h(avgMins) : null,
+        avg_minutes_of_day: firstSlot ? firstSlot.avg_minutes_of_day : null,
+        avg_time_label: avgLabel,
+        avg_time_slots: avgSlots,
       };
     })
   );
@@ -3288,7 +3302,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
-    "st6",
+    "st7",
     household.id,
     household.name,
     household.icon,
@@ -3370,7 +3384,7 @@ export async function getSessionVersionStamp(
   );
 
   const raw = [
-    "st6",
+    "st7",
     household.id,
     household.name,
     household.icon,
@@ -3955,8 +3969,9 @@ export async function getEarningsStats(
           icon: string;
           category: QuestCategory;
           credit_reward: number;
+          max_per_period: number;
         }>(
-          `SELECT id, title, icon, category, credit_reward
+          `SELECT id, title, icon, category, credit_reward, max_per_period
            FROM quests
            WHERE household_id = ? AND is_active = 1
            ORDER BY category ASC, title ASC`,
@@ -3968,8 +3983,9 @@ export async function getEarningsStats(
           icon: string;
           category: QuestCategory;
           credit_reward: number;
+          max_per_period: number;
         }>(
-          `SELECT id, title, icon, category, credit_reward
+          `SELECT id, title, icon, category, credit_reward, max_per_period
            FROM quests
            WHERE household_id = ? AND is_active = 1
              AND (assigned_kid_id IS NULL OR assigned_kid_id = ?)
@@ -3979,10 +3995,12 @@ export async function getEarningsStats(
         ),
     db.all<{
       quest_id: number;
+      kid_id: number;
+      period_key: string;
       completed_at: string | null;
       logged_at: string;
     }>(
-      `SELECT quest_id, completed_at, logged_at
+      `SELECT quest_id, kid_id, period_key, completed_at, logged_at
        FROM quest_logs
        WHERE household_id = ?
          AND status IN ('CREDITED', 'PENDING_APPROVAL')${kidFilterSql}`,
@@ -4192,8 +4210,8 @@ export async function getEarningsStats(
   );
   const avg_daily_quests = Math.round((totalQuests / daysInRange) * 10) / 10;
 
-  // Average time of day per chore/habit inside the selected range
-  const minutesByQuest = new Map<number, number[]>();
+  // Average time(s) of day per chore/habit inside the selected range
+  const samplesByQuest = new Map<number, QuestTimeLogSample[]>();
   for (const row of timeLogRows) {
     const ts = row.completed_at || row.logged_at;
     const ms = parseSqlUtcMs(ts);
@@ -4202,21 +4220,26 @@ export async function getEarningsStats(
     const bk = toBucketKey(dk);
     if (!keySet.has(bk)) continue;
     const mins = getLocalMinutesOfDay(household.timezone, dt);
-    const list = minutesByQuest.get(row.quest_id) ?? [];
-    list.push(mins);
-    minutesByQuest.set(row.quest_id, list);
+    const sample: QuestTimeLogSample = {
+      groupKey: `${row.kid_id}:${row.period_key}`,
+      minutes: mins,
+    };
+    const list = samplesByQuest.get(row.quest_id) ?? [];
+    list.push(sample);
+    samplesByQuest.set(row.quest_id, list);
   }
 
   const chore_avg_times: QuestAvgTimeStat[] = activeQuests
     .map((q) => {
-      const minsList = minutesByQuest.get(q.id) ?? [];
-      if (minsList.length === 0) {
+      const sampleList = samplesByQuest.get(q.id) ?? [];
+      if (sampleList.length === 0) {
         return {
           quest_id: q.id,
           quest_title: q.title,
           quest_icon: q.icon,
           category: q.category,
           credit_reward: q.credit_reward,
+          max_per_period: q.max_per_period,
           sample_count: 0,
           avg_minutes_of_day: null,
           avg_time_hhmm: null,
@@ -4225,25 +4248,34 @@ export async function getEarningsStats(
           earliest_time_label: null,
           latest_minutes: null,
           latest_time_label: null,
+          time_slots: [],
         };
       }
-      const avgMins = computeCircularMeanMinutes(minsList);
-      const earliest = Math.min(...minsList);
-      const latest = Math.max(...minsList);
+      const timeSlots = computeQuestTimeSlots(sampleList, q.max_per_period);
+      const first = timeSlots[0];
+      const allMins = sampleList.map((s) => s.minutes);
+      const earliest = Math.min(...allMins);
+      const latest = Math.max(...allMins);
+      const combinedLabel =
+        timeSlots.length === 1
+          ? first.avg_time_label
+          : timeSlots.map((s) => s.avg_time_label).join(" & ");
       return {
         quest_id: q.id,
         quest_title: q.title,
         quest_icon: q.icon,
         category: q.category,
         credit_reward: q.credit_reward,
-        sample_count: minsList.length,
-        avg_minutes_of_day: avgMins,
-        avg_time_hhmm: avgMins !== null ? minutesToClockHHMM(avgMins) : null,
-        avg_time_label: avgMins !== null ? formatMinutesAsClock12h(avgMins) : null,
+        max_per_period: q.max_per_period,
+        sample_count: sampleList.length,
+        avg_minutes_of_day: first.avg_minutes_of_day,
+        avg_time_hhmm: first.avg_time_hhmm,
+        avg_time_label: combinedLabel,
         earliest_minutes: earliest,
         earliest_time_label: formatMinutesAsClock12h(earliest),
         latest_minutes: latest,
         latest_time_label: formatMinutesAsClock12h(latest),
+        time_slots: timeSlots,
       };
     })
     .sort((a, b) => {

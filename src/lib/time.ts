@@ -401,3 +401,166 @@ export function computeCircularMeanMinutes(
   if (angle < 0) angle += 2 * Math.PI;
   return Math.round((angle / (2 * Math.PI)) * 1440) % 1440;
 }
+
+export function circularMinuteDistance(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 1440;
+  return Math.min(diff, 1440 - diff);
+}
+
+export interface QuestTimeLogSample {
+  groupKey: string;
+  minutes: number;
+}
+
+export interface ComputedQuestTimeSlot {
+  slot: number;
+  sample_count: number;
+  avg_minutes_of_day: number;
+  avg_time_hhmm: string;
+  avg_time_label: string;
+  earliest_minutes: number;
+  earliest_time_label: string;
+  latest_minutes: number;
+  latest_time_label: string;
+}
+
+function buildTimeSlot(slot: number, minsList: number[]): ComputedQuestTimeSlot {
+  const avgMins = computeCircularMeanMinutes(minsList) ?? 0;
+  const earliest = Math.min(...minsList);
+  const latest = Math.max(...minsList);
+  return {
+    slot,
+    sample_count: minsList.length,
+    avg_minutes_of_day: avgMins,
+    avg_time_hhmm: minutesToClockHHMM(avgMins),
+    avg_time_label: formatMinutesAsClock12h(avgMins),
+    earliest_minutes: earliest,
+    earliest_time_label: formatMinutesAsClock12h(earliest),
+    latest_minutes: latest,
+    latest_time_label: formatMinutesAsClock12h(latest),
+  };
+}
+
+/**
+ * Computes average completion time(s) per slot for a quest.
+ *
+ * - For `maxPerPeriod <= 1`, returns a single circular-mean slot.
+ * - For `maxPerPeriod >= 2` (e.g. Brush Teeth 2x/day morning + night), separates
+ *   the 1st, 2nd, ... completions within each `(kid, period)` group so opposite
+ *   times of day do not cancel out into a bogus afternoon midpoint.
+ * - Single-log days (e.g. today before the 2nd completion is logged) are
+ *   assigned to the closest seeded slot.
+ */
+export function computeQuestTimeSlots(
+  samples: QuestTimeLogSample[],
+  maxPerPeriod: number
+): ComputedQuestTimeSlot[] {
+  if (samples.length === 0) return [];
+
+  const targetSlots = Math.max(1, Math.trunc(maxPerPeriod) || 1);
+  if (targetSlots === 1 || samples.length === 1) {
+    return [buildTimeSlot(1, samples.map((s) => s.minutes))];
+  }
+
+  const byGroup = new Map<string, number[]>();
+  for (const s of samples) {
+    const wrapped = ((Math.round(s.minutes) % 1440) + 1440) % 1440;
+    const list = byGroup.get(s.groupKey);
+    if (list) list.push(wrapped);
+    else byGroup.set(s.groupKey, [wrapped]);
+  }
+
+  const fullGroups: number[][] = [];
+  const partialGroups: number[][] = [];
+  for (const mins of byGroup.values()) {
+    const sorted = [...mins].sort((a, b) => a - b);
+    if (sorted.length >= 2) fullGroups.push(sorted);
+    else partialGroups.push(sorted);
+  }
+
+  const slotBuckets: number[][] = [];
+
+  if (fullGroups.length > 0) {
+    // Seed buckets from multi-completion periods (earliest = 1st, next = 2nd, ...)
+    const maxObserved = Math.min(
+      targetSlots,
+      Math.max(...fullGroups.map((g) => g.length))
+    );
+    for (let i = 0; i < maxObserved; i++) slotBuckets.push([]);
+
+    for (const group of fullGroups) {
+      for (let i = 0; i < group.length; i++) {
+        const idx =
+          group.length <= maxObserved
+            ? i
+            : Math.min(
+                maxObserved - 1,
+                Math.floor((i * maxObserved) / group.length)
+              );
+        slotBuckets[idx].push(group[i]);
+      }
+    }
+
+    // Assign single-completion periods to whichever seeded slot is closest
+    const seeds = slotBuckets.map((b) => computeCircularMeanMinutes(b) ?? 0);
+    for (const group of partialGroups) {
+      const m = group[0];
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < seeds.length; i++) {
+        const d = circularMinuteDistance(m, seeds[i]);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      slotBuckets[bestIdx].push(m);
+    }
+  } else {
+    // No multi-log period yet: check if single logs span two distinct parts of the day
+    const allMins = samples.map((s) => ((Math.round(s.minutes) % 1440) + 1440) % 1440);
+    const overallMean = computeCircularMeanMinutes(allMins) ?? 0;
+    const maxSpread = Math.max(
+      ...allMins.map((m) => circularMinuteDistance(m, overallMean))
+    );
+
+    if (maxSpread < 240) {
+      return [buildTimeSlot(1, allMins)];
+    }
+
+    // Two-cluster split using the two farthest points as initial seeds
+    let seedA = allMins[0];
+    let seedB = allMins[0];
+    let farthest = -1;
+    for (let i = 0; i < allMins.length; i++) {
+      for (let j = i + 1; j < allMins.length; j++) {
+        const d = circularMinuteDistance(allMins[i], allMins[j]);
+        if (d > farthest) {
+          farthest = d;
+          seedA = allMins[i];
+          seedB = allMins[j];
+        }
+      }
+    }
+
+    const bucketA: number[] = [];
+    const bucketB: number[] = [];
+    for (const m of allMins) {
+      if (circularMinuteDistance(m, seedA) <= circularMinuteDistance(m, seedB)) {
+        bucketA.push(m);
+      } else {
+        bucketB.push(m);
+      }
+    }
+    if (bucketA.length > 0) slotBuckets.push(bucketA);
+    if (bucketB.length > 0) slotBuckets.push(bucketB);
+  }
+
+  // Build final slots sorted chronologically (morning -> night)
+  const nonEmpty = slotBuckets
+    .filter((b) => b.length > 0)
+    .map((b) => buildTimeSlot(1, b))
+    .sort((a, b) => a.avg_minutes_of_day - b.avg_minutes_of_day);
+
+  return nonEmpty.map((s, idx) => ({ ...s, slot: idx + 1 }));
+}
