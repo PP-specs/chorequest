@@ -57,9 +57,15 @@ import StatusWidgets from "@/components/StatusWidgets";
 import ThemePicker from "@/components/ThemePicker";
 import { KidWeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
+  BANK_GLOWS,
+  BANK_MOTIONS,
   BANK_SKINS,
   getSkinIdForTheme,
+  resolveBankGlowId,
+  resolveBankMotionId,
   resolveBankSkinId,
+  type BankGlowId,
+  type BankMotionId,
   type BankSkinId,
 } from "@/lib/bank-skins";
 import {
@@ -324,7 +330,9 @@ export default function KidDashboard() {
   const [customIcon, setCustomIcon] = useState("🦊");
   const [draftTheme, setDraftTheme] = useState<ThemeId>("indigo");
   const [draftParticle, setDraftParticle] = useState<ParticleChoice>("sync");
-  const [draftBankSkin, setDraftBankSkin] = useState<BankSkinId>("classic");
+  const [draftBankSkin, setDraftBankSkin] = useState<BankSkinId>("none");
+  const [draftBankMotion, setDraftBankMotion] = useState<BankMotionId>("none");
+  const [draftBankGlow, setDraftBankGlow] = useState<BankGlowId>("none");
   const [pinBusy, setPinBusy] = useState(false);
 
   useEffect(() => {
@@ -1096,6 +1104,8 @@ export default function KidDashboard() {
     if (data?.profile) {
       applyPreferredTheme(data.profile.color_theme, data.profile.particle_theme);
       setDraftBankSkin(resolveBankSkinId(data.profile.bank_skin));
+      setDraftBankMotion(resolveBankMotionId(data.profile.bank_motion));
+      setDraftBankGlow(resolveBankGlowId(data.profile.bank_glow));
     }
     setIconModalOpen(false);
   }
@@ -1114,6 +1124,8 @@ export default function KidDashboard() {
           color_theme: draftTheme,
           particle_theme: draftParticle,
           bank_skin: draftBankSkin,
+          bank_motion: draftBankMotion,
+          bank_glow: draftBankGlow,
         }),
       });
       const json = await res.json();
@@ -1556,6 +1568,8 @@ export default function KidDashboard() {
                 pref?.particleChoice ?? resolveParticleChoice(profile.particle_theme)
               );
               setDraftBankSkin(resolveBankSkinId(profile.bank_skin));
+              setDraftBankMotion(resolveBankMotionId(profile.bank_motion));
+              setDraftBankGlow(resolveBankGlowId(profile.bank_glow));
               setIconModalOpen(true);
             }}
             className="flex items-center gap-2.5 sm:gap-3 min-w-0 group text-left rounded-2xl p-1 -m-1 hover:bg-white/5 transition"
@@ -1708,6 +1722,16 @@ export default function KidDashboard() {
                         ? draftBankSkin
                         : resolveBankSkinId(profile.bank_skin)
                     }
+                    motion={
+                      iconModalOpen
+                        ? draftBankMotion
+                        : resolveBankMotionId(profile.bank_motion)
+                    }
+                    glow={
+                      iconModalOpen
+                        ? draftBankGlow
+                        : resolveBankGlowId(profile.bank_glow)
+                    }
                     dropTrigger={dropTrigger}
                     droppedAmount={droppedAmount}
                     breakTrigger={breakTrigger}
@@ -1731,6 +1755,16 @@ export default function KidDashboard() {
                     iconModalOpen
                       ? draftBankSkin
                       : resolveBankSkinId(profile.bank_skin)
+                  }
+                  motion={
+                    iconModalOpen
+                      ? draftBankMotion
+                      : resolveBankMotionId(profile.bank_motion)
+                  }
+                  glow={
+                    iconModalOpen
+                      ? draftBankGlow
+                      : resolveBankGlowId(profile.bank_glow)
                   }
                   dropTrigger={dropTrigger}
                   droppedAmount={droppedAmount}
@@ -2864,35 +2898,49 @@ export default function KidDashboard() {
             }}
           />
 
-          <div className="space-y-3 pt-2 border-t border-white/10">
+          <div className="space-y-3.5 pt-2 border-t border-white/10">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                  3D Piggy Bank / Vault Skin
+                  3D Bank Skin
                 </span>
                 <span className="text-[11px] font-semibold text-amber-300 truncate">
-                  {BANK_SKINS.find((s) => s.id === draftBankSkin)?.name ?? "Cosmic Gold"}
+                  {BANK_SKINS.find((s) => s.id === draftBankSkin)?.name ?? "None (Classic)"}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  playSound("tap");
-                  setDraftBankSkin(getSkinIdForTheme(draftTheme));
-                }}
-                className="px-2.5 py-1 rounded-full bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-[10px] font-bold text-indigo-100 transition shrink-0"
-              >
-                Match Theme
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound("tap");
+                    setDraftBankSkin("none");
+                    setDraftBankMotion("none");
+                    setDraftBankGlow("none");
+                  }}
+                  className="px-2 py-1 rounded-full bg-slate-900 hover:bg-white/10 border border-white/15 text-[10px] font-bold text-slate-200 transition"
+                >
+                  Reset Classic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound("tap");
+                    setDraftBankSkin(getSkinIdForTheme(draftTheme));
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-[10px] font-bold text-indigo-100 transition"
+                >
+                  Match Theme
+                </button>
+              </div>
             </div>
 
             <div className="space-y-1.5">
               <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />
-                <span>Animated (Moving 3D)</span>
+                <span>Color-Shifting Skins</span>
               </div>
-              <div className="grid grid-cols-4 gap-2">
-                {BANK_SKINS.filter((s) => s.animation !== "none").map((skin) => {
+              <div className="grid grid-cols-5 gap-1.5">
+                {BANK_SKINS.filter((s) => s.id === "none" || s.animation !== "none").map((skin) => {
                   const selected = draftBankSkin === skin.id;
                   return (
                     <button
@@ -2902,33 +2950,26 @@ export default function KidDashboard() {
                         playSound("tap");
                         setDraftBankSkin(skin.id);
                       }}
-                      title={`${skin.name} (Animated)`}
+                      title={skin.name}
                       aria-label={`${skin.name} skin`}
                       aria-pressed={selected}
-                      className={`relative flex flex-col items-center gap-1 p-2 rounded-xl border transition ${
+                      className={`relative flex flex-col items-center gap-1 p-1.5 rounded-xl border transition ${
                         selected
                           ? "border-amber-300 bg-white/10 ring-1 ring-amber-300/60"
                           : "border-white/10 bg-slate-950/60 hover:border-white/25"
                       }`}
                     >
                       <span
-                        className="w-7 h-7 rounded-full border-2 shadow-inner animate-[spin_6s_linear_infinite]"
+                        className={`w-6 h-6 rounded-full border-2 shadow-inner ${
+                          skin.animation !== "none" ? "animate-[spin_6s_linear_infinite]" : ""
+                        }`}
                         style={{
                           background: skin.swatchCss,
-                          borderColor: selected ? "#fef08a" : "rgba(255,255,255,0.3)",
+                          borderColor: selected ? "#fef08a" : "rgba(255,255,255,0.28)",
                         }}
                       />
-                      <span className="text-[10px] font-bold text-white truncate w-full text-center">
+                      <span className="text-[9px] font-bold text-white truncate w-full text-center">
                         {skin.shortName}
-                      </span>
-                      <span className="text-[8px] font-semibold text-amber-200/80 uppercase tracking-wide leading-none">
-                        {skin.animation === "rainbow"
-                          ? "Dance"
-                          : skin.animation === "aurora"
-                            ? "Float"
-                            : skin.animation === "plasma"
-                              ? "Pulse"
-                              : "Spin"}
                       </span>
                     </button>
                   );
@@ -2938,10 +2979,10 @@ export default function KidDashboard() {
 
             <div className="space-y-1.5">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Theme-Matched
+                Theme-Matched Skins
               </div>
               <div className="grid grid-cols-4 gap-2">
-                {BANK_SKINS.filter((s) => s.animation === "none").map((skin) => {
+                {BANK_SKINS.filter((s) => s.id !== "none" && s.animation === "none").map((skin) => {
                   const selected = draftBankSkin === skin.id;
                   const isThemeMatch = skin.matchesTheme === draftTheme;
                   return (
@@ -2976,6 +3017,68 @@ export default function KidDashboard() {
                       <span className="text-[9px] font-bold text-slate-200 truncate w-full text-center">
                         {skin.shortName}
                       </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                Movement Effect
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {BANK_MOTIONS.map((m) => {
+                  const selected = draftBankMotion === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        playSound("tap");
+                        setDraftBankMotion(m.id);
+                      }}
+                      title={m.desc}
+                      aria-label={`${m.name} movement`}
+                      aria-pressed={selected}
+                      className={`py-1.5 px-1 rounded-xl border text-[10px] font-bold transition ${
+                        selected
+                          ? "border-amber-300 bg-amber-400/20 text-amber-100"
+                          : "border-white/10 bg-slate-950/60 text-slate-300 hover:border-white/25"
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                Glow Effect
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {BANK_GLOWS.map((g) => {
+                  const selected = draftBankGlow === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        playSound("tap");
+                        setDraftBankGlow(g.id);
+                      }}
+                      title={g.desc}
+                      aria-label={`${g.name} glow`}
+                      aria-pressed={selected}
+                      className={`py-1.5 px-2 rounded-xl border text-[10px] font-bold transition ${
+                        selected
+                          ? "border-amber-300 bg-amber-400/20 text-amber-100"
+                          : "border-white/10 bg-slate-950/60 text-slate-300 hover:border-white/25"
+                      }`}
+                    >
+                      {g.name}
                     </button>
                   );
                 })}

@@ -1,6 +1,7 @@
 import type { ThemeId } from "@/lib/themes";
 
 export type BankSkinId =
+  | "none"
   | "classic"
   | "gold"
   | "jade"
@@ -15,6 +16,38 @@ export type BankSkinId =
   | "holo";
 
 export type BankSkinAnimation = "none" | "rainbow" | "aurora" | "plasma" | "holo";
+export type BankMotionId = "none" | "dance" | "float" | "pulse" | "spin";
+export type BankGlowId = "none" | "aura" | "rays";
+
+export interface BankMotionOption {
+  id: BankMotionId;
+  name: string;
+  desc: string;
+}
+
+export interface BankGlowOption {
+  id: BankGlowId;
+  name: string;
+  desc: string;
+}
+
+export const DEFAULT_BANK_SKIN_ID: BankSkinId = "none";
+export const DEFAULT_BANK_MOTION_ID: BankMotionId = "none";
+export const DEFAULT_BANK_GLOW_ID: BankGlowId = "none";
+
+export const BANK_MOTIONS: BankMotionOption[] = [
+  { id: "none", name: "None", desc: "Classic subtle sway" },
+  { id: "dance", name: "Dance", desc: "Figure-8 wobble & bounce" },
+  { id: "float", name: "Float", desc: "Dreamy levitation & drift" },
+  { id: "pulse", name: "Pulse", desc: "Energetic hop & surge" },
+  { id: "spin", name: "Spin", desc: "Showcase spin & wave" },
+];
+
+export const BANK_GLOWS: BankGlowOption[] = [
+  { id: "none", name: "None", desc: "No backdrop glow" },
+  { id: "aura", name: "Aura", desc: "Soft pulsing glow" },
+  { id: "rays", name: "Rays", desc: "Spinning light rays + glow" },
+];
 
 export interface BankSkinDefinition {
   id: BankSkinId;
@@ -45,9 +78,36 @@ export interface BankSkinDefinition {
   fallbackGradient: string;
 }
 
-export const DEFAULT_BANK_SKIN_ID: BankSkinId = "classic";
-
 export const BANK_SKINS: BankSkinDefinition[] = [
+  // === ORIGINAL CLASSIC (NONE) ===
+  {
+    id: "none",
+    name: "None (Classic)",
+    shortName: "None",
+    animation: "none",
+    swatchHex: "#64748b",
+    trimHex: "#facc15",
+    swatchCss: "radial-gradient(circle at 30% 30%, #facc15, #64748b 58%, #0f172a)",
+    glassColor: 0xe0f2fe,
+    glassEmissive: 0x3b82f6,
+    glassEmissiveIntensity: 0.08,
+    glassOpacity: 0.27,
+    assemblyEmissive: 0x38bdf8,
+    steelColor: 0x334155,
+    steelDarkColor: 0x0f172a,
+    steelMetalness: 0.78,
+    steelRoughness: 0.26,
+    doorColor: 0x334155,
+    doorEmissive: 0x000000,
+    doorEmissiveIntensity: 0,
+    trimColor: 0xfacc15,
+    trimEmissive: 0xd97706,
+    trimEmissiveIntensity: 0.22,
+    accentGlowColor: 0x93c5fd,
+    rimLightColor: 0x93c5fd,
+    fallbackGradient: "from-slate-600/35 to-indigo-500/25",
+  },
+
   // === 8 THEME-MATCHED SKINS (one for every UI theme) ===
   {
     id: "classic",
@@ -274,7 +334,7 @@ export const BANK_SKINS: BankSkinDefinition[] = [
     fallbackGradient: "from-rose-600/40 to-orange-700/25",
   },
 
-  // === 4 ANIMATED MOVING SKINS (orbiting energy rings + live color waves) ===
+  // === 4 COLOR-SHIFTING SHIMMER SKINS ===
   {
     id: "rainbow",
     name: "Prism Rainbow",
@@ -389,6 +449,8 @@ export const BANK_SKINS: BankSkinDefinition[] = [
 const SKIN_MAP = new Map<BankSkinId, BankSkinDefinition>(
   BANK_SKINS.map((s) => [s.id, s])
 );
+const MOTION_IDS = new Set<BankMotionId>(BANK_MOTIONS.map((m) => m.id));
+const GLOW_IDS = new Set<BankGlowId>(BANK_GLOWS.map((g) => g.id));
 
 const THEME_TO_SKIN_MAP = new Map<ThemeId, BankSkinId>();
 for (const s of BANK_SKINS) {
@@ -402,10 +464,24 @@ export function resolveBankSkinId(raw: string | null | undefined): BankSkinId {
   return DEFAULT_BANK_SKIN_ID;
 }
 
+export function resolveBankMotionId(raw: string | null | undefined): BankMotionId {
+  if (typeof raw !== "string") return DEFAULT_BANK_MOTION_ID;
+  const cleaned = raw.trim().toLowerCase();
+  if (MOTION_IDS.has(cleaned as BankMotionId)) return cleaned as BankMotionId;
+  return DEFAULT_BANK_MOTION_ID;
+}
+
+export function resolveBankGlowId(raw: string | null | undefined): BankGlowId {
+  if (typeof raw !== "string") return DEFAULT_BANK_GLOW_ID;
+  const cleaned = raw.trim().toLowerCase();
+  if (GLOW_IDS.has(cleaned as BankGlowId)) return cleaned as BankGlowId;
+  return DEFAULT_BANK_GLOW_ID;
+}
+
 export function getBankSkinDefinition(id: BankSkinId): BankSkinDefinition {
   return SKIN_MAP.get(id) ?? BANK_SKINS[0];
 }
 
 export function getSkinIdForTheme(themeId: ThemeId): BankSkinId {
-  return THEME_TO_SKIN_MAP.get(themeId) ?? DEFAULT_BANK_SKIN_ID;
+  return THEME_TO_SKIN_MAP.get(themeId) ?? "classic";
 }

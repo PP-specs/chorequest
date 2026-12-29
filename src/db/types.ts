@@ -56,6 +56,8 @@ export interface Profile {
   color_theme: string;
   particle_theme?: string | null;
   bank_skin?: string;
+  bank_motion?: string;
+  bank_glow?: string;
   pinned_reward_id?: number | null;
   pin_hash: string | null;
   bonus_muted_until: string | null;
@@ -73,6 +75,8 @@ export interface PublicProfile {
   color_theme: string;
   particle_theme?: string | null;
   bank_skin?: string;
+  bank_motion?: string;
+  bank_glow?: string;
   pinned_reward_id?: number | null;
   full_safe_locked?: number;
   has_pin: boolean;

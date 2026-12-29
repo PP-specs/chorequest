@@ -85,7 +85,9 @@ CREATE TABLE IF NOT EXISTS profiles (
   avatar_emoji TEXT NOT NULL DEFAULT '🧒',
   color_theme TEXT NOT NULL DEFAULT 'indigo',
   particle_theme TEXT,
-  bank_skin TEXT NOT NULL DEFAULT 'classic',
+  bank_skin TEXT NOT NULL DEFAULT 'none',
+  bank_motion TEXT NOT NULL DEFAULT 'none',
+  bank_glow TEXT NOT NULL DEFAULT 'none',
   pinned_reward_id INTEGER REFERENCES rewards(id) ON DELETE SET NULL,
   pin_hash TEXT,
   bonus_muted_until TEXT,
@@ -441,7 +443,17 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
   }
   if (!cols.some((c) => c.name === "bank_skin")) {
     await db.exec(
-      "ALTER TABLE profiles ADD COLUMN bank_skin TEXT NOT NULL DEFAULT 'classic';"
+      "ALTER TABLE profiles ADD COLUMN bank_skin TEXT NOT NULL DEFAULT 'none';"
+    );
+  }
+  if (!cols.some((c) => c.name === "bank_motion")) {
+    await db.exec(
+      "ALTER TABLE profiles ADD COLUMN bank_motion TEXT NOT NULL DEFAULT 'none';"
+    );
+  }
+  if (!cols.some((c) => c.name === "bank_glow")) {
+    await db.exec(
+      "ALTER TABLE profiles ADD COLUMN bank_glow TEXT NOT NULL DEFAULT 'none';"
     );
   }
   if (!cols.some((c) => c.name === "pinned_reward_id")) {

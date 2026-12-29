@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import { EconomyError, toPublicProfile } from "@/lib/economy";
-import { resolveBankSkinId } from "@/lib/bank-skins";
+import {
+  resolveBankGlowId,
+  resolveBankMotionId,
+  resolveBankSkinId,
+} from "@/lib/bank-skins";
 import { resolveParticleChoice, resolveThemeId } from "@/lib/themes";
 import type { Profile } from "@/db/types";
 
@@ -41,6 +45,16 @@ export async function PATCH(req: Request) {
         ? resolveBankSkinId(String(body.bank_skin))
         : resolveBankSkinId(ctx.profile.bank_skin);
 
+    const bankMotion =
+      body.bank_motion !== undefined
+        ? resolveBankMotionId(String(body.bank_motion))
+        : resolveBankMotionId(ctx.profile.bank_motion);
+
+    const bankGlow =
+      body.bank_glow !== undefined
+        ? resolveBankGlowId(String(body.bank_glow))
+        : resolveBankGlowId(ctx.profile.bank_glow);
+
     let pinnedRewardId: number | null = ctx.profile.pinned_reward_id ?? null;
     if (body.pinned_reward_id !== undefined) {
       if (body.pinned_reward_id === null || body.pinned_reward_id === "") {
@@ -64,12 +78,14 @@ export async function PATCH(req: Request) {
 
     await db.run(
       `UPDATE profiles
-       SET avatar_emoji = ?, color_theme = ?, particle_theme = ?, bank_skin = ?, pinned_reward_id = ?
+       SET avatar_emoji = ?, color_theme = ?, particle_theme = ?, bank_skin = ?, bank_motion = ?, bank_glow = ?, pinned_reward_id = ?
        WHERE id = ? AND household_id = ?`,
       avatarEmoji,
       colorTheme,
       particleTheme,
       bankSkin,
+      bankMotion,
+      bankGlow,
       pinnedRewardId,
       ctx.profile.id,
       ctx.household.id

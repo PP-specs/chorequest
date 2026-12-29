@@ -6,9 +6,15 @@ import { formatMoney } from "@/lib/client-types";
 import { playSound } from "@/lib/sounds";
 import { useDeviceProfile } from "@/lib/device";
 import {
+  DEFAULT_BANK_GLOW_ID,
+  DEFAULT_BANK_MOTION_ID,
   DEFAULT_BANK_SKIN_ID,
   getBankSkinDefinition,
+  resolveBankGlowId,
+  resolveBankMotionId,
   resolveBankSkinId,
+  type BankGlowId,
+  type BankMotionId,
   type BankSkinDefinition,
   type BankSkinId,
 } from "@/lib/bank-skins";
@@ -18,6 +24,8 @@ interface PiggyBankProps {
   moneyMinor: number;
   currencySymbol: string;
   skin?: BankSkinId | string | null;
+  motion?: BankMotionId | string | null;
+  glow?: BankGlowId | string | null;
   dropTrigger?: number;
   droppedAmount?: number;
   breakTrigger?: number;
@@ -320,6 +328,8 @@ export default function PiggyBank({
   moneyMinor,
   currencySymbol,
   skin = DEFAULT_BANK_SKIN_ID,
+  motion = DEFAULT_BANK_MOTION_ID,
+  glow = DEFAULT_BANK_GLOW_ID,
   dropTrigger = 0,
   droppedAmount = 0,
   breakTrigger = 0,
@@ -340,14 +350,20 @@ export default function PiggyBank({
 
   const isVault = credits >= VAULT_THRESHOLD;
   const resolvedSkinId = resolveBankSkinId(skin);
+  const resolvedMotionId = resolveBankMotionId(motion);
+  const resolvedGlowId = resolveBankGlowId(glow);
   const skinDef = getBankSkinDefinition(resolvedSkinId);
   const skinRef = useRef<BankSkinDefinition>(skinDef);
+  const motionRef = useRef<BankMotionId>(resolvedMotionId);
+  const glowRef = useRef<BankGlowId>(resolvedGlowId);
   const applySkinRef = useRef<((def: BankSkinDefinition) => void) | null>(null);
 
   useEffect(() => {
     skinRef.current = skinDef;
+    motionRef.current = resolvedMotionId;
+    glowRef.current = resolvedGlowId;
     applySkinRef.current?.(skinDef);
-  }, [skinDef]);
+  }, [skinDef, resolvedMotionId, resolvedGlowId]);
 
   const stateRef = useRef({
     credits,
@@ -1019,10 +1035,12 @@ export default function PiggyBank({
       vaultTrimMat.emissive.setHex(def.trimEmissive);
       vaultTrimMat.emissiveIntensity = def.trimEmissiveIntensity;
       vaultAccentMat.color.setHex(def.accentGlowColor);
+      doorHalo.visible = def.id !== "none";
       rimLight.color.setHex(def.rimLightColor);
       gleamLight.color.setHex(def.animation === "none" ? 0xfde047 : def.accentGlowColor);
-      skinAuraSprite.visible = def.animation !== "none";
-      skinRaysSprite.visible = def.animation !== "none";
+      const activeGlow = glowRef.current;
+      skinAuraSprite.visible = activeGlow === "aura" || activeGlow === "rays";
+      skinRaysSprite.visible = activeGlow === "rays";
       skinAuraMat.color.setHex(def.accentGlowColor);
       skinRaysMat.color.setHex(def.trimColor);
     };
@@ -1117,7 +1135,7 @@ export default function PiggyBank({
       vaultSparkles.push({ sprite: sp, phase: i * 1.05 });
     }
 
-    // Flush vault door spanning [-1.16, +1.16] with bold skin-colored plate, glowing rim & handle wheel
+    // Flush vault door spanning [-1.16, +1.16] with bold skin-colored plate & handle wheel (no square border or corner dots)
     const doorPivot = new THREE.Group();
     doorPivot.position.set(-1.16, 0, 1.13);
     vaultGroup.add(doorPivot);
@@ -1131,37 +1149,11 @@ export default function PiggyBank({
     doorPanel.position.set(1.16, 0, 0);
     doorPivot.add(doorPanel);
 
-    // Inset glowing border lines on the front door so the door color pops unmistakably
-    const doorInsetHGeo = trackGeo(new THREE.BoxGeometry(1.94, 0.055, 0.03));
-    const doorInsetVGeo = trackGeo(new THREE.BoxGeometry(0.055, 1.66, 0.03));
-    const dTop = new THREE.Mesh(doorInsetHGeo, vaultAccentMat);
-    dTop.position.set(1.16, 0.82, 0.055);
-    const dBot = new THREE.Mesh(doorInsetHGeo, vaultAccentMat);
-    dBot.position.set(1.16, -0.82, 0.055);
-    const dLeft = new THREE.Mesh(doorInsetVGeo, vaultAccentMat);
-    dLeft.position.set(0.21, 0, 0.055);
-    const dRight = new THREE.Mesh(doorInsetVGeo, vaultAccentMat);
-    dRight.position.set(2.11, 0, 0.055);
-    doorPivot.add(dTop, dBot, dLeft, dRight);
-
-    // Four metallic corner rivets on the front door
-    const rivetGeo = trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 12));
-    for (const [rx, ry] of [
-      [0.36, 0.68],
-      [1.96, 0.68],
-      [0.36, -0.68],
-      [1.96, -0.68],
-    ] as [number, number][]) {
-      const rv = new THREE.Mesh(rivetGeo, vaultTrimMat);
-      rv.rotation.x = Math.PI / 2;
-      rv.position.set(rx, ry, 0.06);
-      doorPivot.add(rv);
-    }
-
-    // Glowing halo ring behind the handle wheel
-    const doorHaloGeo = trackGeo(new THREE.TorusGeometry(0.57, 0.032, 12, 40));
+    // Subtle halo ring behind the handle wheel (hidden on classic "none" skin)
+    const doorHaloGeo = trackGeo(new THREE.TorusGeometry(0.57, 0.028, 12, 40));
     const doorHalo = new THREE.Mesh(doorHaloGeo, vaultAccentMat);
-    doorHalo.position.set(1.16, 0, 0.065);
+    doorHalo.position.set(1.16, 0, 0.062);
+    doorHalo.visible = skinRef.current.id !== "none";
     doorPivot.add(doorHalo);
 
     const wheelGroup = new THREE.Group();
@@ -2085,20 +2077,37 @@ export default function PiggyBank({
       piggyGroup.visible = !hideBothForShatter && !showVault;
       vaultGroup.visible = !hideBothForShatter && showVault;
 
-      // Flashy full-body animated skin effects (pure glow & color waves — no hard rings or dots!)
+      // Decoupled skin color waves, backdrop glow/rays, and 3D movement effects
       const activeSkin = skinRef.current;
+      const activeMotion = motionRef.current;
+      const activeGlow = glowRef.current;
       const pulseWave = 0.5 + 0.5 * Math.sin(elapsed * 3.8);
-      if (activeSkin.animation !== "none") {
-        skinAuraSprite.visible = !hideBothForShatter;
-        skinRaysSprite.visible = !hideBothForShatter;
+
+      // 1) Independent backdrop glow & spinning rays
+      const showAura = !hideBothForShatter && (activeGlow === "aura" || activeGlow === "rays");
+      const showRays = !hideBothForShatter && activeGlow === "rays";
+      skinAuraSprite.visible = showAura;
+      skinRaysSprite.visible = showRays;
+      if (showAura) {
         const auraPulse = 3.9 + pulseWave * 0.95;
         skinAuraSprite.scale.set(auraPulse, auraPulse, 1);
+        skinAuraMat.opacity = 0.50 + pulseWave * 0.34;
+        if (activeSkin.animation === "none") {
+          skinAuraMat.color.setHex(activeSkin.accentGlowColor);
+        }
+      }
+      if (showRays) {
         const rayPulse = 4.2 + pulseWave * 1.15;
         skinRaysSprite.scale.set(rayPulse, rayPulse, 1);
         skinRaysMat.rotation = elapsed * (activeSkin.animation === "plasma" ? 1.15 : 0.72);
-        skinAuraMat.opacity = 0.52 + pulseWave * 0.34;
         skinRaysMat.opacity = 0.30 + pulseWave * 0.30;
+        if (activeSkin.animation === "none") {
+          skinRaysMat.color.setHex(activeSkin.trimColor);
+        }
+      }
 
+      // 2) Independent color-shifting shimmer skin effects
+      if (activeSkin.animation !== "none") {
         if (activeSkin.animation === "rainbow") {
           const h1 = (elapsed * 0.22) % 1;
           const h2 = (h1 + 0.33) % 1;
@@ -2202,14 +2211,13 @@ export default function PiggyBank({
           if (grandShineAge < 0) gleamLight.intensity = 4.5 + shimmer * 2.1;
         }
       } else {
-        skinAuraSprite.visible = false;
-        skinRaysSprite.visible = false;
-        vaultAccentMat.opacity = 0.68 + 0.22 * pulseWave;
+        vaultAccentMat.opacity = activeSkin.id === "none" ? 0 : 0.62 + 0.24 * pulseWave;
       }
 
       // Sweeping light position + grand yellow shine flare + staggered gleam
-      gleamLight.position.x = Math.sin(elapsed * (activeSkin.animation !== "none" ? 3.1 : 2.0)) * 2.7;
-      gleamLight.position.y = 0.7 + Math.cos(elapsed * (activeSkin.animation !== "none" ? 2.4 : 1.4)) * 0.9;
+      const fastLight = activeSkin.animation !== "none" || activeMotion !== "none" || activeGlow !== "none";
+      gleamLight.position.x = Math.sin(elapsed * (fastLight ? 3.1 : 2.0)) * 2.7;
+      gleamLight.position.y = 0.7 + Math.cos(elapsed * (fastLight ? 2.4 : 1.4)) * 0.9;
       if (grandShineAge >= 0) {
         gleamLight.intensity = 7.2;
       } else if (activeSkin.animation === "none") {
@@ -2314,29 +2322,26 @@ export default function PiggyBank({
           piggyGroup.scale.lerp(new THREE.Vector3(1, 1, 1), smooth(12));
         }
 
-        // Skin-specific 3D movement choreographies
+        // Independent 3D movement choreographies (driven purely by motion prop)
         let moveX = 0;
         let moveY = 0;
         let moveRz = 0;
         let moveRyAdd = 0;
         let moveRxAdd = 0;
         let moveScale = 1;
-        if (activeSkin.animation === "rainbow") {
-          // Playful Figure-8 Dance + joyful tilt wobble + rhythmic bounce
+        if (activeMotion === "dance") {
           moveX = Math.sin(elapsed * 1.8) * 0.14;
           moveY = Math.sin(elapsed * 3.6) * 0.10;
           moveRz = Math.sin(elapsed * 2.4) * 0.09;
           moveRyAdd = Math.sin(elapsed * 1.8) * 0.36;
           moveRxAdd = Math.cos(elapsed * 3.6) * 0.08;
-        } else if (activeSkin.animation === "aurora") {
-          // Dreamy weightless float & wide graceful side-to-side drift
+        } else if (activeMotion === "float") {
           moveX = Math.sin(elapsed * 0.9) * 0.18;
           moveY = Math.sin(elapsed * 1.45) * 0.14;
           moveRz = Math.sin(elapsed * 0.9) * 0.055;
           moveRyAdd = Math.sin(elapsed * 0.75) * 0.28;
           moveRxAdd = Math.sin(elapsed * 1.2) * 0.07;
-        } else if (activeSkin.animation === "plasma") {
-          // Energetic Reactor Pulse + snappy micro-hop + subtle power vibration
+        } else if (activeMotion === "pulse") {
           const hop = Math.abs(Math.sin(elapsed * 3.8));
           const flare = Math.pow(0.5 + 0.5 * Math.sin(elapsed * 5.2), 3);
           moveX = Math.sin(elapsed * 34) * flare * 0.032;
@@ -2344,8 +2349,7 @@ export default function PiggyBank({
           moveRz = Math.sin(elapsed * 28) * flare * 0.045;
           moveScale = 1 + 0.055 * flare;
           moveRyAdd = Math.sin(elapsed * 2.1) * 0.22;
-        } else if (activeSkin.animation === "holo") {
-          // Sleek 360° Showcase Turntable spin + wave tilt
+        } else if (activeMotion === "spin") {
           moveY = Math.sin(elapsed * 1.9) * 0.07;
           moveRyAdd = elapsed * 0.85;
           moveRxAdd = Math.sin(elapsed * 1.4) * 0.12;
@@ -2358,12 +2362,12 @@ export default function PiggyBank({
           if (st.clickShake <= 0.002) {
             piggyGroup.rotation.z += (moveRz - piggyGroup.rotation.z) * smooth(10);
           }
-          if (activeSkin.animation === "plasma") {
+          if (activeMotion === "pulse") {
             piggyGroup.scale.lerp(new THREE.Vector3(moveScale, moveScale, moveScale), smooth(14));
           }
         }
         const targetRy =
-          activeSkin.animation === "holo"
+          activeMotion === "spin"
             ? moveRyAdd + st.hoverX * 0.45
             : -0.36 + st.hoverX * 0.45 + Math.sin(elapsed * 0.9) * 0.07 + moveRyAdd;
         const targetRx = 0.12 - st.hoverY * 0.25 + moveRxAdd;
@@ -2396,19 +2400,19 @@ export default function PiggyBank({
         let vMoveRxAdd = 0;
         let vScaleMult = 1;
         if (!activeUpgrade && !activeVaultDrop) {
-          if (activeSkin.animation === "rainbow") {
+          if (activeMotion === "dance") {
             vMoveX = Math.sin(elapsed * 1.8) * 0.12;
             vMoveY = Math.sin(elapsed * 3.6) * 0.09;
             vMoveRz = Math.sin(elapsed * 2.4) * 0.07;
             vMoveRyAdd = Math.sin(elapsed * 1.6) * 0.28;
             vMoveRxAdd = Math.cos(elapsed * 3.2) * 0.06;
-          } else if (activeSkin.animation === "aurora") {
+          } else if (activeMotion === "float") {
             vMoveX = Math.sin(elapsed * 0.9) * 0.15;
             vMoveY = Math.sin(elapsed * 1.45) * 0.12;
             vMoveRz = Math.sin(elapsed * 0.9) * 0.05;
             vMoveRyAdd = Math.sin(elapsed * 0.75) * 0.24;
             vMoveRxAdd = Math.sin(elapsed * 1.2) * 0.06;
-          } else if (activeSkin.animation === "plasma") {
+          } else if (activeMotion === "pulse") {
             const hop = Math.abs(Math.sin(elapsed * 3.8));
             const flare = Math.pow(0.5 + 0.5 * Math.sin(elapsed * 5.2), 3);
             vMoveX = Math.sin(elapsed * 34) * flare * 0.028;
@@ -2416,7 +2420,7 @@ export default function PiggyBank({
             vMoveRz = Math.sin(elapsed * 28) * flare * 0.038;
             vScaleMult = 1 + 0.05 * flare;
             vMoveRyAdd = Math.sin(elapsed * 2.0) * 0.20;
-          } else if (activeSkin.animation === "holo") {
+          } else if (activeMotion === "spin") {
             vMoveY = Math.sin(elapsed * 1.9) * 0.06;
             vMoveRyAdd = Math.sin(elapsed * 1.05) * 0.62;
             vMoveRxAdd = Math.sin(elapsed * 1.4) * 0.10;

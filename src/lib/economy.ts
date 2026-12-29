@@ -115,7 +115,9 @@ export function toPublicProfile(p: Profile): PublicProfile {
     avatar_emoji: p.avatar_emoji,
     color_theme: p.color_theme,
     particle_theme: p.particle_theme ?? null,
-    bank_skin: p.bank_skin || "classic",
+    bank_skin: p.bank_skin || "none",
+    bank_motion: p.bank_motion || "none",
+    bank_glow: p.bank_glow || "none",
     pinned_reward_id: p.pinned_reward_id ?? null,
     full_safe_locked: p.full_safe_locked ? 1 : 0,
     has_pin: p.role === "PARENT",
@@ -3272,7 +3274,7 @@ export async function getDashboardVersionStamp(
     pk_sig: string;
   }>(
     `SELECT
-      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(particle_theme,'') || ':' || COALESCE(bank_skin,'classic') || ':' || COALESCE(pinned_reward_id,0) || ':' || COALESCE(bonus_muted_until,'') || ':' || COALESCE(locked_credits,0) || ':' || COALESCE(full_safe_locked,0)), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(particle_theme,'') || ':' || COALESCE(bank_skin,'none') || ':' || COALESCE(bank_motion,'none') || ':' || COALESCE(bank_glow,'none') || ':' || COALESCE(pinned_reward_id,0) || ':' || COALESCE(bonus_muted_until,'') || ':' || COALESCE(locked_credits,0) || ':' || COALESCE(full_safe_locked,0)), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
       (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_reward || ':' || is_active || ':' || max_per_period || ':' || verification_mode || ':' || COALESCE(assigned_kid_id,0) || ':' || COALESCE(early_bird_cutoff,'') || ':' || COALESCE(early_bird_bonus,0)), '') FROM quests WHERE household_id = ?) AS quests_sig,
       (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_cost || ':' || is_active || ':' || COALESCE(stock,-1)), '') FROM rewards WHERE household_id = ?) AS rewards_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'PENDING_APPROVAL' THEN 1 WHEN 'CREDITED' THEN 100 WHEN 'REJECTED' THEN 10000 WHEN 'REVOKED' THEN 1000000 ELSE 0 END), 0) FROM quest_logs WHERE household_id = ?) AS logs_sig,
@@ -3326,7 +3328,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
-    "st8",
+    "st9",
     household.id,
     household.name,
     household.icon,
@@ -3401,14 +3403,14 @@ export async function getSessionVersionStamp(
 ): Promise<string> {
   const agg = await db.get<{ profiles_sig: string; pk_sig: string }>(
     `SELECT
-      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(particle_theme,'') || ':' || COALESCE(bank_skin,'classic') || ':' || COALESCE(pinned_reward_id,0) || ':' || COALESCE(full_safe_locked,0)), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(particle_theme,'') || ':' || COALESCE(bank_skin,'none') || ':' || COALESCE(bank_motion,'none') || ':' || COALESCE(bank_glow,'none') || ':' || COALESCE(pinned_reward_id,0) || ':' || COALESCE(full_safe_locked,0)), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
       (SELECT COALESCE(GROUP_CONCAT(DISTINCT profile_id), '') FROM passkey_credentials WHERE household_id = ?) AS pk_sig`,
     household.id,
     household.id
   );
 
   const raw = [
-    "st8",
+    "st9",
     household.id,
     household.name,
     household.icon,
