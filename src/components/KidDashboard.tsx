@@ -23,6 +23,8 @@ import {
   Lock,
   MessageCircle,
   Pencil,
+  Pin,
+  PinOff,
   ShoppingBag,
   Snowflake,
   Sparkles,
@@ -32,6 +34,7 @@ import {
   VolumeX,
   XCircle,
 } from "lucide-react";
+import ActivityHeatmapAndRecords from "@/components/ActivityHeatmapAndRecords";
 import CustomIconPicker from "@/components/CustomIconPicker";
 import CreditGoalsCard from "@/components/CreditGoalsCard";
 import EarningsChart from "@/components/EarningsChart";
@@ -42,6 +45,7 @@ import NotificationManager, {
 } from "@/components/NotificationManager";
 import PhotoAttachments from "@/components/PhotoAttachments";
 import PiggyBank from "@/components/PiggyBank";
+import PinnedRewardCard from "@/components/PinnedRewardCard";
 import SavingsLockControl from "@/components/SavingsLockControl";
 import {
   ActiveRemindersList,
@@ -52,6 +56,11 @@ import SoundToggle from "@/components/SoundToggle";
 import StatusWidgets from "@/components/StatusWidgets";
 import ThemePicker from "@/components/ThemePicker";
 import { KidWeeklyDigestCard } from "@/components/WeeklyDigestCard";
+import {
+  BANK_SKINS,
+  resolveBankSkinId,
+  type BankSkinId,
+} from "@/lib/bank-skins";
 import {
   applyPreferredTheme,
   applyThemeToDocument,
@@ -314,6 +323,8 @@ export default function KidDashboard() {
   const [customIcon, setCustomIcon] = useState("🦊");
   const [draftTheme, setDraftTheme] = useState<ThemeId>("indigo");
   const [draftParticle, setDraftParticle] = useState<ParticleChoice>("sync");
+  const [draftBankSkin, setDraftBankSkin] = useState<BankSkinId>("classic");
+  const [pinBusy, setPinBusy] = useState(false);
 
   useEffect(() => {
     if (!data?.profile || iconModalOpen) return;
@@ -1083,6 +1094,7 @@ export default function KidDashboard() {
   function closeCustomizeModal() {
     if (data?.profile) {
       applyPreferredTheme(data.profile.color_theme, data.profile.particle_theme);
+      setDraftBankSkin(resolveBankSkinId(data.profile.bank_skin));
     }
     setIconModalOpen(false);
   }
@@ -1100,6 +1112,7 @@ export default function KidDashboard() {
           avatar_emoji: cleaned,
           color_theme: draftTheme,
           particle_theme: draftParticle,
+          bank_skin: draftBankSkin,
         }),
       });
       const json = await res.json();
@@ -1109,12 +1122,37 @@ export default function KidDashboard() {
       }
       applyThemeToDocument(draftTheme, draftParticle);
       setIconModalOpen(false);
-      setBanner({ type: "success", text: "Saved your icon & theme!" });
+      setBanner({ type: "success", text: "Saved your icon, theme & bank skin!" });
       await loadDashboard();
     } catch {
       setBanner({ type: "error", text: "Network error updating profile" });
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function handleTogglePinReward(rewardId: number | null) {
+    setPinBusy(true);
+    try {
+      const res = await fetch("/api/profiles/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinned_reward_id: rewardId }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "error", text: json.error || "Could not update pinned target" });
+        return;
+      }
+      setBanner({
+        type: "success",
+        text: rewardId ? "Pinned reward target to your home screen!" : "Unpinned reward target.",
+      });
+      await loadDashboard();
+    } catch {
+      setBanner({ type: "error", text: "Network error updating pinned target" });
+    } finally {
+      setPinBusy(false);
     }
   }
 
@@ -1516,6 +1554,7 @@ export default function KidDashboard() {
               setDraftParticle(
                 pref?.particleChoice ?? resolveParticleChoice(profile.particle_theme)
               );
+              setDraftBankSkin(resolveBankSkinId(profile.bank_skin));
               setIconModalOpen(true);
             }}
             className="flex items-center gap-2.5 sm:gap-3 min-w-0 group text-left rounded-2xl p-1 -m-1 hover:bg-white/5 transition"
@@ -1663,6 +1702,11 @@ export default function KidDashboard() {
                     credits={shownCredits}
                     moneyMinor={shownMoneyMinor}
                     currencySymbol={household.currency_symbol}
+                    skin={
+                      iconModalOpen
+                        ? draftBankSkin
+                        : resolveBankSkinId(profile.bank_skin)
+                    }
                     dropTrigger={dropTrigger}
                     droppedAmount={droppedAmount}
                     breakTrigger={breakTrigger}
@@ -1682,6 +1726,11 @@ export default function KidDashboard() {
                   credits={shownCredits}
                   moneyMinor={shownMoneyMinor}
                   currencySymbol={household.currency_symbol}
+                  skin={
+                    iconModalOpen
+                      ? draftBankSkin
+                      : resolveBankSkinId(profile.bank_skin)
+                  }
                   dropTrigger={dropTrigger}
                   droppedAmount={droppedAmount}
                   breakTrigger={breakTrigger}
@@ -1730,10 +1779,33 @@ export default function KidDashboard() {
             <SavingsLockControl
               spendableCredits={wallet.available_credits}
               lockedCredits={wallet.locked_credits}
+              fullSafeLocked={Boolean(wallet.full_safe_locked)}
               onUpdated={loadDashboard}
               onSuccess={(text) => setBanner({ type: "success", text })}
               onError={(text) => setBanner({ type: "error", text })}
             />
+            {(() => {
+              const pinnedReward = profile.pinned_reward_id
+                ? rewards.find((r) => r.id === profile.pinned_reward_id)
+                : null;
+              if (!pinnedReward) return null;
+              const goalPace =
+                (data.creditGoals || []).find((g) => g.avg_daily_credits > 0)
+                  ?.avg_daily_credits ??
+                (data.weeklyDigest ? data.weeklyDigest.earned_7d / 7 : 0);
+              return (
+                <PinnedRewardCard
+                  reward={pinnedReward}
+                  savedCredits={wallet.saved_credits ?? wallet.available_credits}
+                  availableCredits={wallet.available_credits}
+                  avgDailyCredits={goalPace}
+                  buying={busyId === `buy-${pinnedReward.id}`}
+                  unpinning={pinBusy}
+                  onBuyNow={handleBuyReward}
+                  onUnpin={() => handleTogglePinReward(null)}
+                />
+              );
+            })()}
           </div>
         </section>
 
@@ -2221,6 +2293,15 @@ export default function KidDashboard() {
               timezone={household.timezone}
             />
 
+            <ActivityHeatmapAndRecords
+              fixedKidId={profile.id}
+              refreshKey={
+                (wallet.today_completed_count ?? 0) * 1000 +
+                (wallet.saved_credits ?? wallet.available_credits)
+              }
+              timezone={household.timezone}
+            />
+
             <section className="rounded-2xl border border-indigo-400/20 bg-slate-900/80 p-3.5 sm:p-5 space-y-3 shadow-lg">
               <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-indigo-300" />
@@ -2336,9 +2417,44 @@ export default function KidDashboard() {
                       <span className="text-4xl">{reward.icon}</span>
                       <div className="flex flex-col items-end gap-1 shrink-0">
                         {!isCash && (
-                          <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30 tabular-nums">
-                            {reward.credit_cost} cr
-                          </span>
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30 tabular-nums">
+                              {reward.credit_cost} cr
+                            </span>
+                            <button
+                              type="button"
+                              disabled={pinBusy}
+                              onClick={() => {
+                                playSound("tap");
+                                handleTogglePinReward(
+                                  profile.pinned_reward_id === reward.id
+                                    ? null
+                                    : reward.id
+                                );
+                              }}
+                              title={
+                                profile.pinned_reward_id === reward.id
+                                  ? "Unpin from home screen"
+                                  : "Save for this (pin to home screen)"
+                              }
+                              aria-label={
+                                profile.pinned_reward_id === reward.id
+                                  ? `Unpin ${reward.title}`
+                                  : `Pin ${reward.title} as target`
+                              }
+                              className={`p-1.5 rounded-full border transition disabled:opacity-50 ${
+                                profile.pinned_reward_id === reward.id
+                                  ? "bg-amber-400/25 border-amber-400/60 text-amber-200"
+                                  : "bg-slate-950/60 border-white/10 text-slate-400 hover:text-white hover:border-white/30"
+                              }`}
+                            >
+                              {profile.pinned_reward_id === reward.id ? (
+                                <PinOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Pin className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
                         )}
                         {reward.stock !== null && (
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
@@ -2746,6 +2862,51 @@ export default function KidDashboard() {
               applyThemeToDocument(draftTheme, nextParticle, false);
             }}
           />
+
+          <div className="space-y-2 pt-2 border-t border-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                3D Piggy Bank / Vault Skin
+              </span>
+              <span className="text-[11px] font-semibold text-amber-300">
+                {BANK_SKINS.find((s) => s.id === draftBankSkin)?.name ?? "Classic"}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-2">
+              {BANK_SKINS.map((skin) => {
+                const selected = draftBankSkin === skin.id;
+                return (
+                  <button
+                    key={skin.id}
+                    type="button"
+                    onClick={() => {
+                      playSound("tap");
+                      setDraftBankSkin(skin.id);
+                    }}
+                    title={skin.name}
+                    aria-label={`${skin.name} skin`}
+                    aria-pressed={selected}
+                    className={`flex flex-col items-center gap-1 p-1.5 rounded-xl border transition ${
+                      selected
+                        ? "border-amber-300 bg-white/10 ring-1 ring-amber-300/60"
+                        : "border-white/10 bg-slate-950/60 hover:border-white/25"
+                    }`}
+                  >
+                    <span
+                      className="w-6 h-6 rounded-full border-2 shadow-inner"
+                      style={{
+                        background: `radial-gradient(circle at 30% 30%, ${skin.trimHex}, ${skin.swatchHex})`,
+                        borderColor: selected ? "#fef08a" : "rgba(255,255,255,0.2)",
+                      }}
+                    />
+                    <span className="text-[9px] font-bold text-slate-200 truncate w-full text-center">
+                      {skin.name.split(" ")[0]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <div className="flex gap-2 pt-1">
             <button
               type="button"

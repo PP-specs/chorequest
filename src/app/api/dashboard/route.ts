@@ -77,11 +77,9 @@ export async function GET(req: Request) {
 
     const kidProfiles = allProfiles.filter((p) => p.role === "KID");
     const rolledCount = await rollExpiredRecurringReminders(db, household);
-    const [dispatched, overdueDispatched] = await Promise.all([
-      dispatchDueRemindersForHousehold(db, household.id),
-      dispatchOverdueParentReminders(db, household.id),
-      pruneOldPhotos(db, household.id),
-    ]);
+    const dispatched = await dispatchDueRemindersForHousehold(db, household.id);
+    const overdueDispatched = await dispatchOverdueParentReminders(db, household.id);
+    await pruneOldPhotos(db, household.id);
 
     let dailyStreakBonus: {
       credits: number;

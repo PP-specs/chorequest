@@ -11,9 +11,17 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const action = body?.action === "UNLOCK" ? "UNLOCK" : body?.action === "LOCK" ? "LOCK" : null;
+    const rawAction = String(body?.action || "").toUpperCase();
+    const action =
+      rawAction === "UNLOCK"
+        ? "UNLOCK"
+        : rawAction === "LOCK_FULL"
+          ? "LOCK_FULL"
+          : rawAction === "LOCK"
+            ? "LOCK"
+            : null;
     if (!action) {
-      throw new EconomyError("Action must be LOCK or UNLOCK", 400);
+      throw new EconomyError("Action must be LOCK, LOCK_FULL, or UNLOCK", 400);
     }
 
     const amount =

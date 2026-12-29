@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Lock, Unlock } from "lucide-react";
+import { Lock, ShieldCheck, Unlock } from "lucide-react";
 import { playSound } from "@/lib/sounds";
 
 interface SavingsLockControlProps {
   spendableCredits: number;
   lockedCredits: number;
+  fullSafeLocked?: boolean;
   onUpdated: () => Promise<void> | void;
   onSuccess?: (text: string) => void;
   onError?: (text: string) => void;
@@ -17,6 +18,7 @@ const REQUIRED_UNLOCK_TAPS = 5;
 export default function SavingsLockControl({
   spendableCredits,
   lockedCredits,
+  fullSafeLocked = false,
   onUpdated,
   onSuccess,
   onError,
@@ -66,8 +68,37 @@ export default function SavingsLockControl({
     }
   }
 
+  async function handleLockFullSafe() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/savings/lock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "LOCK_FULL" }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        playSound("pinError");
+        onError?.(json.error || "Could not enable Full Safe Lock");
+        return;
+      }
+      playSound("vaultToggle");
+      setOpenLockInput(false);
+      setUnlockTaps(0);
+      onSuccess?.(
+        "🛡️ Full Safe Locked! All current & future credits will auto-lock until unlocked."
+      );
+      await onUpdated();
+    } catch {
+      onError?.("Network error locking full safe");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleLockTap() {
-    if (busy || lockedCredits <= 0) return;
+    if (busy || (lockedCredits <= 0 && !fullSafeLocked)) return;
 
     if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
     const nextTaps = unlockTaps + 1;
@@ -97,7 +128,11 @@ export default function SavingsLockControl({
         return;
       }
       playSound("pinSuccess");
-      onSuccess?.(`🔓 Unlocked ${lockedCredits} credits — ready to spend!`);
+      onSuccess?.(
+        fullSafeLocked
+          ? `🔓 Full Safe unlocked! ${lockedCredits} credits are ready to spend.`
+          : `🔓 Unlocked ${lockedCredits} credits — ready to spend!`
+      );
       await onUpdated();
     } catch {
       onError?.("Network error unlocking credits");
@@ -106,13 +141,25 @@ export default function SavingsLockControl({
     }
   }
 
-  if (spendableCredits <= 0 && lockedCredits <= 0) {
-    return null;
+  if (spendableCredits <= 0 && lockedCredits <= 0 && !fullSafeLocked) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={handleLockFullSafe}
+          disabled={busy}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/70 hover:bg-amber-500/20 border border-white/15 hover:border-amber-400/35 text-xs font-semibold text-slate-200 transition disabled:opacity-50"
+        >
+          <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
+          Lock Full Safe
+        </button>
+      </div>
+    );
   }
 
-  if (lockedCredits === 0 && !openLockInput) {
+  if (lockedCredits === 0 && !fullSafeLocked && !openLockInput) {
     return (
-      <div className="flex items-center justify-start">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => {
@@ -125,20 +172,41 @@ export default function SavingsLockControl({
           <Lock className="w-3.5 h-3.5 text-indigo-300" />
           Lock Credits
         </button>
+        <button
+          type="button"
+          onClick={handleLockFullSafe}
+          disabled={busy}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-950/70 hover:bg-amber-500/20 border border-white/15 hover:border-amber-400/35 text-xs font-semibold text-amber-200 transition disabled:opacity-50"
+        >
+          <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
+          Lock Full Safe
+        </button>
       </div>
     );
   }
 
+  const isLockedState = lockedCredits > 0 || fullSafeLocked;
+
   return (
-    <div className="rounded-2xl bg-slate-950/60 border border-white/10 p-3 space-y-2.5">
+    <div
+      className={`rounded-2xl p-3 space-y-2.5 border ${
+        fullSafeLocked
+          ? "bg-amber-500/10 border-amber-400/30"
+          : "bg-slate-950/60 border-white/10"
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs">
-          {lockedCredits > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {isLockedState ? (
             <button
               type="button"
               onClick={handleLockTap}
               disabled={busy}
-              aria-label={`Locked ${lockedCredits} credits. Tap lock icon ${REQUIRED_UNLOCK_TAPS - unlockTaps} more times to unlock`}
+              aria-label={
+                fullSafeLocked
+                  ? `Full safe locked (${lockedCredits} credits). Tap ${REQUIRED_UNLOCK_TAPS - unlockTaps} more times to unlock`
+                  : `Locked ${lockedCredits} credits. Tap lock icon ${REQUIRED_UNLOCK_TAPS - unlockTaps} more times to unlock`
+              }
               title="Tap lock icon 5 times to unlock credits for spending"
               className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-amber-400/35 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 font-bold transition ${
                 shakeTick ? "animate-shake" : ""
@@ -146,10 +214,16 @@ export default function SavingsLockControl({
             >
               {unlockTaps >= 4 ? (
                 <Unlock className="w-3.5 h-3.5 text-emerald-300" />
+              ) : fullSafeLocked ? (
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
               ) : (
                 <Lock className="w-3.5 h-3.5 text-amber-300" />
               )}
-              <span className="tabular-nums">Locked: {lockedCredits} cr</span>
+              <span className="tabular-nums">
+                {fullSafeLocked
+                  ? `Full Safe Locked · ${lockedCredits} cr`
+                  : `Locked: ${lockedCredits} cr`}
+              </span>
               <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-950/80 text-amber-300">
                 {unlockTaps > 0
                   ? `${unlockTaps}/${REQUIRED_UNLOCK_TAPS}`
@@ -162,25 +236,43 @@ export default function SavingsLockControl({
               <span>Lock credits from spending</span>
             </span>
           )}
+          {fullSafeLocked && (
+            <span className="text-[11px] font-medium text-amber-200/80">
+              Auto-locks new credits
+            </span>
+          )}
         </div>
 
-        {spendableCredits > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              playSound("tap");
-              setAmountInput(String(Math.min(50, spendableCredits)));
-              setOpenLockInput((v) => !v);
-            }}
-            className="px-2.5 py-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-100 text-xs font-bold transition inline-flex items-center gap-1"
-          >
-            <Lock className="w-3 h-3" />
-            {openLockInput ? "Close" : lockedCredits > 0 ? "Lock More" : "Lock Credits"}
-          </button>
+        {!fullSafeLocked && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {spendableCredits > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  playSound("tap");
+                  setAmountInput(String(Math.min(50, spendableCredits)));
+                  setOpenLockInput((v) => !v);
+                }}
+                className="px-2.5 py-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-100 text-xs font-bold transition inline-flex items-center gap-1"
+              >
+                <Lock className="w-3 h-3" />
+                {openLockInput ? "Close" : lockedCredits > 0 ? "Lock More" : "Lock Credits"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLockFullSafe}
+              disabled={busy}
+              className="px-2.5 py-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 text-amber-100 text-xs font-bold transition inline-flex items-center gap-1 disabled:opacity-50"
+            >
+              <ShieldCheck className="w-3 h-3" />
+              Lock Full Safe
+            </button>
+          </div>
         )}
       </div>
 
-      {lockedCredits > 0 && unlockTaps > 0 && (
+      {isLockedState && unlockTaps > 0 && (
         <div className="flex items-center gap-1.5" aria-hidden="true">
           {Array.from({ length: REQUIRED_UNLOCK_TAPS }).map((_, i) => (
             <span
@@ -193,7 +285,7 @@ export default function SavingsLockControl({
         </div>
       )}
 
-      {openLockInput && spendableCredits > 0 && (
+      {!fullSafeLocked && openLockInput && spendableCredits > 0 && (
         <form onSubmit={handleLockSubmit} className="space-y-2 pt-1 border-t border-white/10">
           <div className="flex flex-wrap gap-1.5">
             {[

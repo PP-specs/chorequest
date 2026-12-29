@@ -36,6 +36,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import ActivityHeatmapAndRecords from "@/components/ActivityHeatmapAndRecords";
 import CustomIconPicker from "@/components/CustomIconPicker";
 import EarningsChart from "@/components/EarningsChart";
 import FamilyMessages from "@/components/FamilyMessages";
@@ -2141,6 +2142,10 @@ export default function ParentDashboard() {
               investmentEnabled={Boolean(household.investment_bonus_enabled)}
               investmentBps={household.investment_bonus_bps ?? 200}
               investmentIntervalDays={household.investment_bonus_interval_days ?? 1}
+              timezone={household.timezone}
+            />
+            <ActivityHeatmapAndRecords
+              kids={kids}
               timezone={household.timezone}
             />
             {data.weeklyDigest && (

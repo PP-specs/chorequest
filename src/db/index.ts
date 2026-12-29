@@ -85,9 +85,12 @@ CREATE TABLE IF NOT EXISTS profiles (
   avatar_emoji TEXT NOT NULL DEFAULT '🧒',
   color_theme TEXT NOT NULL DEFAULT 'indigo',
   particle_theme TEXT,
+  bank_skin TEXT NOT NULL DEFAULT 'classic',
+  pinned_reward_id INTEGER REFERENCES rewards(id) ON DELETE SET NULL,
   pin_hash TEXT,
   bonus_muted_until TEXT,
   locked_credits INTEGER NOT NULL DEFAULT 0,
+  full_safe_locked INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -435,6 +438,21 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
   }
   if (!cols.some((c) => c.name === "particle_theme")) {
     await db.exec("ALTER TABLE profiles ADD COLUMN particle_theme TEXT;");
+  }
+  if (!cols.some((c) => c.name === "bank_skin")) {
+    await db.exec(
+      "ALTER TABLE profiles ADD COLUMN bank_skin TEXT NOT NULL DEFAULT 'classic';"
+    );
+  }
+  if (!cols.some((c) => c.name === "pinned_reward_id")) {
+    await db.exec(
+      "ALTER TABLE profiles ADD COLUMN pinned_reward_id INTEGER;"
+    );
+  }
+  if (!cols.some((c) => c.name === "full_safe_locked")) {
+    await db.exec(
+      "ALTER TABLE profiles ADD COLUMN full_safe_locked INTEGER NOT NULL DEFAULT 0;"
+    );
   }
   if (!cols.some((c) => c.name === "locked_credits")) {
     await db.exec(

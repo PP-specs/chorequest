@@ -8,7 +8,10 @@ import type {
   EarningsStatsResponse,
   FamilyMessage,
   FamilyWeeklyDigest,
+  HeatmapDayCell,
+  HeatmapDayChore,
   Household,
+  KidActivityInsights,
   KidCreditGoal,
   KidCreditGoalWithProgress,
   KidReminder,
@@ -112,6 +115,9 @@ export function toPublicProfile(p: Profile): PublicProfile {
     avatar_emoji: p.avatar_emoji,
     color_theme: p.color_theme,
     particle_theme: p.particle_theme ?? null,
+    bank_skin: p.bank_skin || "classic",
+    pinned_reward_id: p.pinned_reward_id ?? null,
+    full_safe_locked: p.full_safe_locked ? 1 : 0,
     has_pin: p.role === "PARENT",
     bonus_muted_until: p.bonus_muted_until ?? null,
   };
@@ -190,8 +196,8 @@ export async function getKidWallet(
       kidId,
       household.id
     ),
-    db.get<{ locked_credits: number }>(
-      "SELECT COALESCE(locked_credits, 0) AS locked_credits FROM profiles WHERE id = ? AND household_id = ?",
+    db.get<{ locked_credits: number; full_safe_locked: number }>(
+      "SELECT COALESCE(locked_credits, 0) AS locked_credits, COALESCE(full_safe_locked, 0) AS full_safe_locked FROM profiles WHERE id = ? AND household_id = ?",
       kidId,
       household.id
     ),
@@ -304,9 +310,12 @@ export async function getKidWallet(
     );
 
   const saved_credits = totals.available_credits;
+  const full_safe_locked = Boolean(lockRow?.full_safe_locked);
   const locked_credits =
     saved_credits > 0
-      ? Math.min(saved_credits, Math.max(0, lockRow?.locked_credits ?? 0))
+      ? full_safe_locked
+        ? saved_credits
+        : Math.min(saved_credits, Math.max(0, lockRow?.locked_credits ?? 0))
       : 0;
   const spendable_credits = saved_credits - locked_credits;
 
@@ -314,6 +323,7 @@ export async function getKidWallet(
     kid_id: kidId,
     available_credits: spendable_credits,
     locked_credits,
+    full_safe_locked,
     saved_credits,
     escrow_credits: totals.escrow_credits,
     lifetime_earned: Math.max(0, totals.lifetime_earned),
@@ -619,7 +629,7 @@ export async function updateLockedSavings(
   db: DbExecutor,
   household: Household,
   kidId: number,
-  action: "LOCK" | "UNLOCK",
+  action: "LOCK" | "LOCK_FULL" | "UNLOCK",
   amount?: number
 ): Promise<KidWallet> {
   return withTransaction(db, async (tx) => {
@@ -630,7 +640,15 @@ export async function updateLockedSavings(
 
     if (action === "UNLOCK") {
       await tx.run(
-        "UPDATE profiles SET locked_credits = 0 WHERE id = ? AND household_id = ?",
+        "UPDATE profiles SET locked_credits = 0, full_safe_locked = 0 WHERE id = ? AND household_id = ?",
+        kidId,
+        household.id
+      );
+    } else if (action === "LOCK_FULL") {
+      const currentWallet = await getKidWallet(tx, kidId, household);
+      await tx.run(
+        "UPDATE profiles SET full_safe_locked = 1, locked_credits = ? WHERE id = ? AND household_id = ?",
+        Math.max(0, currentWallet.saved_credits),
         kidId,
         household.id
       );
@@ -640,6 +658,12 @@ export async function updateLockedSavings(
         throw new EconomyError("Enter a positive credit amount to lock", 400);
       }
       const currentWallet = await getKidWallet(tx, kidId, household);
+      if (currentWallet.full_safe_locked) {
+        throw new EconomyError(
+          "Full safe lock is active — all credits are already locked",
+          400
+        );
+      }
       if (lockAmt > currentWallet.available_credits) {
         throw new EconomyError(
           `You only have ${currentWallet.available_credits} unlocked spendable credits available`,
@@ -3248,7 +3272,7 @@ export async function getDashboardVersionStamp(
     pk_sig: string;
   }>(
     `SELECT
-      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(particle_theme,'') || ':' || COALESCE(bonus_muted_until,'') || ':' || COALESCE(locked_credits,0)), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(particle_theme,'') || ':' || COALESCE(bank_skin,'classic') || ':' || COALESCE(pinned_reward_id,0) || ':' || COALESCE(bonus_muted_until,'') || ':' || COALESCE(locked_credits,0) || ':' || COALESCE(full_safe_locked,0)), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
       (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_reward || ':' || is_active || ':' || max_per_period || ':' || verification_mode || ':' || COALESCE(assigned_kid_id,0) || ':' || COALESCE(early_bird_cutoff,'') || ':' || COALESCE(early_bird_bonus,0)), '') FROM quests WHERE household_id = ?) AS quests_sig,
       (SELECT COALESCE(GROUP_CONCAT(id || ':' || title || ':' || credit_cost || ':' || is_active || ':' || COALESCE(stock,-1)), '') FROM rewards WHERE household_id = ?) AS rewards_sig,
       (SELECT COUNT(*) || ':' || COALESCE(MAX(id),0) || ':' || COALESCE(SUM(CASE status WHEN 'PENDING_APPROVAL' THEN 1 WHEN 'CREDITED' THEN 100 WHEN 'REJECTED' THEN 10000 WHEN 'REVOKED' THEN 1000000 ELSE 0 END), 0) FROM quest_logs WHERE household_id = ?) AS logs_sig,
@@ -3302,7 +3326,7 @@ export async function getDashboardVersionStamp(
   );
 
   const raw = [
-    "st7",
+    "st8",
     household.id,
     household.name,
     household.icon,
@@ -3377,14 +3401,14 @@ export async function getSessionVersionStamp(
 ): Promise<string> {
   const agg = await db.get<{ profiles_sig: string; pk_sig: string }>(
     `SELECT
-      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(particle_theme,'')), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
+      (SELECT COALESCE(GROUP_CONCAT(id || ':' || name || ':' || role || ':' || avatar_emoji || ':' || COALESCE(color_theme,'') || ':' || COALESCE(particle_theme,'') || ':' || COALESCE(bank_skin,'classic') || ':' || COALESCE(pinned_reward_id,0) || ':' || COALESCE(full_safe_locked,0)), '') FROM profiles WHERE household_id = ?) AS profiles_sig,
       (SELECT COALESCE(GROUP_CONCAT(DISTINCT profile_id), '') FROM passkey_credentials WHERE household_id = ?) AS pk_sig`,
     household.id,
     household.id
   );
 
   const raw = [
-    "st7",
+    "st8",
     household.id,
     household.name,
     household.icon,
@@ -4328,5 +4352,268 @@ export async function getEarningsStats(
     avg_daily_quests,
     chore_avg_times,
     buckets,
+  };
+}
+
+function getMondayWeekStartKey(dayKey: string): string {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  const dow = dt.getUTCDay(); // 0 = Sun .. 6 = Sat
+  const diffToMonday = dow === 0 ? -6 : 1 - dow;
+  return shiftDateKey(dayKey, diffToMonday);
+}
+
+function computeLongestHistoricalStreak(
+  dailyCompletedKeys: string[],
+  frozenKeys: Set<string>
+): number {
+  const completedSet = new Set(dailyCompletedKeys);
+  if (completedSet.size === 0) return 0;
+
+  const sortedCompleted = Array.from(completedSet).sort();
+  const minKey = sortedCompleted[0];
+  const maxKey = sortedCompleted[sortedCompleted.length - 1];
+
+  let longest = 0;
+  let run = 0;
+  let cursor = minKey;
+  let guard = 0;
+  while (cursor <= maxKey && guard < 4000) {
+    if (completedSet.has(cursor)) {
+      run += 1;
+      if (run > longest) longest = run;
+    } else if (frozenKeys.has(cursor)) {
+      // Frozen day preserves the streak without incrementing it.
+    } else {
+      run = 0;
+    }
+    cursor = shiftDateKey(cursor, 1);
+    guard += 1;
+  }
+  return longest;
+}
+
+export async function getKidActivityInsights(
+  db: DbExecutor,
+  household: Household,
+  kidId: number,
+  requestedMonthKey?: string | null,
+  now: Date = new Date()
+): Promise<KidActivityInsights> {
+  const kid = await getProfileById(db, household.id, kidId);
+  if (!kid || kid.role !== "KID") {
+    throw new EconomyError("Kid profile not found", 404);
+  }
+
+  const todayKey = getLocalDateKey(household.timezone, now);
+  const monthKey =
+    requestedMonthKey && /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonthKey.trim())
+      ? requestedMonthKey.trim()
+      : todayKey.slice(0, 7);
+
+  const [yearNum, monthNum] = monthKey.split("-").map(Number);
+  const daysInMonth = new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate();
+  const firstWeekday = new Date(Date.UTC(yearNum, monthNum - 1, 1)).getUTCDay();
+
+  const [ledgerRows, questLogRows, dailyRows, pauseRows, activeDailyQuests] =
+    await Promise.all([
+      db.all<{
+        entry_type: string;
+        available_delta: number;
+        created_at: string;
+      }>(
+        `SELECT entry_type, available_delta, created_at
+         FROM credit_ledger
+         WHERE household_id = ? AND kid_id = ?`,
+        household.id,
+        kidId
+      ),
+      db.all<{
+        quest_title: string;
+        quest_icon: string;
+        credits_awarded: number;
+        completed_at: string | null;
+        logged_at: string;
+      }>(
+        `SELECT q.title AS quest_title, q.icon AS quest_icon,
+                ql.credits_awarded, ql.completed_at, ql.logged_at
+         FROM quest_logs ql
+         JOIN quests q ON q.id = ql.quest_id
+         WHERE ql.household_id = ? AND ql.kid_id = ? AND ql.status = 'CREDITED'
+         ORDER BY COALESCE(ql.completed_at, ql.logged_at) ASC, ql.id ASC`,
+        household.id,
+        kidId
+      ),
+      db.all<{ period_key: string }>(
+        `SELECT DISTINCT ql.period_key
+         FROM quest_logs ql
+         JOIN quests q ON q.id = ql.quest_id
+         WHERE ql.kid_id = ?
+           AND ql.household_id = ?
+           AND ql.status = 'CREDITED'
+           AND q.cadence = 'DAILY'`,
+        kidId,
+        household.id
+      ),
+      db.all<{ start_day_key: string; end_day_key: string }>(
+        `SELECT start_day_key, end_day_key
+         FROM streak_pauses
+         WHERE kid_id = ? AND household_id = ?`,
+        kidId,
+        household.id
+      ),
+      db.all<{ id: number; max_per_period: number }>(
+        `SELECT id, max_per_period
+         FROM quests
+         WHERE household_id = ?
+           AND is_active = 1
+           AND cadence = 'DAILY'
+           AND (assigned_kid_id IS NULL OR assigned_kid_id = ?)`,
+        household.id,
+        kidId
+      ),
+    ]);
+
+  // Expand all pause ranges up through the end of the requested month (or today, whichever is later)
+  const monthLastKey = `${monthKey}-${String(daysInMonth).padStart(2, "0")}`;
+  const freezeHorizon = monthLastKey > todayKey ? monthLastKey : todayKey;
+  const frozenKeys = expandDateRangesToKeys(pauseRows, freezeHorizon);
+  const frozenKeySet = new Set(frozenKeys);
+
+  // Credits earned per day (consistent with Goals & Analytics)
+  const dayCredits = new Map<string, number>();
+  const weekCredits = new Map<string, number>();
+  for (const row of ledgerRows) {
+    const isEarnLike =
+      row.entry_type === "EARN" ||
+      row.entry_type === "REVOKE" ||
+      (row.entry_type === "MANUAL_ADJUST" && row.available_delta > 0);
+    if (!isEarnLike) continue;
+    const dKey = getLocalDateKey(
+      household.timezone,
+      new Date(parseSqlUtcMs(row.created_at))
+    );
+    dayCredits.set(dKey, (dayCredits.get(dKey) ?? 0) + row.available_delta);
+    const wKey = getMondayWeekStartKey(dKey);
+    weekCredits.set(wKey, (weekCredits.get(wKey) ?? 0) + row.available_delta);
+  }
+
+  // Quest completions per day
+  const dayChores = new Map<string, HeatmapDayChore[]>();
+  const dayChoreCount = new Map<string, number>();
+  for (const row of questLogRows) {
+    const ts = row.completed_at || row.logged_at;
+    const dKey = getLocalDateKey(
+      household.timezone,
+      new Date(parseSqlUtcMs(ts))
+    );
+    const list = dayChores.get(dKey) ?? [];
+    list.push({
+      quest_title: row.quest_title,
+      quest_icon: row.quest_icon,
+      credits_awarded: row.credits_awarded,
+      completed_at: ts,
+    });
+    dayChores.set(dKey, list);
+    dayChoreCount.set(dKey, (dayChoreCount.get(dKey) ?? 0) + 1);
+  }
+
+  const dailyTargetCount = activeDailyQuests.reduce(
+    (sum, q) => sum + Math.max(1, q.max_per_period),
+    0
+  );
+
+  // Build calendar month cells
+  const days: HeatmapDayCell[] = [];
+  for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+    const dayKey = `${monthKey}-${String(dayNum).padStart(2, "0")}`;
+    const credits = Math.max(0, dayCredits.get(dayKey) ?? 0);
+    const chores = dayChores.get(dayKey) ?? [];
+    const quests = chores.length;
+    const isFrozen = frozenKeySet.has(dayKey);
+    const isFuture = dayKey > todayKey;
+
+    let level: 0 | 1 | 2 | 3 = 0;
+    if (isFrozen && quests === 0) {
+      level = 3;
+    } else if (quests === 0 && credits === 0) {
+      level = 0;
+    } else if (
+      (dailyTargetCount > 0 && quests >= dailyTargetCount) ||
+      quests >= 3
+    ) {
+      level = 2;
+    } else {
+      level = 1;
+    }
+
+    days.push({
+      day_key: dayKey,
+      day_num: dayNum,
+      credits,
+      quests,
+      is_frozen: isFrozen,
+      is_future: isFuture,
+      level,
+      chores,
+    });
+  }
+
+  // Personal Best Records
+  let bestDayCredits = 0;
+  let bestDayKey: string | null = null;
+  for (const [k, v] of dayCredits.entries()) {
+    const val = Math.max(0, v);
+    if (val > bestDayCredits || (val === bestDayCredits && val > 0 && bestDayKey && k > bestDayKey)) {
+      bestDayCredits = val;
+      bestDayKey = k;
+    }
+  }
+
+  let bestWeekCredits = 0;
+  let bestWeekKey: string | null = null;
+  for (const [k, v] of weekCredits.entries()) {
+    const val = Math.max(0, v);
+    if (val > bestWeekCredits || (val === bestWeekCredits && val > 0 && bestWeekKey && k > bestWeekKey)) {
+      bestWeekCredits = val;
+      bestWeekKey = k;
+    }
+  }
+
+  let mostChoresDayCount = 0;
+  let mostChoresDayKey: string | null = null;
+  for (const [k, v] of dayChoreCount.entries()) {
+    if (v > mostChoresDayCount || (v === mostChoresDayCount && v > 0 && mostChoresDayKey && k > mostChoresDayKey)) {
+      mostChoresDayCount = v;
+      mostChoresDayKey = k;
+    }
+  }
+
+  const dailyPeriodKeys = dailyRows.map((r) => r.period_key);
+  const currentStreakDays = computeStreak(dailyPeriodKeys, todayKey, frozenKeys);
+  const longestStreakDays = Math.max(
+    currentStreakDays,
+    computeLongestHistoricalStreak(dailyPeriodKeys, frozenKeySet)
+  );
+  const thisWeekKey = getMondayWeekStartKey(todayKey);
+
+  return {
+    kid_id: kidId,
+    month_key: monthKey,
+    first_weekday: firstWeekday,
+    days,
+    records: {
+      best_day_credits: bestDayCredits,
+      best_day_key: bestDayKey,
+      today_credits: Math.max(0, dayCredits.get(todayKey) ?? 0),
+      best_week_credits: bestWeekCredits,
+      best_week_key: bestWeekKey,
+      this_week_credits: Math.max(0, weekCredits.get(thisWeekKey) ?? 0),
+      longest_streak_days: longestStreakDays,
+      current_streak_days: currentStreakDays,
+      most_chores_day_count: mostChoresDayCount,
+      most_chores_day_key: mostChoresDayKey,
+      today_chores_count: dayChoreCount.get(todayKey) ?? 0,
+    },
   };
 }

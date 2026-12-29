@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/db";
 import { handleApiError, requireAuth } from "@/lib/api-helpers";
 import { EconomyError, toPublicProfile } from "@/lib/economy";
+import { resolveBankSkinId } from "@/lib/bank-skins";
 import { resolveParticleChoice, resolveThemeId } from "@/lib/themes";
 import type { Profile } from "@/db/types";
 
@@ -35,11 +36,41 @@ export async function PATCH(req: Request) {
       particleTheme = choice === "sync" ? null : choice;
     }
 
+    const bankSkin =
+      body.bank_skin !== undefined
+        ? resolveBankSkinId(String(body.bank_skin))
+        : resolveBankSkinId(ctx.profile.bank_skin);
+
+    let pinnedRewardId: number | null = ctx.profile.pinned_reward_id ?? null;
+    if (body.pinned_reward_id !== undefined) {
+      if (body.pinned_reward_id === null || body.pinned_reward_id === "") {
+        pinnedRewardId = null;
+      } else {
+        const parsed = Number(body.pinned_reward_id);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          throw new EconomyError("Invalid reward ID", 400);
+        }
+        const exists = await db.get<{ id: number }>(
+          "SELECT id FROM rewards WHERE id = ? AND household_id = ? AND is_active = 1",
+          parsed,
+          ctx.household.id
+        );
+        if (!exists) {
+          throw new EconomyError("Reward not found", 404);
+        }
+        pinnedRewardId = parsed;
+      }
+    }
+
     await db.run(
-      "UPDATE profiles SET avatar_emoji = ?, color_theme = ?, particle_theme = ? WHERE id = ? AND household_id = ?",
+      `UPDATE profiles
+       SET avatar_emoji = ?, color_theme = ?, particle_theme = ?, bank_skin = ?, pinned_reward_id = ?
+       WHERE id = ? AND household_id = ?`,
       avatarEmoji,
       colorTheme,
       particleTheme,
+      bankSkin,
+      pinnedRewardId,
       ctx.profile.id,
       ctx.household.id
     );

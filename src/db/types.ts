@@ -55,9 +55,12 @@ export interface Profile {
   avatar_emoji: string;
   color_theme: string;
   particle_theme?: string | null;
+  bank_skin?: string;
+  pinned_reward_id?: number | null;
   pin_hash: string | null;
   bonus_muted_until: string | null;
   locked_credits: number;
+  full_safe_locked?: number;
   created_at: string;
 }
 
@@ -69,6 +72,9 @@ export interface PublicProfile {
   avatar_emoji: string;
   color_theme: string;
   particle_theme?: string | null;
+  bank_skin?: string;
+  pinned_reward_id?: number | null;
+  full_safe_locked?: number;
   has_pin: boolean;
   has_passkey?: boolean;
   bonus_muted_until: string | null;
@@ -273,6 +279,7 @@ export interface KidWallet {
   escrow_money_minor: number;
   streak_days: number;
   is_streak_frozen?: boolean;
+  full_safe_locked?: boolean;
   today_completed_count?: number;
   today_pending_count?: number;
   today_daily_all_done?: boolean;
@@ -489,4 +496,44 @@ export interface PhotoGalleryResponse {
   total: number;
   hasMore: boolean;
   quests: { id: number; title: string; icon: string }[];
+}
+
+export interface HeatmapDayChore {
+  quest_title: string;
+  quest_icon: string;
+  credits_awarded: number;
+  completed_at: string;
+}
+
+export interface HeatmapDayCell {
+  day_key: string;
+  day_num: number;
+  credits: number;
+  quests: number;
+  is_frozen: boolean;
+  is_future: boolean;
+  level: 0 | 1 | 2 | 3; // 0 none, 1 partial, 2 strong/full sweep, 3 frozen
+  chores: HeatmapDayChore[];
+}
+
+export interface PersonalBestRecords {
+  best_day_credits: number;
+  best_day_key: string | null;
+  today_credits: number;
+  best_week_credits: number;
+  best_week_key: string | null;
+  this_week_credits: number;
+  longest_streak_days: number;
+  current_streak_days: number;
+  most_chores_day_count: number;
+  most_chores_day_key: string | null;
+  today_chores_count: number;
+}
+
+export interface KidActivityInsights {
+  kid_id: number;
+  month_key: string;
+  first_weekday: number; // 0 = Sun .. 6 = Sat
+  days: HeatmapDayCell[];
+  records: PersonalBestRecords;
 }

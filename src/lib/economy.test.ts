@@ -27,6 +27,7 @@ import {
   getHousehold,
   getHouseholdByCode,
   getHouseholdReminders,
+  getKidActivityInsights,
   getKidCreditGoalsWithProgress,
   getKidReminders,
   getKidWallet,
@@ -2570,5 +2571,131 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(brushStat.time_slots?.[0].avg_time_label).toBe("8:10 AM");
     expect(brushStat.time_slots?.[1].avg_time_label).toBe("9:40 PM");
     expect(brushStat.avg_time_label).toBe("8:10 AM & 9:40 PM");
+  });
+
+  it("full safe lock locks current balance, auto-locks future earnings, and unlocks cleanly", async () => {
+    await adjustCreditsManually(db, household, kid1Id, parentId, 120, "Starting balance");
+    const locked = await updateLockedSavings(db, household, kid1Id, "LOCK_FULL");
+    expect(locked.full_safe_locked).toBe(true);
+    expect(locked.saved_credits).toBe(120);
+    expect(locked.locked_credits).toBe(120);
+    expect(locked.available_credits).toBe(0);
+
+    // Partial LOCK should be rejected while Full Safe Lock is active
+    await expect(
+      updateLockedSavings(db, household, kid1Id, "LOCK", 10)
+    ).rejects.toThrow(/full safe lock/i);
+
+    // New earnings (including any round-up credit!) automatically stay locked
+    await adjustCreditsManually(db, household, kid1Id, parentId, 55, "New quest bonus");
+    const afterEarn = await getKidWallet(db, kid1Id, household);
+    expect(afterEarn.full_safe_locked).toBe(true);
+    expect(afterEarn.saved_credits).toBeGreaterThanOrEqual(175);
+    expect(afterEarn.locked_credits).toBe(afterEarn.saved_credits);
+    expect(afterEarn.available_credits).toBe(0);
+
+    // Unlocking clears both flags so everything becomes spendable
+    const unlocked = await updateLockedSavings(db, household, kid1Id, "UNLOCK");
+    expect(unlocked.full_safe_locked).toBe(false);
+    expect(unlocked.locked_credits).toBe(0);
+    expect(unlocked.available_credits).toBe(afterEarn.saved_credits);
+  });
+
+  it("computes streak heatmap levels, frozen days, day chores, and personal best records", async () => {
+    const q1 = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Make Bed', '🛏️', 'HABIT', 20, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+    const q2 = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Tidy Desk', '🧹', 'CHORE', 30, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+
+    const q3 = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Read Book', '📚', 'HABIT', 15, 'AUTO_TRUST', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+
+    // Days:
+    // Dec 20: 1 chore (partial -> level 1)
+    // Dec 21: 3 chores (strong day -> level 2)
+    // Dec 22: frozen day (0 chores -> level 3)
+    // Dec 23: 2 chores (daily quest streak bridged across Dec 22 -> 3 days!)
+    // Dec 24: no chores (gap -> level 0)
+    // Dec 26: 1 chore today
+    await db.run(
+      `INSERT INTO streak_pauses (household_id, kid_id, start_day_key, end_day_key, reason, note)
+       VALUES (?, ?, '2026-12-22', '2026-12-22', 'SICK', 'Rest day')`,
+      household.id,
+      kid1Id
+    );
+    await db.run(
+      `INSERT INTO quest_logs (household_id, quest_id, kid_id, period_key, status, credits_awarded, logged_at, completed_at)
+       VALUES
+         (?, ?, ?, '2026-12-20', 'CREDITED', 20, '2026-12-20 04:00:00', '2026-12-20T04:00:00.000Z'),
+         (?, ?, ?, '2026-12-21', 'CREDITED', 20, '2026-12-21 04:00:00', '2026-12-21T04:00:00.000Z'),
+         (?, ?, ?, '2026-12-21', 'CREDITED', 30, '2026-12-21 05:00:00', '2026-12-21T05:00:00.000Z'),
+         (?, ?, ?, '2026-12-21', 'CREDITED', 15, '2026-12-21 06:00:00', '2026-12-21T06:00:00.000Z'),
+         (?, ?, ?, '2026-12-23', 'CREDITED', 20, '2026-12-23 04:00:00', '2026-12-23T04:00:00.000Z'),
+         (?, ?, ?, '2026-12-23', 'CREDITED', 30, '2026-12-23 06:00:00', '2026-12-23T06:00:00.000Z'),
+         (?, ?, ?, '2026-12-26', 'CREDITED', 20, '2026-12-26 04:00:00', '2026-12-26T04:00:00.000Z')`,
+      household.id, q1.lastInsertRowid, kid1Id,
+      household.id, q1.lastInsertRowid, kid1Id,
+      household.id, q2.lastInsertRowid, kid1Id,
+      household.id, q3.lastInsertRowid, kid1Id,
+      household.id, q1.lastInsertRowid, kid1Id,
+      household.id, q2.lastInsertRowid, kid1Id,
+      household.id, q1.lastInsertRowid, kid1Id
+    );
+    await db.run(
+      `INSERT INTO credit_ledger (household_id, kid_id, entry_type, available_delta, escrow_delta, reference_type, description, created_at)
+       VALUES
+         (?, ?, 'EARN', 20, 0, 'QUEST', 'Make Bed', '2026-12-20 04:00:00'),
+         (?, ?, 'EARN', 50, 0, 'QUEST', 'Day 21 total', '2026-12-21 05:00:00'),
+         (?, ?, 'EARN', 75, 0, 'QUEST', 'Day 23 total', '2026-12-23 06:00:00'),
+         (?, ?, 'EARN', 20, 0, 'QUEST', 'Day 26', '2026-12-26 04:00:00')`,
+      household.id, kid1Id,
+      household.id, kid1Id,
+      household.id, kid1Id,
+      household.id, kid1Id
+    );
+
+    const insights = await getKidActivityInsights(
+      db,
+      household,
+      kid1Id,
+      "2026-12",
+      new Date("2026-12-26T08:00:00.000Z")
+    );
+
+    expect(insights.month_key).toBe("2026-12");
+    expect(insights.days).toHaveLength(31);
+    const day = (n: number) => insights.days.find((d) => d.day_num === n)!;
+
+    expect(day(20).level).toBe(1);
+    expect(day(21).level).toBe(2);
+    expect(day(21).chores.map((c) => c.quest_title)).toEqual([
+      "Make Bed",
+      "Tidy Desk",
+      "Read Book",
+    ]);
+    expect(day(22).is_frozen).toBe(true);
+    expect(day(22).level).toBe(3);
+    expect(day(23).level).toBe(1);
+    expect(day(24).level).toBe(0);
+    expect(day(27).is_future).toBe(true);
+
+    expect(insights.records.best_day_credits).toBe(75);
+    expect(insights.records.best_day_key).toBe("2026-12-23");
+    expect(insights.records.today_credits).toBe(20);
+    expect(insights.records.best_week_credits).toBe(145); // Mon Dec 21 (50) + Wed Dec 23 (75) + Sat Dec 26 (20)
+    expect(insights.records.best_week_key).toBe("2026-12-21");
+    expect(insights.records.longest_streak_days).toBe(3); // Dec 20, 21, (22 frozen), 23
+    expect(insights.records.current_streak_days).toBe(1); // Dec 26
+    expect(insights.records.most_chores_day_count).toBe(3);
+    expect(insights.records.today_chores_count).toBe(1);
   });
 });

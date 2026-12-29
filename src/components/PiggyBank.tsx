@@ -5,11 +5,19 @@ import * as THREE from "three";
 import { formatMoney } from "@/lib/client-types";
 import { playSound } from "@/lib/sounds";
 import { useDeviceProfile } from "@/lib/device";
+import {
+  DEFAULT_BANK_SKIN_ID,
+  getBankSkinDefinition,
+  resolveBankSkinId,
+  type BankSkinDefinition,
+  type BankSkinId,
+} from "@/lib/bank-skins";
 
 interface PiggyBankProps {
   credits: number;
   moneyMinor: number;
   currencySymbol: string;
+  skin?: BankSkinId | string | null;
   dropTrigger?: number;
   droppedAmount?: number;
   breakTrigger?: number;
@@ -311,6 +319,7 @@ export default function PiggyBank({
   credits,
   moneyMinor,
   currencySymbol,
+  skin = DEFAULT_BANK_SKIN_ID,
   dropTrigger = 0,
   droppedAmount = 0,
   breakTrigger = 0,
@@ -330,6 +339,15 @@ export default function PiggyBank({
   const [webglFailed, setWebglFailed] = useState(false);
 
   const isVault = credits >= VAULT_THRESHOLD;
+  const resolvedSkinId = resolveBankSkinId(skin);
+  const skinDef = getBankSkinDefinition(resolvedSkinId);
+  const skinRef = useRef<BankSkinDefinition>(skinDef);
+  const applySkinRef = useRef<((def: BankSkinDefinition) => void) | null>(null);
+
+  useEffect(() => {
+    skinRef.current = skinDef;
+    applySkinRef.current?.(skinDef);
+  }, [skinDef]);
 
   const stateRef = useRef({
     credits,
@@ -449,7 +467,7 @@ export default function PiggyBank({
     keyLight.position.set(4, 6, 5);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 1.8);
+    const rimLight = new THREE.DirectionalLight(skinRef.current.rimLightColor, 1.8);
     rimLight.position.set(-5, 2.5, -4);
     scene.add(rimLight);
 
@@ -513,11 +531,11 @@ export default function PiggyBank({
 
     const glassMat = trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0xe0f2fe,
-        emissive: 0x3b82f6,
-        emissiveIntensity: 0.08,
+        color: skinRef.current.glassColor,
+        emissive: skinRef.current.glassEmissive,
+        emissiveIntensity: skinRef.current.glassEmissiveIntensity,
         transparent: true,
-        opacity: 0.27,
+        opacity: skinRef.current.glassOpacity,
         roughness: 0.05,
         metalness: 0.05,
         clearcoat: 1.0,
@@ -531,11 +549,11 @@ export default function PiggyBank({
 
     const assemblyGlassMat = trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0xe0f2fe,
-        emissive: 0x38bdf8,
+        color: skinRef.current.glassColor,
+        emissive: skinRef.current.assemblyEmissive,
         emissiveIntensity: 0.28,
         transparent: true,
-        opacity: 0.44,
+        opacity: Math.min(0.65, skinRef.current.glassOpacity + 0.17),
         roughness: 0.06,
         metalness: 0.06,
         clearcoat: 1.0,
@@ -935,19 +953,37 @@ export default function PiggyBank({
 
     const steelMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x334155,
-        metalness: 0.78,
-        roughness: 0.26,
+        color: skinRef.current.steelColor,
+        metalness: skinRef.current.steelMetalness,
+        roughness: skinRef.current.steelRoughness,
         envMapIntensity: 1.35,
       })
     );
     const steelDarkMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x0f172a,
-        metalness: 0.65,
-        roughness: 0.45,
+        color: skinRef.current.steelDarkColor,
+        metalness: Math.max(0.55, skinRef.current.steelMetalness - 0.1),
+        roughness: Math.min(0.6, skinRef.current.steelRoughness + 0.15),
       })
     );
+
+    applySkinRef.current = (def: BankSkinDefinition) => {
+      glassMat.color.setHex(def.glassColor);
+      glassMat.emissive.setHex(def.glassEmissive);
+      glassMat.emissiveIntensity = def.glassEmissiveIntensity;
+      glassMat.opacity = def.glassOpacity;
+      assemblyGlassMat.color.setHex(def.glassColor);
+      assemblyGlassMat.emissive.setHex(def.assemblyEmissive);
+      assemblyGlassMat.opacity = Math.min(0.65, def.glassOpacity + 0.17);
+      steelMat.color.setHex(def.steelColor);
+      steelMat.metalness = def.steelMetalness;
+      steelMat.roughness = def.steelRoughness;
+      steelDarkMat.color.setHex(def.steelDarkColor);
+      steelDarkMat.metalness = Math.max(0.55, def.steelMetalness - 0.1);
+      steelDarkMat.roughness = Math.min(0.6, def.steelRoughness + 0.15);
+      rimLight.color.setHex(def.rimLightColor);
+    };
+    applySkinRef.current(skinRef.current);
 
     const backWallGeo = trackGeo(new THREE.BoxGeometry(2.5, 2.2, 0.18));
     const topBotWallGeo = trackGeo(new THREE.BoxGeometry(2.5, 0.18, 2.18));
@@ -1907,7 +1943,9 @@ export default function PiggyBank({
         for (const gc of grandCrownSparkles) gc.sprite.visible = false;
       }
 
-      glassMat.opacity = activeBreak ? reformGlassAlpha : 0.27;
+      glassMat.opacity = activeBreak
+        ? reformGlassAlpha
+        : skinRef.current.glassOpacity;
 
       if (breakShards.length > 0) {
         const shatterAge = activeUpgrade
@@ -2142,6 +2180,7 @@ export default function PiggyBank({
     rafId = requestAnimationFrame(animate);
 
     return () => {
+      applySkinRef.current = null;
       cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener("resize", handleWindowResize);
@@ -2228,7 +2267,9 @@ export default function PiggyBank({
         className="relative cursor-pointer touch-pan-y bg-transparent border-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-3xl"
       >
         {webglFailed ? (
-          <div className="px-4 py-3 flex flex-col items-center justify-center gap-1 text-yellow-300">
+          <div
+            className={`px-4 py-3 rounded-2xl bg-gradient-to-br ${skinDef.fallbackGradient} border border-white/10 flex flex-col items-center justify-center gap-1 text-yellow-300`}
+          >
             <span className="text-5xl leading-none">{isVault ? "🏦" : "🐷"}</span>
             <span className="text-[11px] font-bold">{credits} Credits</span>
           </div>
