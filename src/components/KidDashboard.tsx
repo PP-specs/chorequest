@@ -58,6 +58,7 @@ import ThemePicker from "@/components/ThemePicker";
 import { KidWeeklyDigestCard } from "@/components/WeeklyDigestCard";
 import {
   BANK_SKINS,
+  getSkinIdForTheme,
   resolveBankSkinId,
   type BankSkinId,
 } from "@/lib/bank-skins";
@@ -2863,48 +2864,113 @@ export default function KidDashboard() {
             }}
           />
 
-          <div className="space-y-2 pt-2 border-t border-white/10">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                3D Piggy Bank / Vault Skin
-              </span>
-              <span className="text-[11px] font-semibold text-amber-300">
-                {BANK_SKINS.find((s) => s.id === draftBankSkin)?.name ?? "Classic"}
-              </span>
+          <div className="space-y-3 pt-2 border-t border-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                  3D Piggy Bank / Vault Skin
+                </span>
+                <span className="text-[11px] font-semibold text-amber-300 truncate">
+                  {BANK_SKINS.find((s) => s.id === draftBankSkin)?.name ?? "Cosmic Gold"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound("tap");
+                  setDraftBankSkin(getSkinIdForTheme(draftTheme));
+                }}
+                className="px-2.5 py-1 rounded-full bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-[10px] font-bold text-indigo-100 transition shrink-0"
+              >
+                Match Theme
+              </button>
             </div>
-            <div className="grid grid-cols-5 gap-2">
-              {BANK_SKINS.map((skin) => {
-                const selected = draftBankSkin === skin.id;
-                return (
-                  <button
-                    key={skin.id}
-                    type="button"
-                    onClick={() => {
-                      playSound("tap");
-                      setDraftBankSkin(skin.id);
-                    }}
-                    title={skin.name}
-                    aria-label={`${skin.name} skin`}
-                    aria-pressed={selected}
-                    className={`flex flex-col items-center gap-1 p-1.5 rounded-xl border transition ${
-                      selected
-                        ? "border-amber-300 bg-white/10 ring-1 ring-amber-300/60"
-                        : "border-white/10 bg-slate-950/60 hover:border-white/25"
-                    }`}
-                  >
-                    <span
-                      className="w-6 h-6 rounded-full border-2 shadow-inner"
-                      style={{
-                        background: `radial-gradient(circle at 30% 30%, ${skin.trimHex}, ${skin.swatchHex})`,
-                        borderColor: selected ? "#fef08a" : "rgba(255,255,255,0.2)",
+
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90 flex items-center gap-1">
+                <Sparkles className="w-3 h-3" />
+                <span>Animated (Moving 3D)</span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {BANK_SKINS.filter((s) => s.animation !== "none").map((skin) => {
+                  const selected = draftBankSkin === skin.id;
+                  return (
+                    <button
+                      key={skin.id}
+                      type="button"
+                      onClick={() => {
+                        playSound("tap");
+                        setDraftBankSkin(skin.id);
                       }}
-                    />
-                    <span className="text-[9px] font-bold text-slate-200 truncate w-full text-center">
-                      {skin.name.split(" ")[0]}
-                    </span>
-                  </button>
-                );
-              })}
+                      title={`${skin.name} (Animated)`}
+                      aria-label={`${skin.name} skin`}
+                      aria-pressed={selected}
+                      className={`relative flex flex-col items-center gap-1 p-2 rounded-xl border transition ${
+                        selected
+                          ? "border-amber-300 bg-white/10 ring-1 ring-amber-300/60"
+                          : "border-white/10 bg-slate-950/60 hover:border-white/25"
+                      }`}
+                    >
+                      <span
+                        className="w-7 h-7 rounded-full border-2 shadow-inner animate-[spin_6s_linear_infinite]"
+                        style={{
+                          background: skin.swatchCss,
+                          borderColor: selected ? "#fef08a" : "rgba(255,255,255,0.3)",
+                        }}
+                      />
+                      <span className="text-[10px] font-bold text-white truncate w-full text-center">
+                        {skin.shortName}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Theme-Matched
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {BANK_SKINS.filter((s) => s.animation === "none").map((skin) => {
+                  const selected = draftBankSkin === skin.id;
+                  const isThemeMatch = skin.matchesTheme === draftTheme;
+                  return (
+                    <button
+                      key={skin.id}
+                      type="button"
+                      onClick={() => {
+                        playSound("tap");
+                        setDraftBankSkin(skin.id);
+                      }}
+                      title={skin.name}
+                      aria-label={`${skin.name} skin`}
+                      aria-pressed={selected}
+                      className={`relative flex flex-col items-center gap-1 p-1.5 rounded-xl border transition ${
+                        selected
+                          ? "border-amber-300 bg-white/10 ring-1 ring-amber-300/60"
+                          : "border-white/10 bg-slate-950/60 hover:border-white/25"
+                      }`}
+                    >
+                      {isThemeMatch && (
+                        <span className="absolute -top-1.5 right-1 px-1 py-0 rounded-full bg-indigo-500 text-[8px] font-extrabold text-white leading-tight">
+                          Match
+                        </span>
+                      )}
+                      <span
+                        className="w-6 h-6 rounded-full border-2 shadow-inner"
+                        style={{
+                          background: skin.swatchCss,
+                          borderColor: selected ? "#fef08a" : "rgba(255,255,255,0.22)",
+                        }}
+                      />
+                      <span className="text-[9px] font-bold text-slate-200 truncate w-full text-center">
+                        {skin.shortName}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
           <div className="flex gap-2 pt-1">
