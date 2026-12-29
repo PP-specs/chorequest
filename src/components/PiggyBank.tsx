@@ -996,64 +996,6 @@ export default function PiggyBank({
       })
     );
 
-    // Animated orbiting energy rings & floating gem motes (shown on animated skins)
-    const skinOrbitGroup = new THREE.Group();
-    scene.add(skinOrbitGroup);
-    const orbitRing1Mat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: skinRef.current.accentGlowColor,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const orbitRing2Mat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: skinRef.current.trimColor,
-        transparent: true,
-        opacity: 0.62,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    const orbitRing1 = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(1.78, 0.026, 10, 72)),
-      orbitRing1Mat
-    );
-    orbitRing1.rotation.set(Math.PI * 0.42, 0.2, 0);
-    const orbitRing2 = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(1.94, 0.02, 10, 72)),
-      orbitRing2Mat
-    );
-    orbitRing2.rotation.set(-Math.PI * 0.34, -0.45, 0.2);
-    skinOrbitGroup.add(orbitRing1, orbitRing2);
-
-    const orbitMoteGeo = trackGeo(new THREE.OctahedronGeometry(0.085, 0));
-    const orbitMotes: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phase: number; radius: number; speed: number; tilt: number }[] = [];
-    for (let i = 0; i < 6; i++) {
-      const mMat = trackMat(
-        new THREE.MeshBasicMaterial({
-          color: i % 2 === 0 ? skinRef.current.accentGlowColor : skinRef.current.trimColor,
-          transparent: true,
-          opacity: 0.92,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      const mMesh = new THREE.Mesh(orbitMoteGeo, mMat);
-      skinOrbitGroup.add(mMesh);
-      orbitMotes.push({
-        mesh: mMesh,
-        mat: mMat,
-        phase: (i / 6) * Math.PI * 2,
-        radius: i % 2 === 0 ? 1.78 : 1.94,
-        speed: i % 2 === 0 ? 1.35 : -1.05,
-        tilt: i % 2 === 0 ? 0.55 : -0.65,
-      });
-    }
-    skinOrbitGroup.visible = skinRef.current.animation !== "none";
-
     applySkinRef.current = (def: BankSkinDefinition) => {
       glassMat.color.setHex(def.glassColor);
       glassMat.emissive.setHex(def.glassEmissive);
@@ -1063,6 +1005,8 @@ export default function PiggyBank({
       assemblyGlassMat.emissive.setHex(def.assemblyEmissive);
       assemblyGlassMat.opacity = Math.min(0.65, def.glassOpacity + 0.17);
       steelMat.color.setHex(def.steelColor);
+      steelMat.emissive.setHex(0x000000);
+      steelMat.emissiveIntensity = 0;
       steelMat.metalness = def.steelMetalness;
       steelMat.roughness = def.steelRoughness;
       steelDarkMat.color.setHex(def.steelDarkColor);
@@ -1075,15 +1019,13 @@ export default function PiggyBank({
       vaultTrimMat.emissive.setHex(def.trimEmissive);
       vaultTrimMat.emissiveIntensity = def.trimEmissiveIntensity;
       vaultAccentMat.color.setHex(def.accentGlowColor);
-      orbitRing1Mat.color.setHex(def.accentGlowColor);
-      orbitRing2Mat.color.setHex(def.trimColor);
-      orbitMotes.forEach((om, idx) => {
-        om.mat.color.setHex(idx % 2 === 0 ? def.accentGlowColor : def.trimColor);
-      });
-      skinOrbitGroup.visible = def.animation !== "none";
       rimLight.color.setHex(def.rimLightColor);
+      gleamLight.color.setHex(def.animation === "none" ? 0xfde047 : def.accentGlowColor);
+      skinAuraSprite.visible = def.animation !== "none";
+      skinRaysSprite.visible = def.animation !== "none";
+      skinAuraMat.color.setHex(def.accentGlowColor);
+      skinRaysMat.color.setHex(def.trimColor);
     };
-    applySkinRef.current(skinRef.current);
 
     const backWallGeo = trackGeo(new THREE.BoxGeometry(2.5, 2.2, 0.18));
     const topBotWallGeo = trackGeo(new THREE.BoxGeometry(2.5, 0.18, 2.18));
@@ -1368,6 +1310,43 @@ export default function PiggyBank({
     // === 4. GRAND YELLOW SHINE + FLUID BREAK / UPGRADE ANIMATIONS ===
     const shineTextures = createGrandShineTextures();
     textures.push(shineTextures.halo, shineTextures.rays);
+
+    // Soft luminous backdrop aura & spinning light rays (no rings or dots!)
+    const skinAuraMat = trackMat(
+      new THREE.SpriteMaterial({
+        map: shineTextures.halo,
+        color: skinRef.current.accentGlowColor,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const skinAuraSprite = new THREE.Sprite(skinAuraMat);
+    skinAuraSprite.position.set(0, 0.02, -1.65);
+    skinAuraSprite.renderOrder = 0;
+    skinAuraSprite.scale.set(4.1, 4.1, 1);
+    skinAuraSprite.visible = skinRef.current.animation !== "none";
+    scene.add(skinAuraSprite);
+
+    const skinRaysMat = trackMat(
+      new THREE.SpriteMaterial({
+        map: shineTextures.rays,
+        color: skinRef.current.trimColor,
+        transparent: true,
+        opacity: 0.36,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const skinRaysSprite = new THREE.Sprite(skinRaysMat);
+    skinRaysSprite.position.set(0, 0.02, -1.55);
+    skinRaysSprite.renderOrder = 0;
+    skinRaysSprite.scale.set(4.4, 4.4, 1);
+    skinRaysSprite.visible = skinRef.current.animation !== "none";
+    scene.add(skinRaysSprite);
+
+    applySkinRef.current(skinRef.current);
 
     const grandHaloMat = trackMat(
       new THREE.SpriteMaterial({
@@ -2106,124 +2085,136 @@ export default function PiggyBank({
       piggyGroup.visible = !hideBothForShatter && !showVault;
       vaultGroup.visible = !hideBothForShatter && showVault;
 
-      // Live animated skin color waves & orbiting energy rings
+      // Flashy full-body animated skin effects (pure glow & color waves — no hard rings or dots!)
       const activeSkin = skinRef.current;
-      const pulseWave = 0.5 + 0.5 * Math.sin(elapsed * 2.8);
+      const pulseWave = 0.5 + 0.5 * Math.sin(elapsed * 3.8);
       if (activeSkin.animation !== "none") {
-        skinOrbitGroup.visible = !hideBothForShatter;
-        const ringScale = showVault ? 1.06 : 0.94;
-        skinOrbitGroup.scale.setScalar(ringScale);
-        orbitRing1.rotation.z = elapsed * 0.95;
-        orbitRing1.rotation.y = Math.sin(elapsed * 0.6) * 0.35 + 0.2;
-        orbitRing2.rotation.z = -elapsed * 0.72;
-        orbitRing2.rotation.x = -Math.PI * 0.34 + Math.cos(elapsed * 0.5) * 0.22;
-        orbitMotes.forEach((om, idx) => {
-          const a = om.phase + elapsed * om.speed;
-          const r = om.radius;
-          const yOff = Math.sin(a * 1.5 + idx) * 0.52 * Math.sin(om.tilt);
-          om.mesh.position.set(Math.cos(a) * r, yOff, Math.sin(a) * r * 0.72);
-          om.mesh.rotation.x = elapsed * 2.2 + idx;
-          om.mesh.rotation.y = elapsed * 1.7;
-          const ms = 0.75 + 0.45 * (0.5 + 0.5 * Math.sin(elapsed * 5 + idx));
-          om.mesh.scale.setScalar(ms);
-        });
+        skinAuraSprite.visible = !hideBothForShatter;
+        skinRaysSprite.visible = !hideBothForShatter;
+        const auraPulse = 3.9 + pulseWave * 0.95;
+        skinAuraSprite.scale.set(auraPulse, auraPulse, 1);
+        const rayPulse = 4.2 + pulseWave * 1.15;
+        skinRaysSprite.scale.set(rayPulse, rayPulse, 1);
+        skinRaysMat.rotation = elapsed * (activeSkin.animation === "plasma" ? 1.15 : 0.72);
+        skinAuraMat.opacity = 0.52 + pulseWave * 0.34;
+        skinRaysMat.opacity = 0.30 + pulseWave * 0.30;
 
         if (activeSkin.animation === "rainbow") {
-          const h1 = (elapsed * 0.14) % 1;
+          const h1 = (elapsed * 0.22) % 1;
           const h2 = (h1 + 0.33) % 1;
           const h3 = (h1 + 0.66) % 1;
-          glassMat.color.setHSL(h1, 0.85, 0.76);
-          glassMat.emissive.setHSL(h2, 0.92, 0.55);
-          glassMat.emissiveIntensity = 0.28 + pulseWave * 0.14;
-          assemblyGlassMat.color.setHSL(h1, 0.85, 0.78);
-          assemblyGlassMat.emissive.setHSL(h2, 0.95, 0.58);
-          vaultDoorMat.color.setHSL(h1, 0.86, 0.52);
-          vaultDoorMat.emissive.setHSL(h2, 0.9, 0.4);
-          vaultDoorMat.emissiveIntensity = 0.46 + pulseWave * 0.24;
-          vaultTrimMat.color.setHSL(h3, 0.9, 0.68);
-          vaultTrimMat.emissive.setHSL(h1, 0.9, 0.52);
-          vaultTrimMat.emissiveIntensity = 0.42 + pulseWave * 0.22;
-          vaultAccentMat.color.setHSL(h2, 0.95, 0.66);
-          vaultAccentMat.opacity = 0.72 + pulseWave * 0.26;
-          orbitRing1Mat.color.setHSL(h1, 0.95, 0.65);
-          orbitRing2Mat.color.setHSL(h3, 0.95, 0.65);
-          orbitMotes.forEach((om, i) => {
-            om.mat.color.setHSL((h1 + i / 6) % 1, 0.95, 0.72);
-          });
-          rimLight.color.setHSL(h2, 0.9, 0.72);
+          const fast = 0.5 + 0.5 * Math.sin(elapsed * 6.0);
+          glassMat.color.setHSL(h1, 0.95, 0.70);
+          glassMat.emissive.setHSL(h2, 1.0, 0.56);
+          glassMat.emissiveIntensity = 0.38 + fast * 0.24;
+          assemblyGlassMat.color.setHSL(h1, 0.95, 0.76);
+          assemblyGlassMat.emissive.setHSL(h2, 1.0, 0.58);
+          steelMat.color.setHSL(h2, 0.68, 0.26);
+          steelMat.emissive.setHSL(h3, 0.95, 0.36);
+          steelMat.emissiveIntensity = 0.34 + pulseWave * 0.22;
+          vaultDoorMat.color.setHSL(h1, 0.96, 0.52);
+          vaultDoorMat.emissive.setHSL(h2, 1.0, 0.48);
+          vaultDoorMat.emissiveIntensity = 0.62 + fast * 0.38;
+          vaultTrimMat.color.setHSL(h3, 1.0, 0.66);
+          vaultTrimMat.emissive.setHSL(h1, 1.0, 0.54);
+          vaultTrimMat.emissiveIntensity = 0.58 + fast * 0.34;
+          vaultAccentMat.color.setHSL(h2, 1.0, 0.68);
+          vaultAccentMat.opacity = 0.78 + fast * 0.22;
+          skinAuraMat.color.setHSL(h1, 1.0, 0.60);
+          skinRaysMat.color.setHSL(h3, 1.0, 0.68);
+          rimLight.color.setHSL(h2, 1.0, 0.72);
+          gleamLight.color.setHSL(h3, 1.0, 0.72);
+          if (grandShineAge < 0) gleamLight.intensity = 4.6 + fast * 2.2;
         } else if (activeSkin.animation === "aurora") {
-          // Smooth northern-lights drift: emerald (0.42) -> cyan (0.52) -> violet (0.76)
-          const t = 0.5 + 0.5 * Math.sin(elapsed * 0.85);
-          const h1 = 0.42 + t * 0.34;
-          const h2 = 0.54 - t * 0.14;
-          glassMat.color.setHSL(h1, 0.72, 0.78);
-          glassMat.emissive.setHSL(h2, 0.9, 0.48);
-          glassMat.emissiveIntensity = 0.24 + pulseWave * 0.16;
-          vaultDoorMat.color.setHSL(h1, 0.78, 0.48);
-          vaultDoorMat.emissive.setHSL(h2, 0.88, 0.38);
-          vaultDoorMat.emissiveIntensity = 0.44 + pulseWave * 0.26;
-          vaultTrimMat.color.setHSL(h2, 0.85, 0.68);
-          vaultTrimMat.emissive.setHSL(h1, 0.9, 0.48);
-          vaultAccentMat.color.setHSL(h2, 0.95, 0.68);
-          vaultAccentMat.opacity = 0.65 + pulseWave * 0.3;
-          orbitRing1Mat.color.setHSL(h1, 0.9, 0.64);
-          orbitRing2Mat.color.setHSL(h2, 0.9, 0.68);
-          orbitMotes.forEach((om, i) => {
-            om.mat.color.setHSL(i % 2 === 0 ? h1 : h2, 0.92, 0.72);
-          });
-          rimLight.color.setHSL(h2, 0.88, 0.74);
+          // Vivid northern-lights emerald -> electric cyan -> neon violet
+          const t = 0.5 + 0.5 * Math.sin(elapsed * 1.15);
+          const h1 = 0.40 + t * 0.38;
+          const h2 = 0.56 - t * 0.16;
+          const h3 = (h1 + 0.18) % 1;
+          glassMat.color.setHSL(h1, 0.88, 0.72);
+          glassMat.emissive.setHSL(h2, 1.0, 0.52);
+          glassMat.emissiveIntensity = 0.36 + pulseWave * 0.24;
+          steelMat.color.setHSL(h2, 0.62, 0.22);
+          steelMat.emissive.setHSL(h1, 0.92, 0.34);
+          steelMat.emissiveIntensity = 0.30 + pulseWave * 0.22;
+          vaultDoorMat.color.setHSL(h1, 0.92, 0.48);
+          vaultDoorMat.emissive.setHSL(h2, 1.0, 0.44);
+          vaultDoorMat.emissiveIntensity = 0.58 + pulseWave * 0.38;
+          vaultTrimMat.color.setHSL(h2, 0.95, 0.68);
+          vaultTrimMat.emissive.setHSL(h3, 1.0, 0.54);
+          vaultTrimMat.emissiveIntensity = 0.54 + pulseWave * 0.30;
+          vaultAccentMat.color.setHSL(h2, 1.0, 0.70);
+          vaultAccentMat.opacity = 0.76 + pulseWave * 0.24;
+          skinAuraMat.color.setHSL(h1, 0.96, 0.58);
+          skinRaysMat.color.setHSL(h2, 0.96, 0.66);
+          rimLight.color.setHSL(h2, 0.95, 0.74);
+          gleamLight.color.setHSL(h3, 0.95, 0.74);
+          if (grandShineAge < 0) gleamLight.intensity = 4.4 + pulseWave * 2.0;
         } else if (activeSkin.animation === "plasma") {
-          // Molten orange/gold/crimson breathing flare
-          const t = 0.5 + 0.5 * Math.sin(elapsed * 2.1);
-          const h1 = 0.02 + t * 0.09; // crimson -> amber gold
-          const h2 = 0.96 + (1 - t) * 0.06;
-          const fastPulse = 0.5 + 0.5 * Math.sin(elapsed * 5.2);
-          glassMat.color.setHSL(h1, 0.95, 0.72);
-          glassMat.emissive.setHSL(h2 % 1, 0.95, 0.52);
-          glassMat.emissiveIntensity = 0.28 + fastPulse * 0.24;
-          vaultDoorMat.color.setHSL(h1, 0.95, 0.5);
-          vaultDoorMat.emissive.setHSL(0.0, 0.92, 0.42);
-          vaultDoorMat.emissiveIntensity = 0.52 + fastPulse * 0.32;
-          vaultTrimMat.color.setHSL(0.11 + t * 0.03, 0.98, 0.68);
-          vaultTrimMat.emissive.setHSL(0.04, 0.95, 0.5);
-          vaultAccentMat.color.setHSL(0.12, 1.0, 0.7);
-          vaultAccentMat.opacity = 0.68 + fastPulse * 0.32;
-          orbitRing1Mat.color.setHSL(0.08, 1.0, 0.62);
-          orbitRing2Mat.color.setHSL(0.98, 0.95, 0.6);
-          orbitMotes.forEach((om, i) => {
-            om.mat.color.setHSL(i % 2 === 0 ? 0.12 : 0.02, 1.0, 0.68);
-          });
-          rimLight.color.setHSL(0.08, 0.95, 0.68);
+          // Explosive molten gold / solar orange / hot magenta breathing flare
+          const t = 0.5 + 0.5 * Math.sin(elapsed * 2.8);
+          const h1 = 0.01 + t * 0.11;
+          const h2 = (0.95 + (1 - t) * 0.08) % 1;
+          const fastPulse = 0.5 + 0.5 * Math.sin(elapsed * 7.2);
+          glassMat.color.setHSL(h1, 1.0, 0.68);
+          glassMat.emissive.setHSL(h2, 1.0, 0.52);
+          glassMat.emissiveIntensity = 0.40 + fastPulse * 0.30;
+          steelMat.color.setHSL(0.01, 0.70, 0.18);
+          steelMat.emissive.setHSL(h1, 1.0, 0.36);
+          steelMat.emissiveIntensity = 0.36 + fastPulse * 0.28;
+          vaultDoorMat.color.setHSL(h1, 1.0, 0.50);
+          vaultDoorMat.emissive.setHSL(h2, 1.0, 0.46);
+          vaultDoorMat.emissiveIntensity = 0.68 + fastPulse * 0.42;
+          vaultTrimMat.color.setHSL(0.12 + t * 0.03, 1.0, 0.68);
+          vaultTrimMat.emissive.setHSL(0.05, 1.0, 0.54);
+          vaultTrimMat.emissiveIntensity = 0.65 + fastPulse * 0.35;
+          vaultAccentMat.color.setHSL(0.13, 1.0, 0.72);
+          vaultAccentMat.opacity = 0.80 + fastPulse * 0.20;
+          skinAuraMat.color.setHSL(0.06, 1.0, 0.58);
+          skinRaysMat.color.setHSL(0.13, 1.0, 0.68);
+          rimLight.color.setHSL(0.08, 1.0, 0.68);
+          gleamLight.color.setHSL(0.12, 1.0, 0.74);
+          if (grandShineAge < 0) gleamLight.intensity = 4.8 + fastPulse * 2.6;
         } else if (activeSkin.animation === "holo") {
-          // Pearlescent holographic cyan -> lavender -> champagne sweep
-          const h1 = 0.52 + Math.sin(elapsed * 1.1) * 0.22;
-          const h2 = (h1 + 0.32) % 1;
-          glassMat.color.setHSL(h1, 0.65, 0.85);
-          glassMat.emissive.setHSL(h2, 0.88, 0.6);
-          glassMat.emissiveIntensity = 0.22 + pulseWave * 0.16;
-          vaultDoorMat.color.setHSL(h1, 0.78, 0.68);
-          vaultDoorMat.emissive.setHSL(h2, 0.85, 0.5);
-          vaultDoorMat.emissiveIntensity = 0.42 + pulseWave * 0.22;
-          vaultTrimMat.color.setHSL(h2, 0.85, 0.78);
-          vaultTrimMat.emissive.setHSL(h1, 0.85, 0.56);
-          vaultAccentMat.color.setHSL(h1, 0.95, 0.78);
-          vaultAccentMat.opacity = 0.66 + pulseWave * 0.3;
-          orbitRing1Mat.color.setHSL(h1, 0.9, 0.76);
-          orbitRing2Mat.color.setHSL(h2, 0.9, 0.76);
-          orbitMotes.forEach((om, i) => {
-            om.mat.color.setHSL(i % 2 === 0 ? h1 : h2, 0.9, 0.82);
-          });
-          rimLight.color.setHSL(h2, 0.82, 0.8);
+          // Ultra-shiny iridescent cyan -> electric orchid -> champagne gold sweep
+          const h1 = (0.50 + Math.sin(elapsed * 1.45) * 0.28 + 1) % 1;
+          const h2 = (h1 + 0.34) % 1;
+          const h3 = (h1 + 0.62) % 1;
+          const shimmer = 0.5 + 0.5 * Math.sin(elapsed * 5.8);
+          glassMat.color.setHSL(h1, 0.85, 0.80);
+          glassMat.emissive.setHSL(h2, 0.96, 0.60);
+          glassMat.emissiveIntensity = 0.34 + shimmer * 0.24;
+          steelMat.color.setHSL(h2, 0.52, 0.28);
+          steelMat.emissive.setHSL(h1, 0.90, 0.38);
+          steelMat.emissiveIntensity = 0.30 + shimmer * 0.24;
+          vaultDoorMat.color.setHSL(h1, 0.92, 0.62);
+          vaultDoorMat.emissive.setHSL(h2, 0.96, 0.52);
+          vaultDoorMat.emissiveIntensity = 0.58 + shimmer * 0.34;
+          vaultTrimMat.color.setHSL(h3, 0.95, 0.76);
+          vaultTrimMat.emissive.setHSL(h1, 0.95, 0.58);
+          vaultTrimMat.emissiveIntensity = 0.54 + shimmer * 0.32;
+          vaultAccentMat.color.setHSL(h1, 1.0, 0.78);
+          vaultAccentMat.opacity = 0.76 + shimmer * 0.24;
+          skinAuraMat.color.setHSL(h1, 0.95, 0.70);
+          skinRaysMat.color.setHSL(h2, 0.95, 0.74);
+          rimLight.color.setHSL(h2, 0.95, 0.80);
+          gleamLight.color.setHSL(h3, 0.95, 0.80);
+          if (grandShineAge < 0) gleamLight.intensity = 4.5 + shimmer * 2.1;
         }
       } else {
-        skinOrbitGroup.visible = false;
+        skinAuraSprite.visible = false;
+        skinRaysSprite.visible = false;
         vaultAccentMat.opacity = 0.68 + 0.22 * pulseWave;
       }
 
-      // Sweeping golden light + grand yellow shine flare + staggered gleam
-      gleamLight.position.x = Math.sin(elapsed * 2.0) * 2.5;
-      gleamLight.position.y = 0.7 + Math.cos(elapsed * 1.4) * 0.8;
-      gleamLight.intensity = grandShineAge >= 0 ? 7.2 : 3.6;
+      // Sweeping light position + grand yellow shine flare + staggered gleam
+      gleamLight.position.x = Math.sin(elapsed * (activeSkin.animation !== "none" ? 3.1 : 2.0)) * 2.7;
+      gleamLight.position.y = 0.7 + Math.cos(elapsed * (activeSkin.animation !== "none" ? 2.4 : 1.4)) * 0.9;
+      if (grandShineAge >= 0) {
+        gleamLight.intensity = 7.2;
+      } else if (activeSkin.animation === "none") {
+        gleamLight.intensity = 3.6;
+      }
       coinFaceMats.forEach((mat, idx) => {
         const wave = 0.5 + 0.5 * Math.sin(elapsed * 3.4 + idx * 1.05);
         mat.emissiveIntensity = 0.14 + wave * 0.24;
@@ -2323,15 +2314,59 @@ export default function PiggyBank({
           piggyGroup.scale.lerp(new THREE.Vector3(1, 1, 1), smooth(12));
         }
 
-        const swayMult = activeSkin.animation !== "none" ? 1.85 : 1.0;
-        const bobY =
-          activeSkin.animation !== "none" ? Math.sin(elapsed * 2.1) * 0.08 : 0;
+        // Skin-specific 3D movement choreographies
+        let moveX = 0;
+        let moveY = 0;
+        let moveRz = 0;
+        let moveRyAdd = 0;
+        let moveRxAdd = 0;
+        let moveScale = 1;
+        if (activeSkin.animation === "rainbow") {
+          // Playful Figure-8 Dance + joyful tilt wobble + rhythmic bounce
+          moveX = Math.sin(elapsed * 1.8) * 0.14;
+          moveY = Math.sin(elapsed * 3.6) * 0.10;
+          moveRz = Math.sin(elapsed * 2.4) * 0.09;
+          moveRyAdd = Math.sin(elapsed * 1.8) * 0.36;
+          moveRxAdd = Math.cos(elapsed * 3.6) * 0.08;
+        } else if (activeSkin.animation === "aurora") {
+          // Dreamy weightless float & wide graceful side-to-side drift
+          moveX = Math.sin(elapsed * 0.9) * 0.18;
+          moveY = Math.sin(elapsed * 1.45) * 0.14;
+          moveRz = Math.sin(elapsed * 0.9) * 0.055;
+          moveRyAdd = Math.sin(elapsed * 0.75) * 0.28;
+          moveRxAdd = Math.sin(elapsed * 1.2) * 0.07;
+        } else if (activeSkin.animation === "plasma") {
+          // Energetic Reactor Pulse + snappy micro-hop + subtle power vibration
+          const hop = Math.abs(Math.sin(elapsed * 3.8));
+          const flare = Math.pow(0.5 + 0.5 * Math.sin(elapsed * 5.2), 3);
+          moveX = Math.sin(elapsed * 34) * flare * 0.032;
+          moveY = hop * 0.13;
+          moveRz = Math.sin(elapsed * 28) * flare * 0.045;
+          moveScale = 1 + 0.055 * flare;
+          moveRyAdd = Math.sin(elapsed * 2.1) * 0.22;
+        } else if (activeSkin.animation === "holo") {
+          // Sleek 360° Showcase Turntable spin + wave tilt
+          moveY = Math.sin(elapsed * 1.9) * 0.07;
+          moveRyAdd = elapsed * 0.85;
+          moveRxAdd = Math.sin(elapsed * 1.4) * 0.12;
+          moveRz = Math.cos(elapsed * 1.4) * 0.05;
+        }
+
         if (breakShakeAmp === 0 && !activeBreak && piggyCatchBounce <= 0.002 && st.dropBounce <= 0.002) {
-          piggyGroup.position.y += (bobY - piggyGroup.position.y) * smooth(12);
+          piggyGroup.position.x += (moveX - piggyGroup.position.x) * smooth(10);
+          piggyGroup.position.y += (moveY - piggyGroup.position.y) * smooth(10);
+          if (st.clickShake <= 0.002) {
+            piggyGroup.rotation.z += (moveRz - piggyGroup.rotation.z) * smooth(10);
+          }
+          if (activeSkin.animation === "plasma") {
+            piggyGroup.scale.lerp(new THREE.Vector3(moveScale, moveScale, moveScale), smooth(14));
+          }
         }
         const targetRy =
-          -0.36 + st.hoverX * 0.45 + Math.sin(elapsed * 0.9 * swayMult) * 0.07 * swayMult;
-        const targetRx = 0.12 - st.hoverY * 0.25 + (activeSkin.animation !== "none" ? Math.cos(elapsed * 1.3) * 0.04 : 0);
+          activeSkin.animation === "holo"
+            ? moveRyAdd + st.hoverX * 0.45
+            : -0.36 + st.hoverX * 0.45 + Math.sin(elapsed * 0.9) * 0.07 + moveRyAdd;
+        const targetRx = 0.12 - st.hoverY * 0.25 + moveRxAdd;
         piggyGroup.rotation.y += (targetRy - piggyGroup.rotation.y) * smooth(5);
         piggyGroup.rotation.x += (targetRx - piggyGroup.rotation.x) * smooth(5);
       } else {
@@ -2354,6 +2389,41 @@ export default function PiggyBank({
             (targetWheelSpin - wheelGroup.rotation.z) * smooth(8);
         }
 
+        let vMoveX = 0;
+        let vMoveY = 0;
+        let vMoveRz = 0;
+        let vMoveRyAdd = 0;
+        let vMoveRxAdd = 0;
+        let vScaleMult = 1;
+        if (!activeUpgrade && !activeVaultDrop) {
+          if (activeSkin.animation === "rainbow") {
+            vMoveX = Math.sin(elapsed * 1.8) * 0.12;
+            vMoveY = Math.sin(elapsed * 3.6) * 0.09;
+            vMoveRz = Math.sin(elapsed * 2.4) * 0.07;
+            vMoveRyAdd = Math.sin(elapsed * 1.6) * 0.28;
+            vMoveRxAdd = Math.cos(elapsed * 3.2) * 0.06;
+          } else if (activeSkin.animation === "aurora") {
+            vMoveX = Math.sin(elapsed * 0.9) * 0.15;
+            vMoveY = Math.sin(elapsed * 1.45) * 0.12;
+            vMoveRz = Math.sin(elapsed * 0.9) * 0.05;
+            vMoveRyAdd = Math.sin(elapsed * 0.75) * 0.24;
+            vMoveRxAdd = Math.sin(elapsed * 1.2) * 0.06;
+          } else if (activeSkin.animation === "plasma") {
+            const hop = Math.abs(Math.sin(elapsed * 3.8));
+            const flare = Math.pow(0.5 + 0.5 * Math.sin(elapsed * 5.2), 3);
+            vMoveX = Math.sin(elapsed * 34) * flare * 0.028;
+            vMoveY = hop * 0.11;
+            vMoveRz = Math.sin(elapsed * 28) * flare * 0.038;
+            vScaleMult = 1 + 0.05 * flare;
+            vMoveRyAdd = Math.sin(elapsed * 2.0) * 0.20;
+          } else if (activeSkin.animation === "holo") {
+            vMoveY = Math.sin(elapsed * 1.9) * 0.06;
+            vMoveRyAdd = Math.sin(elapsed * 1.05) * 0.62;
+            vMoveRxAdd = Math.sin(elapsed * 1.4) * 0.10;
+            vMoveRz = Math.cos(elapsed * 1.4) * 0.04;
+          }
+        }
+
         if (breakShakeAmp > 0) {
           vaultGroup.position.x = Math.sin(elapsed * 52) * breakShakeAmp;
           vaultGroup.position.y = Math.cos(elapsed * 47) * breakShakeAmp * 0.7;
@@ -2365,10 +2435,10 @@ export default function PiggyBank({
           vaultGroup.rotation.z += (0 - vaultGroup.rotation.z) * smooth(12);
           vaultCatchBounce *= Math.pow(0.015, dt);
         } else {
-          const restY = customVaultY ?? 0;
-          vaultGroup.position.x += (0 - vaultGroup.position.x) * smooth(14);
-          vaultGroup.position.y += (restY - vaultGroup.position.y) * smooth(12);
-          vaultGroup.rotation.z += (0 - vaultGroup.rotation.z) * smooth(12);
+          const restY = (customVaultY ?? 0) + vMoveY;
+          vaultGroup.position.x += (vMoveX - vaultGroup.position.x) * smooth(10);
+          vaultGroup.position.y += (restY - vaultGroup.position.y) * smooth(10);
+          vaultGroup.rotation.z += (vMoveRz - vaultGroup.rotation.z) * smooth(10);
         }
 
         vaultGroup.scale.setScalar(
@@ -2376,7 +2446,7 @@ export default function PiggyBank({
             ? upgradeVaultScale
             : activeBreak && reformScale !== 1
               ? 0.88 * reformScale
-              : 0.88
+              : 0.88 * vScaleMult
         );
 
         vaultSparkles.forEach((sp) => {
@@ -2392,10 +2462,9 @@ export default function PiggyBank({
           vaultGroup.rotation.x = customVaultRx;
           vaultGroup.rotation.y = customVaultRy;
         } else {
-          const vSway = activeSkin.animation !== "none" ? 1.7 : 1.0;
           const targetRy =
-            -0.34 + st.hoverX * 0.35 + Math.sin(elapsed * 0.6 * vSway) * 0.05 * vSway;
-          const targetRx = 0.11 - st.hoverY * 0.2 + (activeSkin.animation !== "none" ? Math.cos(elapsed * 1.2) * 0.03 : 0);
+            -0.34 + st.hoverX * 0.35 + Math.sin(elapsed * 0.6) * 0.05 + vMoveRyAdd;
+          const targetRx = 0.11 - st.hoverY * 0.2 + vMoveRxAdd;
           vaultGroup.rotation.y += (targetRy - vaultGroup.rotation.y) * smooth(5);
           vaultGroup.rotation.x += (targetRx - vaultGroup.rotation.x) * smooth(5);
         }

@@ -2921,6 +2921,15 @@ export default function KidDashboard() {
                       <span className="text-[10px] font-bold text-white truncate w-full text-center">
                         {skin.shortName}
                       </span>
+                      <span className="text-[8px] font-semibold text-amber-200/80 uppercase tracking-wide leading-none">
+                        {skin.animation === "rainbow"
+                          ? "Dance"
+                          : skin.animation === "aurora"
+                            ? "Float"
+                            : skin.animation === "plasma"
+                              ? "Pulse"
+                              : "Spin"}
+                      </span>
                     </button>
                   );
                 })}
