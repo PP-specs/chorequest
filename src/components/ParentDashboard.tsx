@@ -37,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import ActivityHeatmapAndRecords from "@/components/ActivityHeatmapAndRecords";
+import ConnectedAppsCard from "@/components/ConnectedAppsCard";
 import CustomIconPicker from "@/components/CustomIconPicker";
 import EarningsChart from "@/components/EarningsChart";
 import FamilyMessages from "@/components/FamilyMessages";
@@ -2860,6 +2861,7 @@ export default function ParentDashboard() {
         {/* Tab 5: Family & Audit */}
         {tab === "kids" && (
           <div className="space-y-6 animate-fade-slide-up">
+            <ConnectedAppsCard familyCode={household.family_code} />
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 bg-slate-900/75 backdrop-blur-md rounded-3xl border border-white/10 p-6 space-y-4 shadow-lg">
                 <h3 className="font-bold text-white flex items-center gap-2">

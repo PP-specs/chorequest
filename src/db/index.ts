@@ -52,6 +52,9 @@ export function normalizeFamilyCode(input: string): string {
   if (cleaned.startsWith("CQ") && cleaned.length === 10) {
     return `CQ-${cleaned.slice(2, 6)}-${cleaned.slice(6, 10)}`;
   }
+  if (cleaned.startsWith("FAM") && cleaned.length === 11) {
+    return `CQ-${cleaned.slice(3, 7)}-${cleaned.slice(7, 11)}`;
+  }
   if (cleaned.length === 8) {
     return `CQ-${cleaned.slice(0, 4)}-${cleaned.slice(4, 8)}`;
   }
@@ -287,6 +290,32 @@ CREATE TABLE IF NOT EXISTS passkey_credentials (
 );
 
 CREATE INDEX IF NOT EXISTS idx_passkeys_profile ON passkey_credentials(household_id, profile_id);
+
+CREATE TABLE IF NOT EXISTS connected_app_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  app_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL DEFAULT '',
+  last_used_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_connected_app_tokens_hh ON connected_app_tokens(household_id, revoked_at);
+
+CREATE TABLE IF NOT EXISTS connected_app_data (
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  app_id TEXT NOT NULL,
+  data_key TEXT NOT NULL DEFAULT 'state',
+  payload_json TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (household_id, profile_id, app_id, data_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_connected_app_data_lookup ON connected_app_data(household_id, app_id, profile_id);
 
 CREATE TABLE IF NOT EXISTS webauthn_challenges (
   challenge TEXT PRIMARY KEY,
@@ -620,6 +649,32 @@ async function ensureMigrations(db: DbExecutor): Promise<void> {
       last_used_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_passkeys_profile ON passkey_credentials(household_id, profile_id);
+
+CREATE TABLE IF NOT EXISTS connected_app_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  app_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL DEFAULT '',
+  last_used_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_connected_app_tokens_hh ON connected_app_tokens(household_id, revoked_at);
+
+CREATE TABLE IF NOT EXISTS connected_app_data (
+  household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  app_id TEXT NOT NULL,
+  data_key TEXT NOT NULL DEFAULT 'state',
+  payload_json TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (household_id, profile_id, app_id, data_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_connected_app_data_lookup ON connected_app_data(household_id, app_id, profile_id);
     CREATE TABLE IF NOT EXISTS webauthn_challenges (
       challenge TEXT PRIMARY KEY,
       household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
