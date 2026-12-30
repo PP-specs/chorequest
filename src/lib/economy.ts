@@ -1097,11 +1097,15 @@ export async function reviewQuestLog(
         log.id
       );
 
+      const effectiveCreatedAt = toSqlUtcDateTime(
+        new Date(parseSqlUtcMs(log.completed_at || log.logged_at))
+      );
+
       await tx.run(
         `INSERT INTO credit_ledger (
           household_id, kid_id, entry_type, available_delta, escrow_delta,
-          reference_type, reference_id, description
-        ) VALUES (?, ?, 'EARN', ?, 0, 'QUEST_LOG', ?, ?)`,
+          reference_type, reference_id, description, created_at
+        ) VALUES (?, ?, 'EARN', ?, 0, 'QUEST_LOG', ?, ?, ?)`,
         household.id,
         log.kid_id,
         finalAward,
@@ -1110,7 +1114,8 @@ export async function reviewQuestLog(
           ? `Partial quest reward (${finalAward}/${maxPossibleAward}): ${quest.title}`
           : earlyBirdExtra > 0
             ? `Approved quest: ${quest.title} (🌅 +${earlyBirdExtra} Early Bird)`
-            : `Approved quest: ${quest.title}`
+            : `Approved quest: ${quest.title}`,
+        effectiveCreatedAt
       );
       await applyRoundUpToWholeMajor(
         tx,
@@ -1147,16 +1152,21 @@ export async function reviewQuestLog(
         log.id
       );
 
+      const effectiveCreatedAt = toSqlUtcDateTime(
+        new Date(parseSqlUtcMs(log.completed_at || log.logged_at))
+      );
+
       await tx.run(
         `INSERT INTO credit_ledger (
           household_id, kid_id, entry_type, available_delta, escrow_delta,
-          reference_type, reference_id, description
-        ) VALUES (?, ?, 'REVOKE', ?, 0, 'QUEST_LOG', ?, ?)`,
+          reference_type, reference_id, description, created_at
+        ) VALUES (?, ?, 'REVOKE', ?, 0, 'QUEST_LOG', ?, ?, ?)`,
         household.id,
         log.kid_id,
         -log.credits_awarded,
         log.id,
-        `Revoked quest: ${quest.title}`
+        `Revoked quest: ${quest.title}`,
+        effectiveCreatedAt
       );
     }
 
@@ -1534,13 +1544,14 @@ export async function createBonusRequest(
 
     const res = await tx.run(
       `INSERT INTO bonus_requests (
-        household_id, kid_id, title, reason, requested_credits, status
-      ) VALUES (?, ?, ?, ?, ?, 'PENDING')`,
+        household_id, kid_id, title, reason, requested_credits, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, 'PENDING', ?)`,
       household.id,
       kidId,
       cleanTitle,
       reason?.trim() || null,
-      requestedCredits
+      requestedCredits,
+      toSqlUtcDateTime(now)
     );
 
     return (await tx.get<BonusRequest>(
@@ -1600,16 +1611,21 @@ export async function reviewBonusRequest(
         reqRow.id
       );
 
+      const effectiveCreatedAt = toSqlUtcDateTime(
+        new Date(parseSqlUtcMs(reqRow.created_at))
+      );
+
       await tx.run(
         `INSERT INTO credit_ledger (
           household_id, kid_id, entry_type, available_delta, escrow_delta,
-          reference_type, reference_id, description
-        ) VALUES (?, ?, 'EARN', ?, 0, 'BONUS_REQUEST', ?, ?)`,
+          reference_type, reference_id, description, created_at
+        ) VALUES (?, ?, 'EARN', ?, 0, 'BONUS_REQUEST', ?, ?, ?)`,
         household.id,
         reqRow.kid_id,
         award,
         reqRow.id,
-        `Bonus approved: ${reqRow.title}`
+        `Bonus approved: ${reqRow.title}`,
+        effectiveCreatedAt
       );
       await applyRoundUpToWholeMajor(
         tx,
@@ -2736,6 +2752,18 @@ export async function getFamilyWeeklyDigest(
   ).toISOString();
   const cutoffSql = windowStartIso.slice(0, 19).replace("T", " ");
 
+  const effectiveTsExpr = `substr(replace(
+        CASE
+          WHEN cl.reference_type = 'QUEST_LOG' AND ql.id IS NOT NULL
+            THEN COALESCE(ql.completed_at, ql.logged_at, cl.created_at)
+          WHEN cl.reference_type = 'BONUS_REQUEST' AND br.id IS NOT NULL
+            THEN COALESCE(br.created_at, cl.created_at)
+          ELSE cl.created_at
+        END,
+        'T',
+        ' '
+      ), 1, 19)`;
+
   const [ledgerRows, questRows] = await Promise.all([
     db.all<{
       kid_id: number;
@@ -2744,18 +2772,26 @@ export async function getFamilyWeeklyDigest(
       streak_bonus_7d: number;
     }>(
       `SELECT
-         kid_id,
+         cl.kid_id,
          COALESCE(SUM(CASE
-           WHEN entry_type IN ('EARN', 'REVOKE') OR (entry_type = 'MANUAL_ADJUST' AND available_delta > 0)
-           THEN available_delta ELSE 0 END), 0) AS earned_7d,
+           WHEN cl.entry_type IN ('EARN', 'REVOKE') OR (cl.entry_type = 'MANUAL_ADJUST' AND cl.available_delta > 0)
+           THEN cl.available_delta ELSE 0 END), 0) AS earned_7d,
          COALESCE(SUM(CASE
-           WHEN entry_type = 'ESCROW_SETTLE' THEN ABS(escrow_delta) ELSE 0 END), 0) AS spent_7d,
+           WHEN cl.entry_type = 'ESCROW_SETTLE' THEN ABS(cl.escrow_delta) ELSE 0 END), 0) AS spent_7d,
          COALESCE(SUM(CASE
-           WHEN entry_type = 'EARN' AND reference_type = 'STREAK_BONUS' THEN available_delta ELSE 0 END), 0) AS streak_bonus_7d
-       FROM credit_ledger
-       WHERE household_id = ?
-         AND substr(replace(created_at, 'T', ' '), 1, 19) >= ?
-       GROUP BY kid_id`,
+           WHEN cl.entry_type = 'EARN' AND cl.reference_type = 'STREAK_BONUS' THEN cl.available_delta ELSE 0 END), 0) AS streak_bonus_7d
+       FROM credit_ledger cl
+       LEFT JOIN quest_logs ql
+         ON cl.reference_type = 'QUEST_LOG'
+        AND ql.id = cl.reference_id
+        AND ql.household_id = cl.household_id
+       LEFT JOIN bonus_requests br
+         ON cl.reference_type = 'BONUS_REQUEST'
+        AND br.id = cl.reference_id
+        AND br.household_id = cl.household_id
+       WHERE cl.household_id = ?
+         AND ${effectiveTsExpr} >= ?
+       GROUP BY cl.kid_id`,
       household.id,
       cutoffSql
     ),
@@ -3962,8 +3998,20 @@ export async function getEarningsStats(
 ): Promise<EarningsStatsResponse> {
   const { range, kidId } = options;
   const kidFilterSql = kidId === "ALL" ? "" : " AND kid_id = ?";
+  const clKidFilterSql = kidId === "ALL" ? "" : " AND cl.kid_id = ?";
   const baseArgs: (number | string)[] =
     kidId === "ALL" ? [household.id] : [household.id, kidId];
+  const effectiveTsExpr = `substr(replace(
+        CASE
+          WHEN cl.reference_type = 'QUEST_LOG' AND ql.id IS NOT NULL
+            THEN COALESCE(ql.completed_at, ql.logged_at, cl.created_at)
+          WHEN cl.reference_type = 'BONUS_REQUEST' AND br.id IS NOT NULL
+            THEN COALESCE(br.created_at, cl.created_at)
+          ELSE cl.created_at
+        END,
+        'T',
+        ' '
+      ), 1, 19)`;
 
   const [ledgerRows, logRows, activeQuests, timeLogRows] = await Promise.all([
     db.all<{
@@ -3972,10 +4020,19 @@ export async function getEarningsStats(
       reference_type: string | null;
       created_at: string;
     }>(
-      `SELECT entry_type, available_delta, reference_type, created_at
-       FROM credit_ledger
-       WHERE household_id = ?${kidFilterSql}
-       ORDER BY id ASC`,
+      `SELECT cl.entry_type, cl.available_delta, cl.reference_type,
+              ${effectiveTsExpr} AS created_at
+       FROM credit_ledger cl
+       LEFT JOIN quest_logs ql
+         ON cl.reference_type = 'QUEST_LOG'
+        AND ql.id = cl.reference_id
+        AND ql.household_id = cl.household_id
+       LEFT JOIN bonus_requests br
+         ON cl.reference_type = 'BONUS_REQUEST'
+        AND br.id = cl.reference_id
+        AND br.household_id = cl.household_id
+       WHERE cl.household_id = ?${clKidFilterSql}
+       ORDER BY created_at ASC, cl.id ASC`,
       ...baseArgs
     ),
     db.all<{
@@ -4417,6 +4474,18 @@ export async function getKidActivityInsights(
   const daysInMonth = new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate();
   const firstWeekday = new Date(Date.UTC(yearNum, monthNum - 1, 1)).getUTCDay();
 
+  const effectiveTsExpr = `substr(replace(
+        CASE
+          WHEN cl.reference_type = 'QUEST_LOG' AND ql.id IS NOT NULL
+            THEN COALESCE(ql.completed_at, ql.logged_at, cl.created_at)
+          WHEN cl.reference_type = 'BONUS_REQUEST' AND br.id IS NOT NULL
+            THEN COALESCE(br.created_at, cl.created_at)
+          ELSE cl.created_at
+        END,
+        'T',
+        ' '
+      ), 1, 19)`;
+
   const [ledgerRows, questLogRows, dailyRows, pauseRows, activeDailyQuests] =
     await Promise.all([
       db.all<{
@@ -4424,9 +4493,18 @@ export async function getKidActivityInsights(
         available_delta: number;
         created_at: string;
       }>(
-        `SELECT entry_type, available_delta, created_at
-         FROM credit_ledger
-         WHERE household_id = ? AND kid_id = ?`,
+        `SELECT cl.entry_type, cl.available_delta,
+                ${effectiveTsExpr} AS created_at
+         FROM credit_ledger cl
+         LEFT JOIN quest_logs ql
+           ON cl.reference_type = 'QUEST_LOG'
+          AND ql.id = cl.reference_id
+          AND ql.household_id = cl.household_id
+         LEFT JOIN bonus_requests br
+           ON cl.reference_type = 'BONUS_REQUEST'
+          AND br.id = cl.reference_id
+          AND br.household_id = cl.household_id
+         WHERE cl.household_id = ? AND cl.kid_id = ?`,
         household.id,
         kidId
       ),

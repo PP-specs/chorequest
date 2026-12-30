@@ -2698,4 +2698,87 @@ describe("ChoreQuest Economy & Escrow", () => {
     expect(insights.records.most_chores_day_count).toBe(3);
     expect(insights.records.today_chores_count).toBe(1);
   });
+
+  it("attributes alternate-day approved quests and bonuses to the day done across stats, heatmap, records, and digest", async () => {
+    const q = await db.run(
+      `INSERT INTO quests (household_id, title, icon, category, credit_reward, verification_mode, scope, cadence, max_per_period)
+       VALUES (?, 'Clean Room', '🧹', 'CHORE', 40, 'PARENT_APPROVAL', 'PERSONAL', 'DAILY', 1)`,
+      household.id
+    );
+    const questId = Number(q.lastInsertRowid);
+
+    // Kid completes quest on Dec 20 (Day 1) and Dec 21 (Day 2)
+    const day1Done = new Date("2026-12-20T05:00:00.000Z"); // 10:30 AM IST on Dec 20
+    const day2Done = new Date("2026-12-21T05:00:00.000Z"); // 10:30 AM IST on Dec 21
+    const testPhoto = ["data:image/png;base64,iVBORw0KGgo="];
+    const log1 = await logQuestCompletion(db, household, kid1Id, questId, "Done day 1", day1Done, testPhoto);
+    const log2 = await logQuestCompletion(db, household, kid1Id, questId, "Done day 2", day2Done, testPhoto);
+
+    // Kid also requests a bonus on Dec 20
+    const bonusReq = await createBonusRequest(
+      db,
+      household,
+      kid1Id,
+      "Helped carry groceries",
+      20,
+      "Heavy bags",
+      new Date("2026-12-20T06:00:00.000Z")
+    );
+
+    // Parent approves ALL of them on Dec 21 (or later!)
+    await reviewQuestLog(db, household, log1.log.id, parentId, "APPROVE");
+    await reviewQuestLog(db, household, log2.log.id, parentId, "APPROVE");
+    await reviewBonusRequest(db, household, bonusReq.id, parentId, "APPROVE");
+
+    // Verify credit_ledger.created_at was stamped with completion/request date, NOT today
+    const l1Row = await db.get<{ created_at: string }>(
+      "SELECT created_at FROM credit_ledger WHERE reference_type = 'QUEST_LOG' AND reference_id = ?",
+      log1.log.id
+    );
+    expect(l1Row?.created_at.slice(0, 10)).toBe("2026-12-20");
+    const bRow = await db.get<{ created_at: string }>(
+      "SELECT created_at FROM credit_ledger WHERE reference_type = 'BONUS_REQUEST' AND reference_id = ?",
+      bonusReq.id
+    );
+    expect(bRow?.created_at.slice(0, 10)).toBe("2026-12-20");
+
+    // Simulate a legacy already-approved ledger row whose created_at was mistakenly stamped to Dec 21
+    await db.run(
+      "UPDATE credit_ledger SET created_at = '2026-12-21 15:00:00' WHERE reference_type = 'QUEST_LOG' AND reference_id = ?",
+      log1.log.id
+    );
+    await db.run(
+      "UPDATE credit_ledger SET created_at = '2026-12-21 15:00:00' WHERE reference_type = 'BONUS_REQUEST' AND reference_id = ?",
+      bonusReq.id
+    );
+
+    const now = new Date("2026-12-21T16:00:00.000Z");
+
+    // 1) Earnings Stats MUST attribute Dec 20 quest (40) + Dec 20 bonus (20) to Dec 20, and Dec 21 quest (40) to Dec 21
+    const stats = await getEarningsStats(
+      db,
+      household,
+      { range: "WEEK", kidId: kid1Id },
+      now
+    );
+    const dec20Bucket = stats.buckets.find((b) => b.key === "2026-12-20")!;
+    const dec21Bucket = stats.buckets.find((b) => b.key === "2026-12-21")!;
+    expect(dec20Bucket.credits).toBe(60);
+    expect(dec21Bucket.credits).toBe(40);
+
+    // 2) Streak Heatmap & Personal Best Records MUST also show Dec 20 = 60 and Dec 21 = 40
+    const insights = await getKidActivityInsights(db, household, kid1Id, "2026-12", now);
+    const day20 = insights.days.find((d) => d.day_num === 20)!;
+    const day21 = insights.days.find((d) => d.day_num === 21)!;
+    expect(day20.credits).toBe(60);
+    expect(day21.credits).toBe(40);
+    expect(insights.records.best_day_key).toBe("2026-12-20");
+    expect(insights.records.best_day_credits).toBe(60);
+
+    // 3) Weekly digest window starting Dec 21 (if evaluated on Dec 27) MUST exclude Dec 20's quest/bonus!
+    const dec27 = new Date("2026-12-27T10:00:00.000Z");
+    const kidProfile = (await getProfileById(db, household.id, kid1Id))!;
+    const digest = await getFamilyWeeklyDigest(db, household, [kidProfile], dec27);
+    expect(digest.kids[0].earned_7d).toBe(40);
+  });
 });
